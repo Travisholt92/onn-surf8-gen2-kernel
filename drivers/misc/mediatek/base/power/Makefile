@@ -30,6 +30,7 @@ ifeq ($(CONFIG_MACH_MT8168), y)
 obj-$(CONFIG_MTK_PMIC_CHIP_MT6357) += clkbuf_v1/
 endif
 endif
+obj-$(CONFIG_MACH_MT8168) += dcm_v1/
 ifeq ($(CONFIG_MTK_CM_MGR), y)
 obj-$(CONFIG_MTK_CM_MGR) += cm_mgr_v1/
 endif
@@ -38,5 +39,4 @@ obj-$(CONFIG_MTK_SWPM) += swpm_v1/
 obj-$(CONFIG_MACH_MT6771) += mcdi/
 obj-$(CONFIG_MACH_MT6771) += cpuhotplug/
 obj-$(CONFIG_MACH_MT6771) += ppm_v3/
-obj-$(CONFIG_MACH_MT8168) += dcm_v1/
 obj-$(CONFIG_MACH_MT8168) += dvfsrc/

@@ -1125,6 +1125,7 @@ static struct platform_driver mtk_spi_driver = {
 	},
 	.probe = mtk_spi_probe,
 	.remove = mtk_spi_remove,
+	.pm	= &mtk_spi_pm,
 };
 
 module_platform_driver(mtk_spi_driver);
