@@ -49,6 +49,7 @@ struct mtk_clk_pll {
 	void __iomem	*tuner_addr;
 	void __iomem	*tuner_en_addr;
 	void __iomem	*pcw_addr;
+	void __iomem	*pcw_chg_addr;
 	const struct mtk_pll_data *data;
 };
 
@@ -93,13 +94,10 @@ static unsigned long __mtk_pll_recalc_rate(struct mtk_clk_pll *pll, u32 fin,
 static void mtk_pll_set_rate_regs(struct mtk_clk_pll *pll, u32 pcw,
 		int postdiv)
 {
-	u32 con1, val;
-	int pll_en;
+	u32 chg, val;
 	u32 tuner_en = 0;
 	u32 tuner_en_mask;
 	void __iomem *tuner_en_addr = NULL;
-
-	pll_en = readl(pll->base_addr + REG_CON0) & CON0_BASE_EN;
 
 	/* disable tuner */
 	if (pll->tuner_en_addr) {
@@ -135,18 +133,18 @@ static void mtk_pll_set_rate_regs(struct mtk_clk_pll *pll, u32 pcw,
 	val &= ~GENMASK(pll->data->pcw_shift + pll->data->pcwbits - 1,
 			pll->data->pcw_shift);
 	val |= pcw << pll->data->pcw_shift;
-	writel(val, pll->pcw_addr);
 
-	con1 = readl(pll->base_addr + REG_CON1);
-
-	if (pll_en)
-		con1 |= CON1_PCW_CHG;
-
-	writel(con1, pll->base_addr + REG_CON1);
-
-	if (pll->tuner_addr) {
-		val = readl(pll->pcw_addr);
+	if (pll->tuner_addr)
 		writel(val + 1, pll->tuner_addr);
+
+	if (pll->pcw_addr == pll->pcw_chg_addr) {
+		val |= CON1_PCW_CHG;
+		writel(val, pll->pcw_addr);
+	} else {
+		chg = readl(pll->pcw_chg_addr);
+		chg |= CON1_PCW_CHG;
+		writel(val, pll->pcw_addr);
+		writel(chg, pll->pcw_chg_addr);
 	}
 
 	/* restore tuner_en */
@@ -156,8 +154,7 @@ static void mtk_pll_set_rate_regs(struct mtk_clk_pll *pll, u32 pcw,
 		writel(val, tuner_en_addr);
 	}
 
-	if (pll_en)
-		udelay(20);
+	udelay(20);
 }
 
 /*
@@ -201,6 +198,7 @@ static void mtk_pll_calc_values(struct mtk_clk_pll *pll, u32 *pcw, u32 *postdiv,
 	/* _pcw = freq * postdiv / fin * 2^pcwfbits */
 	ibits = pll->data->pcwibits ? pll->data->pcwibits : INTEGER_BITS;
 	_pcw = ((u64)freq << val) << (pll->data->pcwbits - ibits);
+
 	do_div(_pcw, fin);
 
 	*pcw = (u32)_pcw;
@@ -313,12 +311,7 @@ static void mtk_pll_unprepare(struct clk_hw *hw)
 	writel(r, pll->pwr_addr);
 }
 
-#if (defined(CONFIG_MACH_MT6765) \
-	|| defined(CONFIG_MACH_MT6739) \
-	|| defined(CONFIG_MACH_MT6761) \
-	|| defined(CONFIG_MACH_MT6768) \
-	|| defined(CONFIG_MACH_MT6771) \
-	|| defined(CONFIG_MACH_MT6785))
+#if (defined(CONFIG_MACH_MT6771))
 static const struct clk_ops mtk_pll_ops = {
 	.is_enabled	= mtk_pll_is_prepared,
 	.enable		= mtk_pll_prepare,
@@ -354,6 +347,12 @@ static struct clk *mtk_clk_register_pll(const struct mtk_pll_data *data,
 	pll->pwr_addr = base + data->pwr_reg;
 	pll->pd_addr = base + data->pd_reg;
 	pll->pcw_addr = base + data->pcw_reg;
+	if (data->pcw_chg_reg)
+		pll->pcw_chg_addr = base + data->pcw_chg_reg;
+	else
+		pll->pcw_chg_addr = pll->base_addr + REG_CON1;
+
+
 	if (data->tuner_reg)
 		pll->tuner_addr = base + data->tuner_reg;
 	if (data->tuner_en_reg)
