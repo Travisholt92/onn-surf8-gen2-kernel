@@ -57,6 +57,7 @@ extern unsigned int cpu_power_down[CM_MGR_CPU_CLUSTER];
 extern unsigned int v2f[CM_MGR_CPU_CLUSTER];
 extern int vcore_power_up;
 extern int vcore_power_down;
+extern bool is_8168_dram_type_pcddr(void);
 extern int cpu_opp_cur[CM_MGR_CPU_CLUSTER];
 extern int ratio_max[CM_MGR_CPU_CLUSTER];
 extern int ratio[CM_MGR_CPU_COUNT];

@@ -23,6 +23,8 @@ extern "C" {
 /* #define EEM_NOT_SET_VOLT (1) */
 #define UPOWER_ENABLE (1)
 #define UPOWER_NUM_LARGER (1)
+/* no turning point, upower_get_turn_point() returns -1 */
+#define DISABLE_TP
 
 #ifdef CONFIG_MTK_TINYSYS_SSPM_SUPPORT
 	#define UPOWER_ENABLE_TINYSYS_SSPM (0)

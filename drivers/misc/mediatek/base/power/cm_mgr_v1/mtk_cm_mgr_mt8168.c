@@ -361,6 +361,13 @@ static void cm_mgr_perf_timer_fn(unsigned long data)
 
 void cm_mgr_perf_set_status(int enable)
 {
+	if (cm_mgr_disable_fb == 1 && cm_mgr_blank_status == 1)
+		enable = 0;
+
+#if defined(CONFIG_MACH_MT8168)
+	if (is_8168_dram_type_pcddr())
+		return;
+#endif
 	cm_mgr_perf_platform_set_force_status(enable);
 
 	if (cm_mgr_perf_force_enable)
@@ -390,6 +397,10 @@ void cm_mgr_perf_set_status(int enable)
 
 void cm_mgr_perf_set_force_status(int enable)
 {
+#if defined(CONFIG_MACH_MT8168)
+	if (is_8168_dram_type_pcddr())
+		return;
+#endif
 	if (enable != cm_mgr_perf_force_enable) {
 		cm_mgr_perf_force_enable = enable;
 		if (enable == 0) {
@@ -495,6 +506,11 @@ void check_cm_mgr_status_internal(void)
 	ktime_t done = 0;
 	int level;
 	unsigned long flags;
+
+#if defined(CONFIG_MACH_MT8168)
+	if (is_8168_dram_type_pcddr())
+		return;
+#endif
 
 	if (!is_dvfsrc_enabled())
 		return;
@@ -782,6 +798,9 @@ void check_cm_mgr_status(unsigned int cluster, unsigned int freq)
 #if defined(CONFIG_MACH_MT8168)
 	struct mtk_cpu_dvfs *p;
 
+	if (is_8168_dram_type_pcddr())
+		return;
+
 	p = id_to_cpu_dvfs(cluster);
 	if (p)
 		freq_idx = search_available_freq_idx(p, freq, 0);
@@ -812,6 +831,10 @@ void check_cm_mgr_status(unsigned int cluster, unsigned int freq)
 
 void cm_mgr_enable_fn(int enable)
 {
+#if defined(CONFIG_MACH_MT8168)
+	if (is_8168_dram_type_pcddr())
+		return;
+#endif
 	cm_mgr_enable = enable;
 
 	if (!cm_mgr_enable)
@@ -1405,7 +1428,7 @@ static int create_cm_mgr_debug_fs(void)
 
 	for (i = 0; i < ARRAY_SIZE(entries); i++) {
 		if (!proc_create_data
-		    (entries[i].name, 0640,
+		    (entries[i].name, 0664,
 		     dir, entries[i].fops, entries[i].data))
 			pr_info("%s(), create /proc/cm_mgr/%s failed\n",
 					__func__,
