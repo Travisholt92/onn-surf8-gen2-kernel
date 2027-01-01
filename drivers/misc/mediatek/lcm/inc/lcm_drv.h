@@ -607,8 +607,6 @@ struct LCM_DSI_PARAMS {
 	unsigned int PLL_CK_VDO;
 	unsigned int PLL_CK_CMD;
 	unsigned int dsi_clock;
-
-        unsigned int vsync_disable;
 	unsigned int ssc_disable;
 	unsigned int ssc_range;
 	unsigned int compatibility_for_nvk;

@@ -7691,8 +7691,6 @@ int primary_display_get_info(struct disp_session_info *info)
 			dispif_info->displayMode = DISP_IF_MODE_VIDEO;
 			dispif_info->isHwVsyncAvailable = 1;
 		}
-                if(lcm_param->dsi.vsync_disable == 1)
-                    dispif_info->isHwVsyncAvailable = 0;
 		break;
 	}
 	default:

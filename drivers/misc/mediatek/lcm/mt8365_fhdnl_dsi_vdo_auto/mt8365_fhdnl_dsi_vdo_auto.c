@@ -139,7 +139,6 @@ static void lcm_get_params(struct LCM_PARAMS *params)
 	params->dsi.horizontal_frontporch   = 88;
 	params->dsi.horizontal_active_pixel = FRAME_WIDTH;
 	params->dsi.ssc_disable             = 1; 
-        params->dsi.vsync_disable = 1;
 	params->dsi.PLL_CLOCK               = 450;
 
 }
