@@ -116,9 +116,7 @@ static void swchg_select_charging_current_limit(struct charger_manager *info)
 	mutex_lock(&swchgalg->ichg_aicr_access_mutex);
 
 	/* AICL */
-#if 0
-	if (!mtk_pe20_get_is_connect(info) && !mtk_pe_get_is_connect(info) &&
-	    !mtk_is_TA_support_pd_pps(info) && !mtk_pdc_check_charger(info)) {
+	if (!mtk_is_TA_support_pd_pps(info) && !mtk_pdc_check_charger(info)) {
 		charger_dev_run_aicl(info->chg1_dev,
 				&pdata->input_current_limit_by_aicl);
 		if (info->enable_dynamic_mivr) {
@@ -128,7 +126,6 @@ static void swchg_select_charging_current_limit(struct charger_manager *info)
 					info->data.max_dmivr_charger_current;
 		}
 	}
-#endif
 
 	if (pdata->force_charging_current > 0) {
 
@@ -145,8 +142,8 @@ static void swchg_select_charging_current_limit(struct charger_manager *info)
 	}
 
 	if (info->usb_unlimited) {
-		pdata->input_current_limit = 2000000;
-
+		pdata->input_current_limit =
+					info->data.ac_charger_input_current;
 		pdata->charging_current_limit =
 					info->data.ac_charger_current;
 		goto done;

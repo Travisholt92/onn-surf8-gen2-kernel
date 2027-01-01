@@ -298,13 +298,14 @@ unsigned int hl7005_config_interface(unsigned char reg_num, unsigned char val,
 	/* write again until the chip has taken over the boost mode */
 	if (reg_num == HL7005_CON1 && val && MASK == 1) {
 		i = 0;
-		do {
-			hl7005_read_byte(HL7005_CON1, &opa_reg, 1);
-			if (opa_reg & 0x01)
-				break;
+again:
+		hl7005_read_byte(HL7005_CON1, &opa_reg, 1);
+		if (!(opa_reg & 0x01)) {
 			udelay(2000);
 			ret = hl7005_write_byte(HL7005_CON1, &hl7005_reg, 2);
-		} while (i++ < 9);
+			if (i++ < 9)
+				goto again;
+		}
 	}
 	mutex_unlock(&hl7005_access_lock);
 	pr_debug_ratelimited("hl7005 write Reg[%x]=0x%x from 0x%x\n", reg_num,
@@ -713,12 +714,12 @@ static int hl7005_set_current(struct charger_device *chg_dev, u32 current_value)
 		case 0x54:
 			if (current_value > 1350000 &&
 			    current_value <= 2150000) {
-				eta6937_set_ichg3(1);
 				current_value -= 800000;
+				eta6937_set_ichg3(1);
 			} else if (current_value > 2150000 &&
 				   current_value <= 3150000) {
-				eta6937_set_ichg4(1);
 				current_value -= 1600000;
+				eta6937_set_ichg4(1);
 			}
 			array_size = ARRAY_SIZE(CSTH_5X);
 			set_chr_current = bmt_find_closest_level(CSTH_5X,
@@ -957,7 +958,6 @@ static struct charger_ops hl7005_chg_ops = {
  *
  *
  *
- *
  */
 
 static int hl7005_driver_probe(struct i2c_client *client,
@@ -1007,15 +1007,13 @@ static int hl7005_driver_probe(struct i2c_client *client,
 	hl7005_reg_config_interface(0x05, 0x03);
 	/* 146mA */
 	hl7005_reg_config_interface(0x04, 0x1A);
-	switch (chip_id) {
-	case 0x52:
-	case 0x54:
+	if (chip_id == 0x52)
 		hl7005_reg_config_interface(0x07, 0x0D);
-		break;
-	case 0xf0:
+	else if (chip_id == 0x54)
+		hl7005_reg_config_interface(0x07, 0x0D);
+	else if (chip_id == 0xf0)
 		hl7005_config_interface(0x05, 0x02, 0x07, 0);
-		break;
-	}
+
 
 	hl7005_dump_register(info->chg_dev);
 
