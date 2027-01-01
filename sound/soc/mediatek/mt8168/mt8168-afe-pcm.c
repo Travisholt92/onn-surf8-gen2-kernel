@@ -426,7 +426,15 @@ bool mt8168_afe_rate_supported(unsigned int rate, unsigned int id)
 		if (rate >= 8000 && rate <= 192000)
 			return true;
 		break;
+	case MT8168_AFE_IO_2ND_I2S:
+		if (rate >= 8000 && rate <= 192000)
+			return true;
+		break;
 	case MT8168_AFE_IO_DMIC:
+		if (rate >= 8000 && rate <= 48000)
+			return true;
+		break;
+	case MT8168_AFE_IO_INT_ADDA:
 		if (rate >= 8000 && rate <= 48000)
 			return true;
 		break;
@@ -444,8 +452,16 @@ bool mt8168_afe_channel_supported(unsigned int channel, unsigned int id)
 		if (channel >= 1 && channel <= 8)
 			return true;
 		break;
+	case MT8168_AFE_IO_2ND_I2S:
+		if (channel >= 1 && channel <= 2)
+			return true;
+		break;
 	case MT8168_AFE_IO_DMIC:
 		if (channel >= 1 && channel <= 8)
+			return true;
+		break;
+	case MT8168_AFE_IO_INT_ADDA:
+		if (channel >= 1 && channel <= 2)
 			return true;
 		break;
 	default:
@@ -2359,7 +2375,7 @@ static int mt8168_afe_2nd_i2s_prepare(struct snd_pcm_substream *substream,
 	struct mt8168_afe_private *afe_priv = afe->platform_priv;
 	struct mt8168_be_dai_data *be =
 		&afe_priv->be_data[dai->id - MT8168_AFE_BACKEND_BASE];
-	const unsigned int rate = substream->runtime->rate;
+	const unsigned int rate = dai->rate;
 	const int bit_width = snd_pcm_format_width(substream->runtime->format);
 	const unsigned int stream = substream->stream;
 	const unsigned int clk_mode =
@@ -5545,15 +5561,9 @@ static int mt8168_afe_gasrc1_output_mux_put(struct snd_kcontrol *kcontrol,
 	if (mGasrc1Out == 1) {
 		afe_priv->gasrc_data[MT8168_GASRC1].tx_mode = false;
 		afe_priv->gasrc_data[MT8168_GASRC1].cali_on = false;
-		regmap_update_bits(afe->regmap, AFE_CM2_CON0,
-			CM_AFE_CM2_GASRC1_OUT_SEL,
-			GASRC1_OUT_TO_ENGEN_OUT_EN);
 	} else if (mGasrc1Out == 2) {
 		afe_priv->gasrc_data[MT8168_GASRC1].tx_mode = true;
 		afe_priv->gasrc_data[MT8168_GASRC1].cali_on = true;
-		regmap_update_bits(afe->regmap, AFE_CM2_CON0,
-			CM_AFE_CM2_GASRC1_OUT_SEL,
-			GASRC1_OUT_TO_TDM_OUT_EN);
 	}
 
 	return ret;
@@ -5588,15 +5598,9 @@ static int mt8168_afe_gasrc2_output_mux_put(struct snd_kcontrol *kcontrol,
 	if (mGasrc2Out == 1) {
 		afe_priv->gasrc_data[MT8168_GASRC2].tx_mode = false;
 		afe_priv->gasrc_data[MT8168_GASRC2].cali_on = false;
-		regmap_update_bits(afe->regmap, AFE_CM2_CON0,
-			CM_AFE_CM2_GASRC2_OUT_SEL,
-			GASRC2_OUT_TO_ENGEN_OUT_EN);
 	} else if (mGasrc2Out == 2) {
 		afe_priv->gasrc_data[MT8168_GASRC2].tx_mode = true;
 		afe_priv->gasrc_data[MT8168_GASRC2].cali_on = true;
-		regmap_update_bits(afe->regmap, AFE_CM2_CON0,
-			CM_AFE_CM2_GASRC2_OUT_SEL,
-			GASRC2_OUT_TO_TDM_OUT_EN);
 	}
 
 	return ret;
@@ -5632,16 +5636,10 @@ static int mt8168_afe_tdm_asrc_output_mux_put(struct snd_kcontrol *kcontrol,
 		afe_priv->gasrc_data[MT8168_TDM_ASRC1].tx_mode = false;
 		afe_priv->gasrc_data[MT8168_TDM_ASRC1].cali_on = true;
 		afe_priv->gasrc_data[MT8168_TDM_ASRC1].tdm_asrc_out_cm2 = false;
-		regmap_update_bits(afe->regmap, AFE_TDM_ASRC_CON0,
-			TDM_ASRC_OUT_SEL,
-			TDM_ASRC_OUT_SEL_TO_CM1);
 	} else if (mTdmGasrcOut == 2) {
 		afe_priv->gasrc_data[MT8168_TDM_ASRC1].tx_mode = true;
 		afe_priv->gasrc_data[MT8168_TDM_ASRC1].cali_on = false;
 		afe_priv->gasrc_data[MT8168_TDM_ASRC1].tdm_asrc_out_cm2 = true;
-		regmap_update_bits(afe->regmap, AFE_TDM_ASRC_CON0,
-			TDM_ASRC_OUT_SEL,
-			TDM_ASRC_OUT_SEL_TO_CM2);
 	}
 
 	return ret;

@@ -369,24 +369,50 @@ int mt8168_afe_disable_afe_on(struct mtk_base_afe *afe)
 
 int mt8168_afe_hd_engen_enable(struct mtk_base_afe *afe, bool apll1)
 {
-	if (apll1)
-		regmap_update_bits(afe->regmap, AFE_HD_ENGEN_ENABLE,
-			AFE_22M_PLL_EN, AFE_22M_PLL_ON);
-	else
-		regmap_update_bits(afe->regmap, AFE_HD_ENGEN_ENABLE,
-			AFE_24M_PLL_EN, AFE_24M_PLL_ON);
+	struct mt8168_afe_private *afe_priv = afe->platform_priv;
+
+	mutex_lock(&afe_priv->afe_clk_mutex);
+
+	if (apll1) {
+		afe_priv->hd_engen_ref_cnt[MT8168_AFE_APLL1]++;
+		if (afe_priv->hd_engen_ref_cnt[MT8168_AFE_APLL1] == 1)
+			regmap_update_bits(afe->regmap, AFE_HD_ENGEN_ENABLE,
+				AFE_22M_PLL_EN, AFE_22M_PLL_ON);
+	} else {
+		afe_priv->hd_engen_ref_cnt[MT8168_AFE_APLL2]++;
+		if (afe_priv->hd_engen_ref_cnt[MT8168_AFE_APLL2] == 1)
+			regmap_update_bits(afe->regmap, AFE_HD_ENGEN_ENABLE,
+				AFE_24M_PLL_EN, AFE_24M_PLL_ON);
+	}
+
+	mutex_unlock(&afe_priv->afe_clk_mutex);
 
 	return 0;
 }
 
 int mt8168_afe_hd_engen_disable(struct mtk_base_afe *afe, bool apll1)
 {
-	if (apll1)
-		regmap_update_bits(afe->regmap, AFE_HD_ENGEN_ENABLE,
-			AFE_22M_PLL_EN, AFE_22M_PLL_OFF);
-	else
-		regmap_update_bits(afe->regmap, AFE_HD_ENGEN_ENABLE,
-			AFE_24M_PLL_EN, AFE_24M_PLL_OFF);
+	struct mt8168_afe_private *afe_priv = afe->platform_priv;
+
+	mutex_lock(&afe_priv->afe_clk_mutex);
+
+	if (apll1) {
+		afe_priv->hd_engen_ref_cnt[MT8168_AFE_APLL1]--;
+		if (afe_priv->hd_engen_ref_cnt[MT8168_AFE_APLL1] == 0)
+			regmap_update_bits(afe->regmap, AFE_HD_ENGEN_ENABLE,
+				AFE_22M_PLL_EN, AFE_22M_PLL_OFF);
+		else if (afe_priv->hd_engen_ref_cnt[MT8168_AFE_APLL1] < 0)
+			afe_priv->hd_engen_ref_cnt[MT8168_AFE_APLL1] = 0;
+	} else {
+		afe_priv->hd_engen_ref_cnt[MT8168_AFE_APLL2]--;
+		if (afe_priv->hd_engen_ref_cnt[MT8168_AFE_APLL2] == 0)
+			regmap_update_bits(afe->regmap, AFE_HD_ENGEN_ENABLE,
+				AFE_24M_PLL_EN, AFE_24M_PLL_OFF);
+		else if (afe_priv->hd_engen_ref_cnt[MT8168_AFE_APLL2] < 0)
+			afe_priv->hd_engen_ref_cnt[MT8168_AFE_APLL2] = 0;
+	}
+
+	mutex_unlock(&afe_priv->afe_clk_mutex);
 
 	return 0;
 }

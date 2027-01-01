@@ -414,6 +414,7 @@ struct mt8168_afe_private {
 	unsigned int i2s_clk_modes[MT8168_AFE_I2S_SETS];
 	unsigned int i2s_dynamic_bck;
 	int apll_tuner_ref_cnt[MT8168_AFE_APLL_NUM];
+	int hd_engen_ref_cnt[MT8168_AFE_APLL_NUM];
 	int i2s_out_on_ref_cnt;
 	int adda_afe_on_ref_cnt;
 	unsigned int tdm_out_mode;
