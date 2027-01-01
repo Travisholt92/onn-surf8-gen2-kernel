@@ -32,8 +32,6 @@
 /* local include */
 #include "mtk_upower.h"
 
-#define EARLY_PORTING_EEM
-
 #ifndef EARLY_PORTING_EEM
 #include "mtk_eem.h"
 #endif
@@ -50,6 +48,9 @@
 #if UPOWER_ENABLE_TINYSYS_SSPM
 #include <mtk_spm_vcore_dvfs_ipi.h>
 #include <mtk_vcorefs_governor.h>
+#if defined(CONFIG_MACH_MT6768)
+#include <helio-dvfsrc-ipi.h>
+#endif
 #endif
 #endif
 
@@ -356,7 +357,7 @@ static void upower_init_rownum(void)
 
 static unsigned int eem_is_enabled(void)
 {
-#if 0
+#ifndef EEM_DISABLE
 	return mt_eem_is_enabled();
 #else
 	return 0;
@@ -450,9 +451,55 @@ static int upower_update_tbl_ref(void)
 	return ret;
 }
 
-#ifndef CONFIG_MACH_MT8168
+#if defined(CONFIG_MACH_MT6893) || defined(TRIGEAR_LEAKAGE)
+static void get_pwr_efficiency(void)
+{
+#ifndef DISABLE_TP
+	int i, j;
+	unsigned int max = 0;
+	unsigned int min = ~0U;
+	unsigned long long sum;
+	struct upower_tbl *tbl;
+
+	for (j = 0; j < NR_UPOWER_BANK - 1; j++) {
+		max = 0;
+		min = ~0U;
+		sum = 0;
+		for (i = 0; i < UPOWER_OPP_NUM; i++) {
+			tbl = &upower_tbl_ref[j];
+			sum = (unsigned long long)(tbl->row[i].lkg_pwr[LKG_IDX]
+				+ tbl->row[i].dyn_pwr);
+#if defined(__LP64__) || defined(_LP64)
+			tbl->row[i].pwr_efficiency =
+				sum / (unsigned long long)tbl->row[i].cap;
+#else
+			tbl->row[i].pwr_efficiency =
+				div64_u64(sum,
+					(unsigned long long)tbl->row[i].cap);
+#endif
+			upower_debug("[%d] eff = %d dyn = %d lkg = %d cap = %d\n",
+				i, tbl->row[i].pwr_efficiency,
+				tbl->row[i].dyn_pwr,
+				tbl->row[i].lkg_pwr[LKG_IDX],
+				tbl->row[i].cap
+			);
+			if (tbl->row[i].pwr_efficiency > max)
+				max = tbl->row[i].pwr_efficiency;
+			if (tbl->row[i].pwr_efficiency < min)
+				min = tbl->row[i].pwr_efficiency;
+		}
+		tbl->max_efficiency = max;
+		tbl->min_efficiency = min;
+	}
+#endif
+}
+
+#else
+
 static void get_L_pwr_efficiency(void)
 {
+
+#ifndef DISABLE_TP
 	int i;
 	unsigned int max = 0;
 	unsigned int min = ~0U;
@@ -487,11 +534,13 @@ static void get_L_pwr_efficiency(void)
 
 	tbl->max_efficiency = max;
 	tbl->min_efficiency = min;
-}
 #endif
+}
 
 static void get_LL_pwr_efficiency(void)
 {
+
+#ifndef DISABLE_TP
 	int i;
 	unsigned int max = 0;
 	unsigned int min = ~0U;
@@ -504,8 +553,14 @@ static void get_LL_pwr_efficiency(void)
 	for (i = 0; i < UPOWER_OPP_NUM; i++) {
 		LL_pwr = (unsigned long long)(tbl->row[i].lkg_pwr[LKG_IDX] +
 				tbl->row[i].dyn_pwr);
+#if defined(CONFIG_MACH_MT6885) || defined(CONFIG_MACH_MT6873) \
+	|| defined(CONFIG_MACH_MT6853) || defined(CONFIG_MACH_MT6893) \
+	|| defined(CONFIG_MACH_MT6833) || defined(CONFIG_MACH_MT6877)
+		CCI_pwr = 0;
+#else
 		CCI_pwr = (unsigned long long)(ctbl->row[i].lkg_pwr[LKG_IDX] +
 				ctbl->row[i].dyn_pwr);
+#endif
 		sum = (unsigned long long)LL_CORE_NUM * LL_pwr + CCI_pwr;
 #if defined(__LP64__) || defined(_LP64)
 		tbl->row[i].pwr_efficiency =
@@ -532,40 +587,54 @@ static void get_LL_pwr_efficiency(void)
 
 	tbl->max_efficiency = max;
 	tbl->min_efficiency = min;
+#endif
 }
+#endif
 
 static int upower_cal_turn_point(void)
 {
-#ifndef CONFIG_MACH_MT8168
 	int i;
+#ifndef DISABLE_TP
 	struct upower_tbl *L_tbl, *LL_tbl;
 	int tempLL;
+	int find_flag = 0;
 
 	L_tbl = &upower_tbl_ref[UPOWER_BANK_L];
 	LL_tbl = &upower_tbl_ref[UPOWER_BANK_LL];
 	/* calculate turn point */
-	for (i = 0; i < UPOWER_OPP_NUM ; i++) {
+	for (i = UPOWER_OPP_NUM - 1; i >= 0 ; i--) {
 		tempLL = LL_tbl->row[i].pwr_efficiency;
 		upower_debug("@@LL_effi[%d] = %d , L_min_effi = %d\n",
 				i, tempLL, L_tbl->min_efficiency);
-		if (tempLL > L_tbl->min_efficiency) {
-			L_tbl->turn_point = i;
-			LL_tbl->turn_point = i;
+		if (tempLL <= L_tbl->min_efficiency) {
+			L_tbl->turn_point = i + 1;
+			LL_tbl->turn_point = i + 1;
+			find_flag = 1;
 			break;
 		}
 
 	}
-	return i;
+	if (!find_flag) {
+		L_tbl->turn_point = UPOWER_OPP_NUM;
+		LL_tbl->turn_point = UPOWER_OPP_NUM;
+		i = UPOWER_OPP_NUM;
+	}
 #else
-	return 0;
+	i = -1;
 #endif
+	return i;
+
 }
 
 #ifdef UPOWER_USE_QOS_IPI
 #if UPOWER_ENABLE_TINYSYS_SSPM
 void upower_send_data_ipi(phys_addr_t phy_addr, unsigned long long size)
 {
+#if defined(CONFIG_MACH_MT6771)
 	struct qos_data qos_d;
+#else
+	struct qos_ipi_data qos_d;
+#endif
 
 	qos_d.cmd = QOS_IPI_UPOWER_DATA_TRANSFER;
 	qos_d.u.upower_data.arg[0] = phy_addr;
@@ -575,7 +644,11 @@ void upower_send_data_ipi(phys_addr_t phy_addr, unsigned long long size)
 
 void upower_dump_data_ipi(void)
 {
+#if defined(CONFIG_MACH_MT6771)
 	struct qos_data qos_d;
+#else
+	struct qos_ipi_data qos_d;
+#endif
 
 	qos_d.cmd = QOS_IPI_UPOWER_DUMP_TABLE;
 	qos_ipi_to_sspm_command(&qos_d, 1);
@@ -780,6 +853,10 @@ static int __init upower_init(void)
 	return 0;
 #endif
 
+#ifdef SUPPORT_UPOWER_DCONFIG
+	upower_by_doe();
+#endif
+
 /* PTP has no efuse, so volt will be set to orig data
  * before upower_init_volt(), PTP has called upower_update_volt_by_eem()
  */
@@ -810,10 +887,12 @@ static int __init upower_init(void)
 
 	upower_update_dyn_pwr();
 	upower_update_lkg_pwr();
-#ifndef CONFIG_MACH_MT8168
+#if defined(CONFIG_MACH_MT6893) || defined(TRIGEAR_LEAKAGE)
+	get_pwr_efficiency();
+#else
 	get_L_pwr_efficiency();
-#endif
 	get_LL_pwr_efficiency();
+#endif
 	turn = upower_cal_turn_point();
 	set_sched_turn_point_cap();
 	upower_debug("@@~turn point is %d\n", turn);
