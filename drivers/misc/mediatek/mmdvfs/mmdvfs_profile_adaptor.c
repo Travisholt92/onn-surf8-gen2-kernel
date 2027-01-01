@@ -30,8 +30,8 @@
 
 #include "mmdvfs_mgr.h"
 #include "mmdvfs_internal.h"
-#ifdef CONFIG_MTK_FREQ_HOPPING
-#include "mtk_freqhopping_drv.h"
+#ifdef PLL_HOPPING_READY
+#include <mtk_freqhopping_drv.h>
 #endif
 
 #ifdef USE_DDR_TYPE
@@ -1138,9 +1138,7 @@ u32 mmdvfs_qos_get_cur_thres(struct mmdvfs_pm_qos_request *req,
 #if 1
 static int get_qos_step(s32 opp)
 {
-	if (opp == MMDVFS_FINE_STEP_UNREQUEST)
-		return opp;
-	if (opp >= ARRAY_SIZE(legacy_to_qos_step))
+	if (opp < 0 || opp >= ARRAY_SIZE(legacy_to_qos_step))
 		return MMDVFS_FINE_STEP_UNREQUEST;
 
 	return legacy_to_qos_step[opp].qos_step;

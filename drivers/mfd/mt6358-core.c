@@ -17,6 +17,7 @@
 #include <linux/of_device.h>
 #include <linux/of_irq.h>
 #include <linux/regmap.h>
+#include <linux/wakeup_reason.h>
 #if defined(CONFIG_MTK_PMIC_CHIP_MT6357)
 #include <linux/mfd/mt6357/irq.h>
 #include <linux/mfd/mt6357/registers.h>
@@ -97,10 +98,15 @@ static const struct mfd_cell mt6359_devs[] = {
 	}, {
 		.name = "mt6359-misc",
 		.of_compatible = "mediatek,mt6359-misc",
-	},
-	{
+	}, {
 		.name = "mt6359p-misc",
 		.of_compatible = "mediatek,mt6359p-misc",
+	}, {
+		.name = "mt635x-ot-debug",
+		.of_compatible = "mediatek,mt635x-ot-debug",
+	}, {
+		.name = "pmic-oc-debug",
+		.of_compatible = "mediatek,pmic-oc-debug",
 	},
 };
 
@@ -178,6 +184,11 @@ static void mt6358_irq_sp_handler(struct mt6358_chip *chip,
 				sta_reg, sp_int_status,
 				pmic_irqs[hwirq].name, hwirq,
 				irq_get_trigger_type(virq));
+			if (!strncmp(pmic_irqs[hwirq].name, "chrdet_edge", 11)) {
+				regmap_write(chip->regmap, sta_reg, BIT(j));
+				sp_int_status &= ~BIT(j);
+			}
+			log_threaded_irq_wakeup_reason(virq, chip->irq);
 			if (virq)
 				handle_nested_irq(virq);
 		}
@@ -218,7 +229,17 @@ static void mt6358_irq_enable(struct irq_data *data)
 
 	int_regs = (hwirq - sp_top->hwirq_base) / 16;
 	en_reg = sp_top->en_reg + 0x6 * int_regs;
+#if defined(CONFIG_MTK_PMIC_CHIP_MT6359) || \
+defined(CONFIG_MTK_PMIC_CHIP_MT6359P)
+	/* PMIC MT6359 miss LDO_INT_CON1_SET/CLR, use LDO_INT_CON1 */
+	if (en_reg == MT6359_LDO_TOP_INT_CON1)
+		regmap_update_bits(chip->regmap,
+				   en_reg, BIT(hwirq % 16), BIT(hwirq % 16));
+	else
+		regmap_write(chip->regmap, en_reg + 0x2, 0x1 << (hwirq % 16));
+#else
 	regmap_write(chip->regmap, en_reg + 0x2, 0x1 << (hwirq % 16));
+#endif
 }
 
 static void mt6358_irq_disable(struct irq_data *data)
@@ -230,7 +251,17 @@ static void mt6358_irq_disable(struct irq_data *data)
 
 	int_regs = (hwirq - sp_top->hwirq_base) / 16;
 	en_reg = sp_top->en_reg + 0x6 * int_regs;
+#if defined(CONFIG_MTK_PMIC_CHIP_MT6359) || \
+defined(CONFIG_MTK_PMIC_CHIP_MT6359P)
+	/* PMIC MT6359 miss LDO_INT_CON1_SET/CLR, use LDO_INT_CON1 */
+	if (en_reg == MT6359_LDO_TOP_INT_CON1)
+		regmap_update_bits(chip->regmap,
+				   en_reg, BIT(hwirq % 16), 0);
+	else
+		regmap_write(chip->regmap, en_reg + 0x4, 0x1 << (hwirq % 16));
+#else
 	regmap_write(chip->regmap, en_reg + 0x4, 0x1 << (hwirq % 16));
+#endif
 }
 
 static void mt6358_irq_lock(struct irq_data *data)
@@ -318,6 +349,10 @@ static int mt6358_irq_init(struct mt6358_chip *chip)
 		if (ret < 0) {
 			dev_notice(chip->dev, "%s missing pmic-irqs\n", name);
 			break;
+		} else if (sp >= chip->num_sps) {
+			dev_notice(chip->dev, "%s has invalid sp %d\n",
+				   name, sp);
+			break;
 		}
 		pmic_irq = pmic_irqs + hwirq;
 		pmic_irq->name = name;
@@ -356,7 +391,9 @@ static int mt6358_irq_init(struct mt6358_chip *chip)
 	}
 
 	ret = devm_request_threaded_irq(chip->dev, chip->irq, NULL,
-		mt6358_irq_handler, IRQF_ONESHOT, mt6358_irq_chip.name, chip);
+					mt6358_irq_handler,
+					IRQF_ONESHOT,
+					mt6358_irq_chip.name, chip);
 	if (ret) {
 		dev_notice(chip->dev, "failed to register irq=%d; err: %d\n",
 			chip->irq, ret);
