@@ -521,7 +521,7 @@ static void wusb3801_read_current(struct wusb3801_chip *chip){
 
 	rc = i2c_smbus_read_byte_data(chip->client,
 				WUSB3801_REG_STATUS);
-	if (rc<0) {
+	if (IS_ERR_VALUE(rc)) {
 		dev_err(cdev, "%s: failed to read\n", __func__);
 		if(wusb3801_reset_device(chip)< 0)
 			dev_err(cdev, "%s: failed to reset\n", __func__);
@@ -621,7 +621,7 @@ static int wusb3801_write_masked_byte(struct i2c_client *client,
 		goto out;
 	}
 	rc = i2c_smbus_read_byte_data(client, addr);
-	if (rc<0)
+	if (IS_ERR_VALUE(rc))
 	{
 	}
 	else
@@ -638,7 +638,7 @@ static int wusb3801_read_device_id(struct wusb3801_chip *chip)
 	struct device *cdev = &chip->client->dev;
 	int rc;
 	rc = i2c_smbus_read_byte_data(chip->client, WUSB3801_REG_VERSION_ID);
-	if (rc<0)
+	if (IS_ERR_VALUE(rc))
 		return rc;
 	dev_info(cdev, "VendorID register: 0x%02x\n", rc );
 	if((rc & WUSB3801_VENDOR_ID_MASK) != WUSB3801_VENDOR_ID){
@@ -648,7 +648,7 @@ static int wusb3801_read_device_id(struct wusb3801_chip *chip)
 	dev_info(cdev, "Vendor id: 0x%02x, Version id: 0x%02x\n", rc & WUSB3801_VENDOR_ID_MASK,
 	                                                         (rc & WUSB3801_VERSION_ID_MASK) >> 3);
 	rc = i2c_smbus_read_byte_data(chip->client, WUSB3801_REG_TEST_01);
-	if (rc<0)
+	if (IS_ERR_VALUE(rc))
 		return rc;
 	chip->dev_sub_id = rc & WUSB3801_VENDOR_SUB_ID_MASK;
 	dev_info(cdev, "VendorSUBID register: 0x%02x\n", rc & WUSB3801_VENDOR_SUB_ID_MASK );
@@ -662,7 +662,7 @@ static int wusb3801_update_status(struct wusb3801_chip *chip)
 
 	/* Get control0 register */
 	rc = i2c_smbus_read_byte_data(chip->client, WUSB3801_REG_CONTROL0);
-	if (rc<0) {
+	if (IS_ERR_VALUE(rc)) {
 		dev_err(cdev, "%s: fail to read mode\n", __func__);
 		return rc;
 	}
@@ -734,7 +734,7 @@ static int wusb3801_set_chip_state(struct wusb3801_chip *chip, uint8_t state)
 			             WUSB3801_DISABLED :        \
 			             0);
 
-	if (rc<0) {
+	if (IS_ERR_VALUE(rc)) {
 		dev_err(cdev, "failed to write state machine(%d)\n", rc);
 	}
 
@@ -757,7 +757,7 @@ static int wusb3801_set_mode(struct wusb3801_chip *chip, uint8_t mode)
 				mode);
 				*/
 	rc = i2c_smbus_read_byte_data(chip->client, WUSB3801_REG_CONTROL0);
-	if (rc<0) {
+	if (IS_ERR_VALUE(rc)) {
 		dev_err(cdev, "%s: fail to read mode\n", __func__);
 		return rc;
 	}
@@ -767,20 +767,20 @@ static int wusb3801_set_mode(struct wusb3801_chip *chip, uint8_t mode)
  	rc = i2c_smbus_write_byte_data(chip->client,
 			   WUSB3801_REG_CONTROL0, rc);
 
-	if (rc<0) {
+	if (IS_ERR_VALUE(rc)) {
 		dev_err(cdev, "failed to write mode(%d)\n", rc);
 		return rc;
 	}
 
 	//Clear the chip interrupt
 	rc = i2c_smbus_read_byte_data(chip->client, WUSB3801_REG_INTERRUPT);
-	if (rc<0) {
+	if (IS_ERR_VALUE(rc)) {
 		dev_err(cdev, "%s: fail to clear chip interrupt\n", __func__);
 		return rc;
 	}
 
 	rc = i2c_smbus_read_byte_data(chip->client, WUSB3801_REG_CONTROL0);
-	if (rc<0) {
+	if (IS_ERR_VALUE(rc)) {
 		dev_err(cdev, "%s: fail to read chip interrupt\n", __func__);
 		return rc;
 	}
@@ -788,7 +788,7 @@ static int wusb3801_set_mode(struct wusb3801_chip *chip, uint8_t mode)
 	rc = i2c_smbus_write_byte_data(chip->client,
 			   WUSB3801_REG_CONTROL0, rc);
 
-	if (rc<0) {
+	if (IS_ERR_VALUE(rc)) {
 		dev_err(cdev, "failed to enable chip interrupt(%d)\n", rc);
 		return rc;
 	}
@@ -816,7 +816,7 @@ static int wusb3801_set_dfp_power(struct wusb3801_chip *chip, uint8_t hcurrent)
 					WUSB3801_REG_CONTROL0,
 					WUSB3801_HOST_CUR_MASK,
 					hcurrent);
-	if (rc<0) {
+	if (IS_ERR_VALUE(rc)) {
 		dev_err(cdev, "failed to write current(%d)\n", rc);
 		return rc;
 	}
@@ -845,7 +845,7 @@ static int wusb3801_init_force_dfp_power(struct wusb3801_chip *chip)
 					WUSB3801_REG_CONTROL0,
 					WUSB3801_HOST_CUR_MASK,
 					WUSB3801_HOST_3000MA);
-	if (rc<0) {
+	if (IS_ERR_VALUE(rc)) {
 		dev_err(cdev, "failed to write current\n");
 		return rc;
 	}
@@ -891,21 +891,21 @@ static int wusb3801_init_reg(struct wusb3801_chip *chip)
 
 	/* change current */
 	rc = wusb3801_init_force_dfp_power(chip);
-	if (rc<0)
+	if (IS_ERR_VALUE(rc))
 		dev_err(cdev, "%s: failed to force dfp power\n",
 				__func__);
 
 
 	/* change mode */
 	rc = wusb3801_set_mode(chip, chip->pdata->init_mode);
-	if (rc<0)
+	if (IS_ERR_VALUE(rc))
 		dev_err(cdev, "%s: failed to set mode\n",
 				__func__);
 
         rc = wusb3801_set_chip_state(chip,
 				WUSB3801_STATE_ERROR_RECOVERY);
 
-	if (rc<0)
+	if (IS_ERR_VALUE(rc))
 		dev_err(cdev, "%s: Reset state failed.\n",
 				__func__);
 
@@ -927,11 +927,11 @@ static int wusb3801_reset_device(struct wusb3801_chip *chip)
 	*/
 
 	rc = wusb3801_update_status(chip);
-	if (rc<0)
+	if (IS_ERR_VALUE(rc))
 		dev_err(cdev, "fail to read status\n");
 
 	rc = wusb3801_init_reg(chip);
-	if (rc<0)
+	if (IS_ERR_VALUE(rc))
 		dev_err(cdev, "fail to init reg\n");
 
 	wusb3801_detach(chip);
@@ -941,7 +941,7 @@ static int wusb3801_reset_device(struct wusb3801_chip *chip)
 				WUSB3801_REG_CONTROL0,
 				WUSB3801_INT_MASK,
 				WUSB3801_INT_ENABLE);
-	if (rc<0) {
+	if (IS_ERR_VALUE(rc)) {
 		dev_err(cdev, "%s: fail to init\n", __func__);
 		return rc;
 	}
@@ -974,7 +974,7 @@ static ssize_t wregdump_show(struct device *dev,
 	for (i = WUSB3801_REG_VERSION_ID ; i <= WUSB3801_REG_TEST_12; i++)
 	{
 		rc = i2c_smbus_read_byte_data(chip->client, (uint8_t)i);
-		if (rc<0)
+		if (IS_ERR_VALUE(rc))
 		{
 			pr_err("cannot read 0x%02x\n", i);
 			rc = 0;
@@ -1040,7 +1040,7 @@ static ssize_t fcc_status_show(struct device *dev,
 	mutex_unlock(&chip->mlock);
 
 
-	if (rc<0)
+	if (IS_ERR_VALUE(rc))
 	{
 		pr_err("cannot read WUSB3801_REG_STATUS\n");
 		rc = 0xFF;
@@ -1145,7 +1145,7 @@ static ssize_t wchip_state_store(struct device *dev,
 
 
 		rc = wusb3801_set_chip_state(chip, (uint8_t)state);
-		if (rc<0) {
+		if (IS_ERR_VALUE(rc)) {
 			mutex_unlock(&chip->mlock);
 			return rc;
 		}
@@ -1236,14 +1236,14 @@ static ssize_t wmode_store(struct device *dev,
 		 * KNOWN LIMITATION
 		 */
 		rc = wusb3801_set_mode(chip, (uint8_t)mode);
-		if (rc<0) {
+		if (IS_ERR_VALUE(rc)) {
 			mutex_unlock(&chip->mlock);
 			return rc;
 		}
 
 		rc = wusb3801_set_chip_state(chip,
 					WUSB3801_STATE_ERROR_RECOVERY);
-		if (rc<0) {
+		if (IS_ERR_VALUE(rc)) {
 			mutex_unlock(&chip->mlock);
 			return rc;
 		}
@@ -1294,7 +1294,7 @@ static ssize_t wdttime_store(struct device *dev,
 		mutex_lock(&chip->mlock);
 		rc = wusb3801_set_toggle_time(chip, (uint8_t)dttime);
 		mutex_unlock(&chip->mlock);
-		if (rc<0)
+		if (IS_ERR_VALUE(rc))
 			return rc;
 
 		return size;
@@ -1339,7 +1339,7 @@ static ssize_t whostcur_store(struct device *dev,
 		mutex_lock(&chip->mlock);
 		rc = wusb3801_set_dfp_power(chip, (uint8_t)buf);
 		mutex_unlock(&chip->mlock);
-		if (rc<0)
+		if (IS_ERR_VALUE(rc))
 			return rc;
 
 		return size;
@@ -1394,7 +1394,7 @@ static ssize_t wreset_store(struct device *dev,
 		mutex_lock(&chip->mlock);
 		rc = wusb3801_reset_device(chip);
 		mutex_unlock(&chip->mlock);
-		if (rc<0)
+		if (IS_ERR_VALUE(rc))
 			return rc;
 
 		return size;
@@ -1537,9 +1537,9 @@ static void wusb3801_bclvl_changed(struct wusb3801_chip *chip)
 
 	rc = i2c_smbus_read_byte_data(chip->client,
 				WUSB3801_REG_STATUS);
-	if (rc<0) {
+	if (IS_ERR_VALUE(rc)) {
 		dev_err(cdev, "%s: failed to read\n", __func__);
-		if(wusb3801_reset_device(chip)<0)
+		if(IS_ERR_VALUE(wusb3801_reset_device(chip)))
 			dev_err(cdev, "%s: failed to reset\n", __func__);
 		return;
 	}
@@ -1598,7 +1598,7 @@ static void wusb3801_src_detected(struct wusb3801_chip *chip)
 	struct device *cdev = &chip->client->dev;
    if((chip->mode & WUSB3801_ROLE_MASK) == BIT_REG_CTRL0_RLE_SRC){
 		dev_err(cdev, "not support in source mode\n");
-		if(wusb3801_reset_device(chip)<0)
+		if(IS_ERR_VALUE(wusb3801_reset_device(chip)))
 			dev_err(cdev, "%s: failed to reset\n", __func__);
 		return;
 	}
@@ -1623,7 +1623,7 @@ static void wusb3801_snk_detected(struct wusb3801_chip *chip)
 	dev_info(cdev, "%s \n",__func__);
 	if((chip->mode & WUSB3801_ROLE_MASK) == BIT_REG_CTRL0_RLE_SNK){
 		dev_err(cdev, "not support in sink mode\n");
-		if(wusb3801_reset_device(chip)<0)
+		if(IS_ERR_VALUE(wusb3801_reset_device(chip)))
 			dev_err(cdev, "%s: failed to reset\n", __func__);
 		return;
 	}
@@ -1646,7 +1646,7 @@ static void wusb3801_dbg_acc_detected(struct wusb3801_chip *chip)
 	dev_info(cdev, "%s \n",__func__);
 	if (chip->mode & BIT_REG_CTRL0_DIS_ACC) {
 		dev_err(cdev, "not support accessory mode\n");
-		if(wusb3801_reset_device(chip)<0)
+		if(IS_ERR_VALUE(wusb3801_reset_device(chip)))
 			dev_err(cdev, "%s: failed to reset\n", __func__);
 		return;
 	}
@@ -1664,7 +1664,7 @@ static void wusb3801_aud_acc_detected(struct wusb3801_chip *chip)
 	dev_info(cdev, "%s \n",__func__);
 	if (chip->mode & BIT_REG_CTRL0_DIS_ACC) {
 		dev_err(cdev, "not support accessory mode\n");
-		if(wusb3801_reset_device(chip)<0)
+		if(IS_ERR_VALUE(wusb3801_reset_device(chip)))
 			dev_err(cdev, "%s: failed to reset\n", __func__);
 		return;
 	}
@@ -1692,7 +1692,7 @@ static int reset_patch(struct wusb3801_chip *chip)
 	//reg10 write 0x55
 	rc = i2c_smbus_write_byte_data(chip->client,
 			WUSB3801_REG_TEST_04, 0x55);
-	if (rc<0) {
+	if (IS_ERR_VALUE(rc)) {
 		dev_err(cdev, "write reg3 0x1 failed 0x%02x\n", rc);
 		return rc;
 	}
@@ -1700,7 +1700,7 @@ static int reset_patch(struct wusb3801_chip *chip)
 	//reg10 write 0x00
 	rc = i2c_smbus_write_byte_data(chip->client,
 			WUSB3801_REG_TEST_04, 0x00);
-	if (rc<0) {
+	if (IS_ERR_VALUE(rc)) {
 		dev_err(cdev, "write reg3 0x1 failed 0x%02x\n", rc);
 		return rc;
 	}
@@ -1752,7 +1752,7 @@ static void wusb3801_detach(struct wusb3801_chip *chip)
 	//Excute the defered init mode into drp+try.snk when detached
 	if(chip->defer_init == 1) {
 		dev_err(cdev, "%s: reset to init mode\n", __func__);
-		if (wusb3801_set_mode(chip, chip->pdata->init_mode)<0)
+		if (IS_ERR_VALUE(wusb3801_set_mode(chip, chip->pdata->init_mode)))
 			dev_err(cdev, "%s: failed to set init mode\n", __func__);
 		chip->defer_init = 0;
 	}
@@ -1801,7 +1801,7 @@ static void wusb3801_attach(struct wusb3801_chip *chip)
 	/* get status */
 	rc = i2c_smbus_read_byte_data(chip->client,
 			WUSB3801_REG_STATUS);
-	if (rc<0) {
+	if (IS_ERR_VALUE(rc)) {
 		dev_err(cdev, "%s: failed to read status\n", __func__);
 		return;
 	}
@@ -1832,7 +1832,7 @@ static void wusb3801_attach(struct wusb3801_chip *chip)
 	if (chip->state != WUSB3801_STATE_ERROR_RECOVERY) {
 		rc = wusb3801_set_chip_state(chip,
 				WUSB3801_STATE_ERROR_RECOVERY);
-		if (rc<0)
+		if (IS_ERR_VALUE(rc))
 			dev_err(cdev, "%s: failed to set error recovery\n",
 					__func__);
 		wusb3801_detach(chip);
@@ -1868,7 +1868,7 @@ static void wusb3801_attach(struct wusb3801_chip *chip)
 	default:
 		rc = wusb3801_set_chip_state(chip,
 				WUSB3801_STATE_ERROR_RECOVERY);
-		if (rc<0)
+		if (IS_ERR_VALUE(rc))
 			dev_err(cdev, "%s: failed to set error recovery\n",
 					__func__);
 
@@ -1890,14 +1890,14 @@ static void wusb3801_work_handler(struct work_struct *work)
 	/* get interrupt */
 	rc = i2c_smbus_read_byte_data(chip->client, WUSB3801_REG_INTERRUPT);
 	mutex_unlock(&chip->mlock);
-	if (rc<0) {
+	if (IS_ERR_VALUE(rc)) {
 		dev_err(cdev, "%s: failed to read interrupt\n", __func__);
 		goto work_unlock;
 	}
 	int_sts = rc & WUSB3801_INT_STS_MASK;
 
 	rc = i2c_smbus_read_byte_data(chip->client, WUSB3801_REG_STATUS);
-	if (rc<0) {
+	if (IS_ERR_VALUE(rc)) {
 		dev_err(cdev, "%s: failed to read reg status\n", __func__);
 		goto work_unlock;
 	}
@@ -2127,7 +2127,7 @@ static int wusb3801_probe(struct i2c_client *client,
 	mutex_init(&chip->mlock);
 
 	ret = wusb3801_create_devices(cdev);
-	if (ret<0) {
+	if (IS_ERR_VALUE(ret)) {
 		dev_err(cdev, "could not create devices\n");
 		goto err3;
 	}
@@ -2165,7 +2165,7 @@ static int wusb3801_probe(struct i2c_client *client,
 	enable_irq_wake(chip->irq_gpio);
 	//huanglei add for debug init reg status begin
 	ret = i2c_smbus_read_byte_data(chip->client, WUSB3801_REG_STATUS);
-	if (ret<0) {
+	if (IS_ERR_VALUE(ret)) {
 		dev_err(cdev, "%s: failed to read reg status\n", __func__);
 	}
 	dev_err(cdev, "%s WUSB3801_REG_STATUS : 0x%02x\n", __func__, ret);
@@ -2257,9 +2257,9 @@ static void wusb3801_shutdown(struct i2c_client *client)
 	struct wusb3801_chip *chip = i2c_get_clientdata(client);
 	struct device *cdev = &client->dev;
 
-	if ((wusb3801_set_mode(chip, WUSB3801_SNK)<0) ||
-			(wusb3801_set_chip_state(chip,
-					WUSB3801_STATE_ERROR_RECOVERY)<0))
+	if ((IS_ERR_VALUE(wusb3801_set_mode(chip, WUSB3801_SNK))) ||
+			(IS_ERR_VALUE(wusb3801_set_chip_state(chip,
+					WUSB3801_STATE_ERROR_RECOVERY))))
 		dev_err(cdev, "%s: failed to set sink mode\n", __func__);
 }
 

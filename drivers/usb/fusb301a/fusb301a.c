@@ -216,7 +216,7 @@ static int fusb301_read_device_id(struct fusb301_chip *chip)
 	int rc;
 	rc = i2c_smbus_read_byte_data(chip->client,
 				FUSB301_REG_DEVICEID);
-	if (rc<0)
+	if (IS_ERR_VALUE(rc))
 		return rc;
 	chip->dev_id = rc;
 	dev_info(cdev, "device id: 0x%02x\n", rc);
@@ -230,7 +230,7 @@ static int fusb301_update_status(struct fusb301_chip *chip)
 	u16 control_now;
 	/* read mode & control register */
 	rc = i2c_smbus_read_word_data(chip->client, FUSB301_REG_MODES);
-	if (rc<0) {
+	if (IS_ERR_VALUE(rc)) {
 		dev_err(cdev, "%s: fail to read mode\n", __func__);
 		return rc;
 	}
@@ -258,7 +258,7 @@ static int fusb301_set_chip_state(struct fusb301_chip *chip, u8 state)
 				state == FUSB_STATE_ERROR_RECOVERY ? FUSB301_ERR_REC:
 				state == FUSB_STATE_UNATTACHED_SNK ? FUSB301_UNATT_SNK:
 				FUSB301_UNATT_SRC);
-	if (rc<0) {
+	if (IS_ERR_VALUE(rc)) {
 		dev_err(cdev, "failed to write manual(%d)\n", rc);
 	}
 	return rc;
@@ -274,7 +274,7 @@ static int fusb301_set_mode(struct fusb301_chip *chip, u8 mode)
 	if (mode != chip->mode) {
 		rc = i2c_smbus_write_byte_data(chip->client,
 				FUSB301_REG_MODES, mode);
-		if (rc<0) {
+		if (IS_ERR_VALUE(rc)) {
 			dev_err(cdev, "%s: failed to write mode\n", __func__);
 			return rc;
 		}
@@ -301,7 +301,7 @@ static int fusb301_set_dfp_power(struct fusb301_chip *chip, u8 hcurrent)
 					FUSB301_REG_CONTROL,
 					FUSB301_HOST_CUR_MASK,
 					hcurrent);
-	if (rc<0) {
+	if (IS_ERR_VALUE(rc)) {
 		dev_err(cdev, "failed to write current(%d)\n", rc);
 		return rc;
 	}
@@ -325,7 +325,7 @@ static int fusb301_init_force_dfp_power(struct fusb301_chip *chip)
 					FUSB301_REG_CONTROL,
 					FUSB301_HOST_CUR_MASK,
 					FUSB301_HOST_1500MA);
-	if (rc<0) {
+	if (IS_ERR_VALUE(rc)) {
 		dev_err(cdev, "failed to write current\n");
 		return rc;
 	}
@@ -349,7 +349,7 @@ static int fusb301_set_toggle_time(struct fusb301_chip *chip, u8 toggle_time)
 					FUSB301_REG_CONTROL,
 					FUSB301_TGL_MASK,
 					toggle_time);
-	if (rc<0) {
+	if (IS_ERR_VALUE(rc)) {
 		dev_err(cdev, "failed to write toggle time\n");
 		return rc;
 	}
@@ -363,23 +363,23 @@ static int fusb301_init_reg(struct fusb301_chip *chip)
 	int rc = 0;
 	/* change current */
 	rc = fusb301_init_force_dfp_power(chip);
-	if (rc<0)
+	if (IS_ERR_VALUE(rc))
 		dev_err(cdev, "%s: failed to force dfp power\n",
 				__func__);
 	/* change toggle time */
 	rc = fusb301_set_toggle_time(chip, chip->pdata->dttime);
-	if (rc<0)
+	if (IS_ERR_VALUE(rc))
 		dev_err(cdev, "%s: failed to set toggle time\n",
 				__func__);
 	/* change mode */
 	rc = fusb301_set_mode(chip, chip->pdata->init_mode);
-	if (rc<0)
+	if (IS_ERR_VALUE(rc))
 		dev_err(cdev, "%s: failed to set mode\n",
 				__func__);
 	/* set error recovery state */
 	rc = fusb301_set_chip_state(chip,
 				FUSB_STATE_ERROR_RECOVERY);
-	if (rc<0)
+	if (IS_ERR_VALUE(rc))
 		dev_err(cdev, "%s: failed to set error recovery state\n",
 				__func__);
 	return rc;
@@ -391,16 +391,16 @@ static int fusb301_reset_device(struct fusb301_chip *chip)
 	rc = i2c_smbus_write_byte_data(chip->client,
 					FUSB301_REG_RESET,
 					FUSB301_SW_RESET);
-	if (rc<0) {
+	if (IS_ERR_VALUE(rc)) {
 		dev_err(cdev, "reset fails\n");
 		return rc;
 	}
 	msleep(10);
 	rc = fusb301_update_status(chip);
-	if (rc<0)
+	if (IS_ERR_VALUE(rc))
 		dev_err(cdev, "fail to read status\n");
 	rc = fusb301_init_reg(chip);
-	if (rc<0)
+	if (IS_ERR_VALUE(rc))
 		dev_err(cdev, "fail to init reg\n");
 	fusb301_detach(chip);
 	/* clear global interrupt mask */
@@ -408,7 +408,7 @@ static int fusb301_reset_device(struct fusb301_chip *chip)
 				FUSB301_REG_CONTROL,
 				FUSB301_INT_MASK,
 				FUSB301_INT_ENABLE);
-	if (rc<0) {
+	if (IS_ERR_VALUE(rc)) {
 		dev_err(cdev, "%s: fail to init\n", __func__);
 		return rc;
 	}
@@ -431,7 +431,7 @@ static ssize_t fregdump_show(struct device *dev,
 	mutex_lock(&chip->mlock);
 	for (i = 0 ; i < 5; i++) {
 		rc = i2c_smbus_read_word_data(chip->client, start_reg[(i*2)]);
-		if (rc<0) {
+		if (IS_ERR_VALUE(rc)) {
 			pr_err("cannot read 0x%02x\n", start_reg[(i*2)]);
 			rc = 0;
 		}
@@ -512,7 +512,7 @@ static ssize_t fchip_state_store(struct device *dev,
 			return -EINVAL;
 		}
 		rc = fusb301_set_chip_state(chip, (u8)state);
-		if (rc<0) {
+		if (IS_ERR_VALUE(rc)) {
 			mutex_unlock(&chip->mlock);
 			return rc;
 		}
@@ -574,13 +574,13 @@ static ssize_t fmode_store(struct device *dev,
 		 * KNOWN LIMITATION
 		 */
 		rc = fusb301_set_mode(chip, (u8)mode);
-		if (rc<0) {
+		if (IS_ERR_VALUE(rc)) {
 			mutex_unlock(&chip->mlock);
 			return rc;
 		}
 		rc = fusb301_set_chip_state(chip,
 					FUSB_STATE_ERROR_RECOVERY);
-		if (rc<0) {
+		if (IS_ERR_VALUE(rc)) {
 			mutex_unlock(&chip->mlock);
 			return rc;
 		}
@@ -615,7 +615,7 @@ static ssize_t fdttime_store(struct device *dev,
 		mutex_lock(&chip->mlock);
 		rc = fusb301_set_toggle_time(chip, (u8)dttime);
 		mutex_unlock(&chip->mlock);
-		if (rc<0)
+		if (IS_ERR_VALUE(rc))
 			return rc;
 		return size;
 	}
@@ -646,7 +646,7 @@ static ssize_t fhostcur_store(struct device *dev,
 		mutex_lock(&chip->mlock);
 		rc = fusb301_set_dfp_power(chip, (u8)buf);
 		mutex_unlock(&chip->mlock);
-		if (rc<0)
+		if (IS_ERR_VALUE(rc))
 			return rc;
 		return size;
 	}
@@ -678,7 +678,7 @@ static ssize_t freset_store(struct device *dev,
 		mutex_lock(&chip->mlock);
 		rc = fusb301_reset_device(chip);
 		mutex_unlock(&chip->mlock);
-		if (rc<0)
+		if (IS_ERR_VALUE(rc))
 			return rc;
 		return size;
 	}
@@ -890,9 +890,9 @@ static void fusb301_bclvl_changed(struct fusb301_chip *chip)
 	u8 status, type;
 	rc = i2c_smbus_read_word_data(chip->client,
 				FUSB301_REG_STATUS);
-	if (rc<0) {
+	if (IS_ERR_VALUE(rc)) {
 		dev_err(cdev, "%s: failed to read\n", __func__);
-		if(fusb301_reset_device(chip)<0)
+		if(IS_ERR_VALUE(fusb301_reset_device(chip)))
 			dev_err(cdev, "%s: failed to reset\n", __func__);
 		return;
 	}
@@ -921,7 +921,7 @@ static void fusb301_src_detected(struct fusb301_chip *chip)
 	struct device *cdev = &chip->client->dev;
 	if (chip->mode & (FUSB301_SRC | FUSB301_SRC_ACC)) {
 		dev_err(cdev, "not support in source mode\n");
-		if(fusb301_reset_device(chip)<0)
+		if(IS_ERR_VALUE(fusb301_reset_device(chip)))
 			dev_err(cdev, "%s: failed to reset\n", __func__);
 		return;
 	}
@@ -936,18 +936,18 @@ static void fusb301_snk_detected(struct fusb301_chip *chip)
 	struct device *cdev = &chip->client->dev;
 	if (chip->mode & (FUSB301_SNK | FUSB301_SNK_ACC)) {
 		dev_err(cdev, "not support in sink mode\n");
-		if(fusb301_reset_device(chip)<0)
+		if(IS_ERR_VALUE(fusb301_reset_device(chip)))
 			dev_err(cdev, "%s: failed to reset\n", __func__);
 		return;
 	}
 	/* SW Try.SNK Workaround below Rev 1.2 */
 	if ((!chip->triedsnk) &&
 		(chip->mode & (FUSB301_DRP | FUSB301_DRP_ACC))) {
-		if ((fusb301_set_mode(chip, FUSB301_SNK)<0) ||
-			(fusb301_set_chip_state(chip,
-						FUSB_STATE_UNATTACHED_SNK))<0) {
+		if ((IS_ERR_VALUE(fusb301_set_mode(chip, FUSB301_SNK))) ||
+			IS_ERR_VALUE(fusb301_set_chip_state(chip,
+						FUSB_STATE_UNATTACHED_SNK))) {
 			dev_err(cdev, "%s: failed to config trySnk\n", __func__);
-			if(fusb301_reset_device(chip)<0)
+			if(IS_ERR_VALUE(fusb301_reset_device(chip)))
 				dev_err(cdev, "%s: failed to reset\n", __func__);
 		} else {
 			fusb_update_state(chip, FUSB_STATE_TRY_SNK);
@@ -975,7 +975,7 @@ static void fusb301_dbg_acc_detected(struct fusb301_chip *chip)
 	struct device *cdev = &chip->client->dev;
 	if (chip->mode & (FUSB301_SRC | FUSB301_SNK | FUSB301_DRP)) {
 		dev_err(cdev, "not support accessory mode\n");
-		if(fusb301_reset_device(chip)<0)
+		if(IS_ERR_VALUE(fusb301_reset_device(chip)))
 			dev_err(cdev, "%s: failed to reset\n", __func__);
 		return;
 	}
@@ -990,7 +990,7 @@ static void fusb301_aud_acc_detected(struct fusb301_chip *chip)
 	struct device *cdev = &chip->client->dev;
 	if (chip->mode & (FUSB301_SRC | FUSB301_SNK | FUSB301_DRP)) {
 		dev_err(cdev, "not support accessory mode\n");
-		if(fusb301_reset_device(chip)<0)
+		if(IS_ERR_VALUE(fusb301_reset_device(chip)))
 			dev_err(cdev, "%s: failed to reset\n", __func__);
 		return;
 	}
@@ -1003,11 +1003,11 @@ static void fusb301_aud_acc_detected(struct fusb301_chip *chip)
 static void fusb301_timer_try_expired(struct fusb301_chip *chip)
 {
 	struct device *cdev = &chip->client->dev;
-	if ((fusb301_set_mode(chip, FUSB301_SRC)<0) ||
-		(fusb301_set_chip_state(chip,
-					FUSB_STATE_UNATTACHED_SRC)<0)) {
+	if ((IS_ERR_VALUE(fusb301_set_mode(chip, FUSB301_SRC))) ||
+		(IS_ERR_VALUE(fusb301_set_chip_state(chip,
+					FUSB_STATE_UNATTACHED_SRC)))) {
 		dev_err(cdev, "%s: failed to config tryWaitSrc\n", __func__);
-		if(fusb301_reset_device(chip)<0)
+		if(IS_ERR_VALUE(fusb301_reset_device(chip)))
 			dev_err(cdev, "%s: failed to reset\n", __func__);
 	} else {
 		fusb_update_state(chip, FUSB_STATE_TRYWAIT_SRC);
@@ -1048,10 +1048,10 @@ static void fusb301_detach(struct fusb301_chip *chip)
 	if ((chip->triedsnk && chip->pdata->try_snk_emulation)
 					|| chip->role_switch) {
 		chip->role_switch = false;
-		if ((fusb301_set_mode(chip,
-						chip->pdata->init_mode)<0) ||
-			(fusb301_set_chip_state(chip,
-						FUSB_STATE_ERROR_RECOVERY)<0)) {
+		if ((IS_ERR_VALUE(fusb301_set_mode(chip,
+						chip->pdata->init_mode))) ||
+			(IS_ERR_VALUE(fusb301_set_chip_state(chip,
+						FUSB_STATE_ERROR_RECOVERY)))) {
 			dev_err(cdev, "%s: failed to set init mode\n", __func__);
 		}
 	}
@@ -1070,7 +1070,7 @@ static bool fusb301_is_vbus_off(struct fusb301_chip *chip)
 	int rc;
 	rc = i2c_smbus_read_byte_data(chip->client,
 				FUSB301_REG_STATUS);
-	if (rc<0) {
+	if (IS_ERR_VALUE(rc)) {
 		dev_err(cdev, "%s: failed to read status\n", __func__);
 		return false;
 	}
@@ -1081,7 +1081,7 @@ static bool fusb301_is_vbus_on(struct fusb301_chip *chip)
 	struct device *cdev = &chip->client->dev;
 	int rc;
 	rc = i2c_smbus_read_byte_data(chip->client, FUSB301_REG_STATUS);
-	if (rc<0) {
+	if (IS_ERR_VALUE(rc)) {
 		dev_err(cdev, "%s: failed to read status\n", __func__);
 		return false;
 	}
@@ -1099,7 +1099,7 @@ static bool fusb301_bclvl_detect_wa(struct fusb301_chip *chip,
 		(chip->try_attcnt < FUSB301_MAX_TRY_COUNT)) {
 		rc = fusb301_set_chip_state(chip,
 					FUSB_STATE_ERROR_RECOVERY);
-		if (rc<0) {
+		if (IS_ERR_VALUE(rc)) {
 			dev_err(cdev, "%s: failed to set error recovery state\n",
 					__func__);
 			goto err;
@@ -1128,7 +1128,7 @@ static void fusb301_attach(struct fusb301_chip *chip)
 	/* get status and type */
 	rc = i2c_smbus_read_word_data(chip->client,
 			FUSB301_REG_STATUS);
-	if (rc<0) {
+	if (IS_ERR_VALUE(rc)) {
 		dev_err(cdev, "%s: failed to read status\n", __func__);
 		return;
 	}
@@ -1141,7 +1141,7 @@ static void fusb301_attach(struct fusb301_chip *chip)
 		(chip->state != FUSB_STATE_TRYWAIT_SRC)) {
 		rc = fusb301_set_chip_state(chip,
 				FUSB_STATE_ERROR_RECOVERY);
-		if (rc<0)
+		if (IS_ERR_VALUE(rc))
 			dev_err(cdev, "%s: failed to set error recovery\n",
 					__func__);
 		fusb301_detach(chip);
@@ -1184,7 +1184,7 @@ static void fusb301_attach(struct fusb301_chip *chip)
 	default:
 		rc = fusb301_set_chip_state(chip,
 				FUSB_STATE_ERROR_RECOVERY);
-		if (rc<0)
+		if (IS_ERR_VALUE(rc))
 			dev_err(cdev, "%s: failed to set error recovery\n",
 					__func__);
 		fusb301_detach(chip);
@@ -1200,7 +1200,7 @@ static void fusb301_timer_work_handler(struct work_struct *work)
 	mutex_lock(&chip->mlock);
 	if (chip->state == FUSB_STATE_TRY_SNK) {
 		if (fusb301_is_vbus_on(chip)) {
-			if (fusb301_set_mode(chip,	chip->pdata->init_mode)<0) {
+			if (IS_ERR_VALUE(fusb301_set_mode(chip,	chip->pdata->init_mode))) {
 				dev_err(cdev, "%s: failed to set init mode\n", __func__);
 			}
 			chip->triedsnk = !chip->pdata->try_snk_emulation;
@@ -1223,7 +1223,7 @@ static void fusb301_work_handler(struct work_struct *work)
 	mutex_lock(&chip->mlock);
 	/* get interrupt */
 	rc = i2c_smbus_read_byte_data(chip->client, FUSB301_REG_INT);
-	if (rc<0) {
+	if (IS_ERR_VALUE(rc)) {
 		dev_err(cdev, "%s: failed to read interrupt\n", __func__);
 		goto work_unlock;
 	}
@@ -1423,15 +1423,15 @@ static int dual_role_set_prop(struct dual_role_phy_instance *dual_role,
 	chip->pdata->try_snk_emulation = false;
 	chip->triedsnk = !chip->pdata->try_snk_emulation;
 	rc = fusb301_set_mode(chip, (u8)mode);
-	if (rc<0) {
-		if (fusb301_reset_device(chip)<0)
+	if (IS_ERR_VALUE(rc)) {
+		if (IS_ERR_VALUE(fusb301_reset_device(chip)))
 			dev_err(cdev, "%s: failed to reset\n", __func__);
 		mutex_unlock(&chip->mlock);
 		return rc;
 	}
 	rc = fusb301_set_chip_state(chip, FUSB_STATE_ERROR_RECOVERY);
-	if (rc<0) {
-		if (fusb301_reset_device(chip)<0)
+	if (IS_ERR_VALUE(rc)) {
+		if (IS_ERR_VALUE(fusb301_reset_device(chip)))
 			dev_err(cdev, "%s: failed to reset\n", __func__);
 		mutex_unlock(&chip->mlock);
 		return rc;
@@ -1448,8 +1448,8 @@ static int dual_role_set_prop(struct dual_role_phy_instance *dual_role,
 		return 0;
 	mutex_lock(&chip->mlock);
 	rc = fusb301_set_mode(chip, (u8)fallback_mode);
-	if (rc<0) {
-		if (fusb301_reset_device(chip)<0)
+	if (IS_ERR_VALUE(rc)) {
+		if (IS_ERR_VALUE(fusb301_reset_device(chip)))
 			dev_err(cdev, "%s: failed to set mode\n", __func__);
 		mutex_unlock(&chip->mlock);
 		return rc;
@@ -1460,8 +1460,8 @@ static int dual_role_set_prop(struct dual_role_phy_instance *dual_role,
 			fallback_mode == FUSB301_SNK ?
 			FUSB_STATE_UNATTACHED_SNK :
 			FUSB_STATE_ERROR_RECOVERY);
-	if (rc<0) {
-		if (fusb301_reset_device(chip)<0)
+	if (IS_ERR_VALUE(rc)) {
+		if (IS_ERR_VALUE(fusb301_reset_device(chip)))
 			dev_err(cdev, "%s: failed to set state\n", __func__);
 		mutex_unlock(&chip->mlock);
 		return rc;
@@ -1471,7 +1471,7 @@ static int dual_role_set_prop(struct dual_role_phy_instance *dual_role,
 			chip->state == fallback_state,
 			msecs_to_jiffies(ROLE_SWITCH_TIMEOUT));
 	mutex_lock(&chip->mlock);
-	if (fusb301_set_mode(chip,	chip->pdata->init_mode)<0)
+	if (IS_ERR_VALUE(fusb301_set_mode(chip,	chip->pdata->init_mode)))
 		dev_err(cdev, "%s: failed to set init mode\n", __func__);
 	mutex_unlock(&chip->mlock);
 	return -EIO;
@@ -1541,7 +1541,7 @@ static int fusb301_probe(struct i2c_client *client,
         wakeup_source_init(&chip->wlock, "fusb301_wake");
 	mutex_init(&chip->mlock);
 	ret = fusb301_create_devices(cdev);
-	if (ret<0) {
+	if (IS_ERR_VALUE(ret)) {
 		dev_err(cdev, "could not create devices\n");
 		goto err3;
 	}
@@ -1631,9 +1631,9 @@ static void fusb301_shutdown(struct i2c_client *client)
 {
 	struct fusb301_chip *chip = i2c_get_clientdata(client);
 	struct device *cdev = &client->dev;
-	if ((fusb301_set_mode(chip, FUSB301_SNK)<0) ||
-			(fusb301_set_chip_state(chip,
-					FUSB_STATE_ERROR_RECOVERY)<0))
+	if ((IS_ERR_VALUE(fusb301_set_mode(chip, FUSB301_SNK))) ||
+			(IS_ERR_VALUE(fusb301_set_chip_state(chip,
+					FUSB_STATE_ERROR_RECOVERY))))
 		dev_err(cdev, "%s: failed to set sink mode\n", __func__);
 }
 static const struct i2c_device_id fusb301_id_table[] = {
