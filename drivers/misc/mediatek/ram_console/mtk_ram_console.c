@@ -34,9 +34,6 @@
 #include <linux/io.h>
 #include <mt-plat/aee.h>
 #include "ram_console.h"
-#ifdef CONFIG_SEC_DEBUG
-#include <linux/sec_debug.h>
-#endif
 
 #define RAM_CONSOLE_HEADER_STR_LEN 1024
 
@@ -56,7 +53,6 @@ static int ram_console_clear;
  *  This group of API call by sub-driver module to report reboot reasons
  *  aee_rr_* stand for previous reboot reason
  */
-#ifndef CONFIG_SEC_DEBUG
 struct last_reboot_reason {
 	uint32_t fiq_step;
 	/* 0xaeedeadX: X=1 (HWT), X=2 (KE), X=3 (nested panic) */
@@ -212,7 +208,6 @@ struct last_reboot_reason {
 	unsigned long last_sync_func;
 	uint32_t gz_irq;
 };
-#endif
 
 struct reboot_reason_pl {
 	u32 wdt_status;
@@ -223,7 +218,6 @@ struct reboot_reason_lk {
 	u32 data[0];
 };
 
-#ifndef CONFIG_SEC_DEBUG
 struct ram_console_buffer {
 	uint32_t sig;
 	/* for size comptible */
@@ -243,16 +237,11 @@ struct ram_console_buffer {
 	uint32_t log_size;
 	uint32_t sz_console;
 };
-#endif
 
 #define REBOOT_REASON_SIG (0x43474244)	/* DBRR */
 static int FIQ_log_size = sizeof(struct ram_console_buffer);
 
-#ifdef CONFIG_SEC_DEBUG
-struct ram_console_buffer *ram_console_buffer;
-#else
 static struct ram_console_buffer *ram_console_buffer;
-#endif
 static struct ram_console_buffer *ram_console_old;
 static struct ram_console_buffer *ram_console_buffer_pa;
 
@@ -607,16 +596,6 @@ static int __init ram_console_init(struct ram_console_buffer *buffer,
 #ifndef CONFIG_PSTORE
 	register_console(&ram_console);
 #endif
-
-#ifdef CONFIG_SEC_DEBUG
-	/* Initialize flags */
-	LAST_RR_SET(is_upload, UPLOAD_MAGIC_UPLOAD);
-	LAST_RR_SET(upload_reason, UPLOAD_CAUSE_INIT);
-	LAST_RR_SET(is_power_reset, SEC_POWER_OFF);
-	LAST_RR_SET(power_reset_reason, SEC_RESET_REASON_INIT);
-
-	printk(KERN_INFO "Debug Flags set\n");
-#endif
 	ram_console_init_val();
 	ram_console_init_done = 1;
 	return 0;
@@ -815,8 +794,8 @@ static int __init ram_console_early_init(void)
 		} else if (sram.def_type == RAM_CONSOLE_DEF_DRAM) {
 			pr_info("ram_console: using dram:0x%x\n",
 					memory_info_data.dram_addr);
-			start = memory_info_data.dram_addr + RAM_CONSOLE_DRAM_OFF;
-			size = memory_info_data.dram_size - RAM_CONSOLE_DRAM_OFF;
+			start = memory_info_data.dram_addr;
+			size = memory_info_data.dram_size;
 			bufp = remap_lowmem(start, size);
 		} else {
 			pr_err("ram_console: unknown def type:%d\n",
@@ -885,11 +864,7 @@ static int __init ram_console_late_init(void)
 {
 	struct proc_dir_entry *entry;
 
-#ifdef CONFIG_SEC_DEBUG
-	entry = proc_create("last_kmsg_mtk", 0444, NULL, &ram_console_file_ops);
-#else
 	entry = proc_create("last_kmsg", 0444, NULL, &ram_console_file_ops);
-#endif
 	if (!entry) {
 		pr_err("ram_console: failed to create proc entry\n");
 		kfree(ram_console_old);
@@ -928,7 +903,6 @@ RESERVEDMEM_OF_DECLARE(reserve_memory_pstore, "mediatek,pstore",
 RESERVEDMEM_OF_DECLARE(reserve_memory_ram_console, "mediatek,ram_console",
 		       ram_console_binary_reserve_memory);
 
-#ifndef CONFIG_SEC_DEBUG
 /* aee sram flags save */
 #define RR_BASE(stage)	\
 	((void *)ram_console_buffer + ram_console_buffer->off_##stage)
@@ -950,7 +924,6 @@ RESERVEDMEM_OF_DECLARE(reserve_memory_ram_console, "mediatek,ram_console",
 
 #define LAST_RR_MEMCPY_WITH_ID(rr_item, id, str, len)			\
 	(strlcpy(RR_LINUX->rr_item[id], str, len))
-#endif /* CONFIG_SEC_DEBUG */
 
 static void ram_console_init_val(void)
 {

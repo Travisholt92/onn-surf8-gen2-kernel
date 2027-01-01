@@ -19,12 +19,9 @@
 
 #include "kd_camera_typedef.h"
 #include "kd_camera_feature.h"
-#include "kd_imgsensor.h"
+
 
 #include "imgsensor_hw.h"
-#ifdef CONFIG_CAMERA_OIS_MCU
-#include "main/inc/camera_ois_mcu.h"
-#endif
 
 enum IMGSENSOR_RETURN imgsensor_hw_release_all(struct IMGSENSOR_HW *phw)
 {
@@ -109,7 +106,7 @@ static enum IMGSENSOR_RETURN imgsensor_hw_power_sequence(
 	struct IMGSENSOR_HW_DEVICE       *pdev;
 	int                               pin_cnt = 0;
 
-	while (ppwr_seq < ppower_sequence + IMGSENSOR_HW_SENSOR_MAX_NUM &&
+/*	while (ppwr_seq < ppower_sequence + IMGSENSOR_HW_SENSOR_MAX_NUM &&
 		ppwr_seq->name != NULL) {
 		if (!strcmp(ppwr_seq->name, PLATFORM_POWER_SEQ_NAME)) {
 			if (sensor_idx == ppwr_seq->_idx)
@@ -123,6 +120,7 @@ static enum IMGSENSOR_RETURN imgsensor_hw_power_sequence(
 
 	if (ppwr_seq->name == NULL)
 		return IMGSENSOR_RETURN_ERROR;
+*/
 
 	ppwr_info = ppwr_seq->pwr_info;
 
@@ -130,18 +128,24 @@ static enum IMGSENSOR_RETURN imgsensor_hw_power_sequence(
 		ppwr_info < ppwr_seq->pwr_info + IMGSENSOR_HW_POWER_INFO_MAX) {
 
 		if (pwr_status == IMGSENSOR_HW_POWER_STATUS_ON &&
-			ppwr_info->pin != IMGSENSOR_HW_PIN_UNDEF) {
+		   ppwr_info->pin != IMGSENSOR_HW_PIN_UNDEF) {
 			pdev = phw->pdev[psensor_pwr->id[ppwr_info->pin]];
-
-			pr_info("[Power on] sensor_idx = %d, pin = %d, pin_state_on = %d, hw_id = %d, delay after setting = %u ms",
-					sensor_idx, ppwr_info->pin, ppwr_info->pin_state_on,
-					psensor_pwr->id[ppwr_info->pin], ppwr_info->pin_on_delay);
+		/*pr_debug(
+		 *  "sensor_idx = %d, pin=%d, pin_state_on=%d, hw_id =%d\n",
+		 *  sensor_idx,
+		 *  ppwr_info->pin,
+		 *  ppwr_info->pin_state_on,
+		 * psensor_pwr->id[ppwr_info->pin]);
+		 */
 
 			if (pdev->set != NULL)
-				pdev->set(pdev->pinstance, sensor_idx, ppwr_info->pin, ppwr_info->pin_state_on);
+				pdev->set(
+				    pdev->pinstance,
+				    sensor_idx,
+				    ppwr_info->pin,
+				    ppwr_info->pin_state_on);
 
-			if (ppwr_info->pin_on_delay)
-				mDELAY(ppwr_info->pin_on_delay);
+			mdelay(ppwr_info->pin_on_delay);
 		}
 
 		ppwr_info++;
@@ -154,24 +158,23 @@ static enum IMGSENSOR_RETURN imgsensor_hw_power_sequence(
 			pin_cnt--;
 
 			if (ppwr_info->pin != IMGSENSOR_HW_PIN_UNDEF) {
-				pdev = phw->pdev[psensor_pwr->id[ppwr_info->pin]];
-
-				if (ppwr_info->pin_on_delay)
-					mDELAY(ppwr_info->pin_on_delay);
-
-				pr_info("[Power off] sensor_idx = %d, pin = %d, pin_state_off = %d, hw_id = %d, delay before setting = %u ms",
-						sensor_idx, ppwr_info->pin, ppwr_info->pin_state_off,
-						psensor_pwr->id[ppwr_info->pin], ppwr_info->pin_on_delay);
+				pdev =
+				    phw->pdev[psensor_pwr->id[ppwr_info->pin]];
+				mdelay(ppwr_info->pin_on_delay);
 
 				if (pdev->set != NULL)
-					pdev->set(pdev->pinstance, sensor_idx, ppwr_info->pin, ppwr_info->pin_state_off);
+					pdev->set(
+					    pdev->pinstance,
+					    sensor_idx,
+					    ppwr_info->pin,
+					    ppwr_info->pin_state_off);
 			}
 		}
 	}
 
-	//removed delay for power stable, if you need a delay, set in imgsensor_cfg_table.c
-	//if (pwr_status == IMGSENSOR_HW_POWER_STATUS_ON)
-	//	mdelay(5);
+	/* wait for power stable */
+	if (pwr_status == IMGSENSOR_HW_POWER_STATUS_ON)
+		mdelay(5);
 	return IMGSENSOR_RETURN_SUCCESS;
 }
 
@@ -185,9 +188,10 @@ enum IMGSENSOR_RETURN imgsensor_hw_power(
 	char str_index[LENGTH_FOR_SNPRINTF];
 	int ret = 0;
 
-	pr_info("[Power %s] sensor_idx = %d, curr_sensor_name = %s, enable list = %s",
-		pwr_status ? "on" : "off",
+	pr_info(
+		"sensor_idx %d, power %d curr_sensor_name %s, enable list %s\n",
 		sensor_idx,
+		pwr_status,
 		curr_sensor_name,
 		phw->enable_sensor_by_index[(uint32_t)sensor_idx] == NULL
 		? "NULL"
@@ -197,21 +201,6 @@ enum IMGSENSOR_RETURN imgsensor_hw_power(
 	!strstr(phw->enable_sensor_by_index[(uint32_t)sensor_idx], curr_sensor_name))
 		return IMGSENSOR_RETURN_ERROR;
 
-	mutex_lock(&psensor->inst.i2c_cfg.pinst->lock);
-	if (pwr_status && psensor->inst.i2c_cfg.pinst->pi2c_state_on) {
-		psensor->inst.i2c_cfg.pinst->refcnt++;
-		if (psensor->inst.i2c_cfg.pinst->refcnt == 1)
-			pinctrl_select_state(
-				psensor->inst.i2c_cfg.pinst->pi2c_pinctrl,
-				psensor->inst.i2c_cfg.pinst->pi2c_state_on);
-	} else if (!pwr_status && psensor->inst.i2c_cfg.pinst->pi2c_state_off) {
-		psensor->inst.i2c_cfg.pinst->refcnt--;
-		if (psensor->inst.i2c_cfg.pinst->refcnt == 0)
-			pinctrl_select_state(
-				psensor->inst.i2c_cfg.pinst->pi2c_pinctrl,
-				psensor->inst.i2c_cfg.pinst->pi2c_state_off);
-	}
-	mutex_unlock(&psensor->inst.i2c_cfg.pinst->lock);
 
 	ret = snprintf(str_index, sizeof(str_index), "%d", sensor_idx);
 	if (ret == 0) {
@@ -232,11 +221,6 @@ enum IMGSENSOR_RETURN imgsensor_hw_power(
 	    pwr_status,
 	    sensor_power_sequence,
 	    curr_sensor_name);
-
-#if defined(CONFIG_CAMERA_OIS_MCU)
-	if (sensor_idx == IMGSENSOR_SENSOR_IDX_MAIN)
-		ois_mcu_power_onoff((bool)pwr_status);
-#endif
 
 	return IMGSENSOR_RETURN_SUCCESS;
 }
