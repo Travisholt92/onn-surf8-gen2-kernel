@@ -297,6 +297,7 @@ struct ssusb_mtk {
 	struct otg_switch_mtk otg_switch;
 	struct delayed_work clk_ctl_dwork;
 	struct delayed_work otg_detect_dwork;
+	struct delayed_work vbus_ctl_dwork;
 	enum usb_dr_mode dr_mode;
 	bool is_host;
 	bool u3ports_disable;

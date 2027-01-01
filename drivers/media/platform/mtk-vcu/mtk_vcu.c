@@ -864,8 +864,9 @@ static int vcu_gce_cmd_flush(struct mtk_vcu *vcu,
 
 #if defined(CONFIG_MTK_SEC_VIDEO_PATH_SUPPORT)
 	if (buff.cmdq_buff.codec_type == VCU_VENC) {
-		if (buff.cmdq_buff.secure != 0)
+		if (buff.cmdq_buff.secure != 0) {
 			cl = vcu->clt_venc_sec[0];
+		}
 	}
 #endif
 
@@ -1050,7 +1051,6 @@ int vcu_set_codec_ctx(struct platform_device *pdev,
 		 struct vb2_buffer *dst_vb, unsigned long type)
 {
 	struct mtk_vcu *vcu = platform_get_drvdata(pdev);
-
 	pr_debug("[VCU] type %lu vcu_set_codec_ctx %p src_vb %p dst_vb %p\n",
 		type, codec_ctx, src_vb, dst_vb);
 
@@ -1385,8 +1385,7 @@ static int mtk_vcu_open(struct inode *inode, struct file *file)
 		vcuid = 1;
 	else if (strcmp(current->comm, "vpud") == 0) {
 		vcu_get_file_lock();
-		if (vcud_task &&
-			(current->tgid != vcud_task->tgid ||
+		if (vcud_task && (current->tgid != vcud_task->tgid ||
 			current->group_leader != vcud_task->group_leader)) {
 			vcu_put_file_lock();
 			return -EACCES;
@@ -1419,8 +1418,7 @@ static int mtk_vcu_open(struct inode *inode, struct file *file)
 	vcu_ptr->vpud_is_going_down = 0;
 
 	pr_info("[VCU] %s name: %s pid %d tgid %d open_cnt %d current %p group_leader %p\n",
-		__func__, current->comm, current->pid, current->tgid,
-		vcu_ptr->open_cnt, current, current->group_leader);
+		__func__, current->comm, current->pid, current->tgid, vcu_ptr->open_cnt, current, current->group_leader);
 
 	return 0;
 }

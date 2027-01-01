@@ -348,6 +348,10 @@ static int get_ssusb_rscs(struct platform_device *pdev, struct ssusb_mtk *ssusb)
 		return PTR_ERR(ssusb->ippc_base);
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "xhci");
+	if (!res) {
+		dev_err(dev, "failed to get xhci\n");
+		return -ENOMEM;
+	}
 	ssusb->xhci_base = devm_ioremap(dev, res->start, resource_size(res));
 	if (IS_ERR(ssusb->xhci_base))
 		return PTR_ERR(ssusb->xhci_base);

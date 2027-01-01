@@ -41,6 +41,8 @@ enum mtu3_vbus_id_state {
 };
 
 struct extcon_dev *g_extcon_edev;
+/* first host plug after boot: enable OTG boost later */
+static int first_vbus_on = 1;
 
 static void toggle_opstate(struct ssusb_mtk *ssusb)
 {
@@ -200,6 +202,15 @@ static void clk_control_dwork(struct work_struct *work)
 	ssusb_clks_disable(ssusb);
 }
 
+static void vbus_control_dwork(struct work_struct *work)
+{
+	struct delayed_work *dwork = to_delayed_work(work);
+	struct ssusb_mtk *ssusb =
+		container_of(dwork, struct ssusb_mtk, vbus_ctl_dwork);
+
+	charger_dev_enable_otg(ssusb->chg_dev, true);
+}
+
 /*
  * switch to host: -> MTU3_VBUS_OFF --> MTU3_ID_GROUND
  * switch to device: -> MTU3_ID_FLOAT --> MTU3_VBUS_VALID
@@ -242,7 +253,12 @@ static void ssusb_set_mailbox(struct otg_switch_mtk *otg_sx,
 			ssusb_set_force_mode(ssusb, MTU3_DR_FORCE_HOST);
 			switch_port_to_host(ssusb);
 		}
-		ssusb_set_vbus(otg_sx, 1);
+		if (first_vbus_on) {
+			schedule_delayed_work(&ssusb->vbus_ctl_dwork, 10 * HZ);
+			first_vbus_on = 0;
+		} else {
+			ssusb_set_vbus(otg_sx, 1);
+		}
 		ssusb->is_host = true;
 		mtu3_drp_to_host(mtu);
 		break;
@@ -594,6 +610,7 @@ int ssusb_otg_switch_init(struct ssusb_mtk *ssusb)
 	ssusb->chg_dev = get_charger_by_name("primary_chg");
 	#endif
 	INIT_DELAYED_WORK(&ssusb->clk_ctl_dwork, clk_control_dwork);
+	INIT_DELAYED_WORK(&ssusb->vbus_ctl_dwork, vbus_control_dwork);
 
 	if (otg_sx->manual_drd_enabled)
 		ssusb_debugfs_init(ssusb);
