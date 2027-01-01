@@ -1232,6 +1232,105 @@ static int mtkfb_ioctl(struct fb_info *info, unsigned int cmd,
 		up(&sem_early_suspend);
 		return r;
 	}
+	case MTKFB_CAPTURE_FRAMEBUFFER:
+	{
+		unsigned long dst_pbuf = 0;
+		unsigned long *src_pbuf = 0;
+		unsigned int pixel_bpp = primary_display_get_bpp() / 8;
+		unsigned int fbsize = DISP_GetScreenHeight() *
+			DISP_GetScreenWidth() * pixel_bpp;
+
+		if (copy_from_user(&dst_pbuf, (void __user *)arg,
+				sizeof(dst_pbuf))) {
+			MTKFB_LOG("[FB]: copy_from_user failed! line:%d\n",
+				__LINE__);
+			return -EFAULT;
+		}
+
+		src_pbuf = vmalloc(fbsize);
+		if (!src_pbuf) {
+			MTKFB_LOG(
+				"[FB]: vmalloc capture src_pbuf failed! line:%d\n",
+				__LINE__);
+			return -EFAULT;
+		}
+
+		/* dprec_logger_start(DPREC_LOGGER_WDMA_DUMP, 0, 0); */
+		r = primary_display_capture_framebuffer_ovl(
+			(unsigned long)src_pbuf, UFMT_BGRA8888);
+		if (r < 0)
+			DISPERR(
+			"primary display capture framebuffer failed!\n");
+		/* dprec_logger_done(DPREC_LOGGER_WDMA_DUMP, 0, 0); */
+		if (copy_to_user((unsigned long *)dst_pbuf,
+				src_pbuf, fbsize)) {
+			MTKFB_LOG("[FB]: copy_to_user failed! line:%d\n",
+				__LINE__);
+			r = -EFAULT;
+		}
+		vfree(src_pbuf);
+		return r;
+	}
+	case MTKFB_SLT_AUTO_CAPTURE:
+	{
+		struct fb_slt_catpure capConfig;
+		unsigned long *src_pbuf = 0;
+		unsigned int format;
+		unsigned int pixel_bpp = primary_display_get_bpp() / 8;
+		unsigned int fbsize = DISP_GetScreenHeight() *
+			DISP_GetScreenWidth() * pixel_bpp;
+
+		if (copy_from_user(&capConfig, (void __user *)arg,
+				sizeof(capConfig))) {
+			MTKFB_LOG("[FB]: copy_from_user failed! line:%d\n",
+				__LINE__);
+			return -EFAULT;
+		}
+
+		switch (capConfig.format) {
+		case MTK_FB_FORMAT_RGB888:
+			format = UFMT_RGB888;
+			break;
+		case MTK_FB_FORMAT_BGR888:
+			format = UFMT_BGR888;
+			break;
+		case MTK_FB_FORMAT_ARGB8888:
+			format = UFMT_ARGB8888;
+			break;
+		case MTK_FB_FORMAT_RGB565:
+			format = UFMT_RGB565;
+			break;
+		case MTK_FB_FORMAT_UYVY:
+			format = UFMT_UYVY;
+			break;
+		case MTK_FB_FORMAT_ABGR8888:
+		default:
+			format = UFMT_ABGR8888;
+			break;
+		}
+		src_pbuf = vmalloc(fbsize);
+		if (!src_pbuf) {
+			MTKFB_LOG(
+				"[FB]: vmalloc capture src_pbuf failed! line:%d\n",
+				__LINE__);
+			return -EFAULT;
+		}
+
+		r = primary_display_capture_framebuffer_ovl(
+				(unsigned long)src_pbuf, format);
+		if (r < 0)
+			DISPERR(
+			"primary display capture framebuffer failed!\n");
+
+		if (copy_to_user((unsigned long *)capConfig.outputBuffer,
+				src_pbuf, fbsize)) {
+			MTKFB_LOG("[FB]: copy_to_user failed! line:%d\n",
+				__LINE__);
+			r = -EFAULT;
+		}
+		vfree(src_pbuf);
+		return r;
+	}
 	case MTKFB_GET_OVERLAY_LAYER_INFO:
 	{
 		struct fb_overlay_layer_info layerInfo;
