@@ -25,19 +25,18 @@
 #include <linux/delay.h>
 #include <linux/sched/clock.h>
 
-#ifdef PLL_HOPPING_READY
-#include <mtk_freqhopping_drv.h>
+#ifdef CONFIG_MTK_FREQ_HOPPING
+#include "mtk_freqhopping_drv.h"
 #endif
 
-#if defined(USE_MEDIATEK_EMI)
-#include <memory/mediatek/emi.h>
-#include <memory/mediatek/dramc.h>
-#elif defined(USE_MTK_DRAMC)
+#ifdef USE_MTK_DRAMC
 #include <mtk_dramc.h>
 #endif
 
-#include "mmdvfs_pmqos.h"
+#include "mmdvfs_ioctl.h"
 #include "mmdvfs_plat.h"
+#include "mmdvfs_pmqos.h"
+#include "mmdvfs_scenario.h"
 #include <mt-plat/aee.h>
 
 #ifdef APPLY_CLK_LOG
@@ -45,8 +44,11 @@
 #include "mt6779_clkmgr.h"
 #endif
 #endif
+
+#if IS_ENABLED(CONFIG_MTK_SMI_EXT)
 #include "smi_pmqos.h"
 #include "smi_public.h"
+#endif
 
 #define CREATE_TRACE_POINTS
 #include "mmdvfs_events.h"
@@ -60,8 +62,6 @@
 #ifdef QOS_BOUND_DETECT
 #include "mtk_qos_bound.h"
 #endif
-
-#include "swpm_me.h"
 
 #include <linux/regulator/consumer.h>
 static struct regulator *vcore_reg_id;
@@ -90,6 +90,7 @@ struct mmdvfs_mmp_events_t {
 static struct mmdvfs_mmp_events_t mmdvfs_mmp_events;
 #endif
 
+#if IS_ENABLED(CONFIG_MTK_SMI_EXT)
 enum {
 	VIRTUAL_DISP_LARB_ID = SMI_LARB_NUM,
 	VIRTUAL_MD_LARB_ID,
@@ -102,6 +103,7 @@ enum {
 #define PORT_VIRTUAL_MD	 SMI_PMQOS_ENC(VIRTUAL_MD_LARB_ID, 0)
 #define PORT_VIRTUAL_CCU_COMMON	 SMI_PMQOS_ENC(VIRTUAL_CCU_COMMON_ID, 0)
 #define PORT_VIRTUAL_CCU_COMMON2 SMI_PMQOS_ENC(VIRTUAL_CCU_COMMON2_ID, 0)
+#endif
 
 static u32 log_level;
 enum mmdvfs_log_level {
@@ -109,8 +111,6 @@ enum mmdvfs_log_level {
 	log_bw,
 	log_limit,
 	log_smi_freq,
-	log_qos_validation,
-	log_qoslarb,
 };
 
 #define STEP_UNREQUEST -1
@@ -162,6 +162,7 @@ static u32 fmeter_mux_ids[MAX_MUX_SIZE];
 static u32 mux_real_freqs[MAX_MUX_SIZE];
 #endif
 
+#if IS_ENABLED(CONFIG_MTK_SMI_EXT)
 #define UNINITIALIZED_VALUE (-1)
 #define MAX_OSTD_NODE_NAME "max_ostd"
 static s32 max_ostd = UNINITIALIZED_VALUE;
@@ -169,8 +170,8 @@ static s32 max_ostd = UNINITIALIZED_VALUE;
 #define CAM_LARB_NODE_NAME "cam_larb"
 static u32 cam_larb_size;
 static u32 cam_larb_ids[MAX_LARB_COUNT];
-
 static u32 max_bw_bound;
+#endif
 #define MAX_COMM_NUM (2)
 
 #define VCORE_NODE_NAME "vopp_steps"
@@ -182,12 +183,16 @@ static s32 force_step = STEP_UNREQUEST;
 static bool mmdvfs_enable;
 static bool mmdvfs_autok_enable;
 static struct pm_qos_request vcore_request;
+#if IS_ENABLED(CONFIG_MTK_SMI_EXT)
 static struct pm_qos_request mm_bw_request;
 static struct pm_qos_request smi_freq_request[MAX_COMM_NUM];
+#endif
 static DEFINE_MUTEX(step_mutex);
+#if IS_ENABLED(CONFIG_MTK_SMI_EXT)
 static DEFINE_MUTEX(bw_mutex);
-static s32 total_hrt_bw = UNINITIALIZED_VALUE;
+static s32 total_hrt_bw;
 static BLOCKING_NOTIFIER_HEAD(hrt_bw_throttle_notifier);
+#endif
 
 
 static int mm_freq_notify(struct notifier_block *nb,
@@ -281,7 +286,7 @@ static void mm_apply_vcore(s32 vopp)
 			v_real = regulator_get_voltage(vcore_reg_id);
 			v_target = get_vcore_uv_table(vopp);
 			if (v_real < v_target) {
-				pr_err("err vcore %d < %d\n",
+				pr_info("err vcore %d < %d\n",
 					v_real, v_target);
 				if (!is_dvfsrc_opp_fixed())
 					aee_kernel_warning("mmdvfs",
@@ -300,14 +305,14 @@ static s32 mm_set_mux_clk(s32 src_mux_id, const char *name,
 
 	if (step_config->clk_mux == NULL ||
 		step_config->clk_source == NULL) {
-		pr_debug("CCF handle can't be NULL during MMDVFS\n");
+		pr_notice("CCF handle can't be NULL during MMDVFS\n");
 		return -EINVAL;
 	}
 
 	ret = clk_prepare_enable(step_config->clk_mux);
 
 	if (ret) {
-		pr_debug("prepare clk(%d): %s-%u\n",
+		pr_notice("prepare clk(%d): %s-%u\n",
 			ret, name, step);
 		return -EFAULT;
 	}
@@ -316,7 +321,7 @@ static s32 mm_set_mux_clk(s32 src_mux_id, const char *name,
 		step_config->clk_mux, step_config->clk_source);
 
 	if (ret)
-		pr_debug(
+		pr_notice(
 			"set parent(%d): %s-%u\n",
 			ret, name, step);
 #ifdef APPLY_CLK_LOG
@@ -327,7 +332,7 @@ static s32 mm_set_mux_clk(s32 src_mux_id, const char *name,
 
 	clk_disable_unprepare(step_config->clk_mux);
 	if (ret)
-		pr_debug(
+		pr_notice(
 			"unprepare clk(%d): %s-%u\n",
 			ret, name, step);
 	return ret;
@@ -344,7 +349,7 @@ static s32 mm_set_freq_hopping_clk(const char *name,
 #endif
 
 	if (ret)
-		pr_debug("hopping rate(%d):(%u)-0x%08x, %s-%u\n",
+		pr_notice("hopping rate(%d):(%u)-0x%08x, %s-%u\n",
 			ret, step_config->pll_id, step_config->pll_value,
 			name, step);
 	return ret;
@@ -373,7 +378,7 @@ static void mm_check_limit(struct mm_freq_config *config,
 		limit_step = &config->limit_config.limit_steps[level-1][step];
 		*step_config = limit_step;
 		if (log_level & 1 << log_limit)
-			pr_debug(
+			pr_notice(
 				"limit %s: freq %llu -> %llu in step %u\n",
 				config->prop_name, normal_step->freq_step,
 				limit_step->freq_step, step);
@@ -397,7 +402,7 @@ static s32 mm_apply_clk(s32 src_mux_id,
 	u32 i;
 
 	if (step >= MAX_FREQ_STEP) {
-		pr_debug(
+		pr_notice(
 			"Invalid clk apply step %d in %s\n",
 			step, config->prop_name);
 		return -EINVAL;
@@ -406,7 +411,7 @@ static s32 mm_apply_clk(s32 src_mux_id,
 	mm_check_limit(config, &step_config, step);
 
 	if (step_config->clk_type == CLK_TYPE_NONE) {
-		pr_debug("No need to change clk of %s\n", config->prop_name);
+		pr_notice("No need to change clk of %s\n", config->prop_name);
 		return 0;
 	}
 
@@ -458,9 +463,6 @@ static void mm_apply_clk_for_all(u32 pm_qos_class, s32 src_mux_id,
 		freq[i] = set_freq_for_log(
 			freq[i], all_freqs[i]->current_step, i);
 	}
-	set_swpm_me_freq(all_freqs[3]->step_config[step].freq_step,
-			all_freqs[2]->step_config[step].freq_step,
-			all_freqs[1]->step_config[step].freq_step);
 	first_log = (pm_qos_class << 16) | step;
 
 #ifdef MMDVFS_MMP
@@ -473,12 +475,13 @@ static void mm_apply_clk_for_all(u32 pm_qos_class, s32 src_mux_id,
 		MMPROFILE_FLAG_PULSE, *((u32 *)&freq[0]), *((u32 *)&freq[4]));
 #endif
 	if (log_level & 1 << log_freq)
-		pr_debug(
+		pr_notice(
 			"freq change:%u class:%u step:%u f0:%x f1:%x\n",
 			real_freq, pm_qos_class, step,
 			*((u32 *)&freq[0]), *((u32 *)&freq[4]));
 }
 
+#if IS_ENABLED(CONFIG_MTK_SMI_EXT)
 /* id is from SMI_LARB_L1ARB */
 static void get_comm_port_by_id(u32 id, u32 *comm, u32 *comm_port)
 {
@@ -531,13 +534,13 @@ void mm_qos_update_larb_bwl(u32 larb_update, bool bw_change)
 		if (force_comm_bwl[comm][comm_port] != 0) {
 			larb_bw = force_comm_bwl[comm][comm_port];
 			if (log_level & 1 << log_bw)
-				pr_debug("force comm:%d port:%d bwl:%#x\n",
+				pr_notice("force comm:%d port:%d bwl:%#x\n",
 				comm, comm_port, larb_bw);
 		} else if (comm_port_limit[comm][comm_port]) {
 			larb_bw = (comm_port_limit[comm][comm_port] << 8)
 					/ freq[comm];
 			if (log_level & 1 << log_bw)
-				pr_debug("comm:%d port:%d bwl:%#x bw:%u\n",
+				pr_notice("comm:%d port:%d bwl:%#x bw:%u\n",
 				comm, comm_port, larb_bw,
 				comm_port_limit[comm][comm_port]);
 		}
@@ -574,13 +577,14 @@ void mm_qos_update_larb_bwl(u32 larb_update, bool bw_change)
 		}
 	}
 }
+#endif
 
 static u32 mmdvfs_get_limit_status(u32 pm_qos_class)
 {
 	u32 i = pm_qos_class - PM_QOS_DISP_FREQ;
 
 	if (i >= ARRAY_SIZE(all_freqs)) {
-		pr_debug("[GET]Invalid class: %u\n", pm_qos_class);
+		pr_notice("[GET]Invalid class: %u\n", pm_qos_class);
 		return false;
 	}
 
@@ -593,12 +597,12 @@ static void update_step(u32 pm_qos_class, s32 src_mux_id)
 	s32 old_max_step;
 
 	if (!mmdvfs_enable || !mmdvfs_autok_enable) {
-		pr_debug("mmdvfs qos is disabled(%d)\n", pm_qos_class);
+		pr_notice("mmdvfs qos is disabled\n");
 		return;
 	}
 
 	if (!step_size) {
-		pr_debug("no step available skip\n");
+		pr_notice("no step available skip\n");
 		return;
 	}
 
@@ -644,12 +648,14 @@ static void update_step(u32 pm_qos_class, s32 src_mux_id)
 	}
 	mutex_unlock(&step_mutex);
 
+#if IS_ENABLED(CONFIG_MTK_SMI_EXT)
 	if (!skip_smi_config) {
 		/* update bwl due to freq change */
 		mutex_lock(&bw_mutex);
 		mm_qos_update_larb_bwl(0xFFFF, false);
 		mutex_unlock(&bw_mutex);
 	}
+#endif
 }
 
 static int mm_freq_notify(struct notifier_block *nb,
@@ -660,7 +666,7 @@ static int mm_freq_notify(struct notifier_block *nb,
 
 	mm_freq = container_of(nb, struct mm_freq_config, nb);
 	if (!step_size) {
-		pr_debug(
+		pr_notice(
 			"no step available in %s, skip\n", mm_freq->prop_name);
 		return NOTIFY_OK;
 	}
@@ -708,18 +714,20 @@ int mmdvfs_qos_get_freq_steps(u32 pm_qos_class,
 }
 EXPORT_SYMBOL_GPL(mmdvfs_qos_get_freq_steps);
 
+#if IS_ENABLED(CONFIG_MTK_SMI_EXT)
 #define MAX_LARB_NAME 16
 
 static struct mm_larb_request larb_req[MAX_LARB_COUNT] = {};
 #define LARB_NODE_NAME "larb_groups"
 
 #define MAX_CH_COUNT 2
-static s32 channel_srt_bw[MAX_COMM_NUM][MAX_CH_COUNT] = {};
+static s32 channel_bw[MAX_COMM_NUM][MAX_CH_COUNT] = {};
 static s32 channel_hrt_bw[MAX_COMM_NUM][MAX_CH_COUNT] = {};
 static s32 channel_disp_hrt_cnt[MAX_COMM_NUM][MAX_CH_COUNT] = {};
 
 #define MULTIPLY_BW_THRESH_HIGH(value) ((value)*1/2)
 #define MULTIPLY_BW_THRESHOLD_LOW(value) ((value)*2/5)
+#define MULTIPLY_W_DRAM_WEIGHT(value) ((value)*6/5)	/* Write DRAM Weight*/
 static s32 current_hrt_bw;
 static u32 camera_max_bw;
 static s32 get_cam_hrt_bw(void)
@@ -751,7 +759,7 @@ static bool is_camera_larb(u32 master_id)
 static s32 get_total_used_hrt_bw(void)
 {
 	/* HRT Write BW should multiply a weight */
-	s32 cam_hrt_bw = dram_write_weight(get_cam_hrt_bw());
+	s32 cam_hrt_bw = MULTIPLY_W_DRAM_WEIGHT(get_cam_hrt_bw());
 	s32 disp_hrt_bw =
 		larb_req[SMI_PMQOS_LARB_DEC(PORT_VIRTUAL_DISP)].total_hrt_data;
 	s32 md_hrt_bw =
@@ -759,21 +767,7 @@ static s32 get_total_used_hrt_bw(void)
 	return (cam_hrt_bw + disp_hrt_bw + md_hrt_bw);
 }
 
-#if defined(USE_MEDIATEK_EMI)
-static s32 get_io_width(void)
-{
-	s32 io_width;
-	s32 ddr_type = mtk_dramc_get_ddr_type();
-
-	if (ddr_type == TYPE_LPDDR4 || ddr_type == TYPE_LPDDR4X
-	    || ddr_type == TYPE_LPDDR4P)
-		io_width = 2;
-	else
-		io_width = 4;
-
-	return io_width;
-}
-#elif defined(USE_MTK_DRAMC)
+#ifdef USE_MTK_DRAMC
 static s32 get_io_width(void)
 {
 	s32 io_width;
@@ -862,7 +856,7 @@ static void simulate_dvfsrc(s32 next_hrt_bw)
 		(!is_up && next_opp > current_opp)) {
 		pm_qos_update_request(&ddr_request, next_opp);
 		if (log_level & 1 << log_bw)
-			pr_debug("up=%d copp=%d nopp=%d cbw=%d nbw=%d\n",
+			pr_notice("up=%d copp=%d nopp=%d cbw=%d nbw=%d\n",
 				is_up, current_opp, next_opp,
 				current_hrt_bw, next_hrt_bw);
 	}
@@ -895,7 +889,7 @@ static void log_hrt_bw_info(u32 master_id)
 #endif
 
 	if (log_level & 1 << log_bw)
-		pr_debug("%s larb=%d p1=%d ccu=%d disp=%d ddr_opp=%d\n",
+		pr_notice("%s larb=%d p1=%d ccu=%d disp=%d ddr_opp=%d\n",
 			__func__, SMI_PMQOS_LARB_DEC(master_id), p1_hrt_bw,
 			ccu_hrt_bw, disp_hrt_bw, ddr_opp);
 }
@@ -911,7 +905,7 @@ static void update_hrt_bw_to_dvfsrc(s32 next_hrt_bw)
 
 	pm_qos_update_request(&dvfsrc_isp_hrt_req, mm_used_hrt_bw);
 	if (log_level & 1 << log_bw)
-		pr_debug("%s report dvfsrc mm_hrt_bw=%d\n",
+		pr_notice("%s report dvfsrc mm_hrt_bw=%d\n",
 			__func__, mm_used_hrt_bw);
 #endif
 }
@@ -928,41 +922,13 @@ static void blocking_camera(void)
 {
 	u32 wait_result;
 
-	pr_debug("begin to blocking for camera_max_bw=%d\n", camera_max_bw);
+	pr_notice("begin to blocking for camera_max_bw=%d\n", camera_max_bw);
 	wait_result = wait_event_timeout(
 		hrt_wait, atomic_read(&lock_cam_count) == 0,
 		msecs_to_jiffies(WAIT_TIMEOUT_MS));
-	pr_debug("blocking wait_result=%d\n", wait_result);
+	pr_notice("blocking wait_result=%d\n", wait_result);
 }
 #endif
-
-static void trace_qos_validation(void)
-{
-	struct mm_qos_request *req = NULL;
-	u16 port_index_list[MAX_PORT_COUNT];
-	u32 i, j, port_id;
-	s32 bw;
-
-	for (i = 0; i < ARRAY_SIZE(larb_req); i++) {
-		if (!larb_req[i].port_count)
-			continue;
-		for (j = 0; j < MAX_PORT_COUNT; j++)
-			port_index_list[j] = 0;
-		list_for_each_entry(req, &larb_req[i].larb_list, larb_node) {
-			/* Make one trace for each request instead of for each
-			 * port because it's hard to calculate data size when
-			 * one port with many requests (BW and fps are mixed)
-			 */
-			port_id = SMI_PMQOS_PORT_MASK(req->master_id);
-			port_index_list[port_id]++;
-			bw = get_comp_value(req->bw_value,
-						req->comp_type, true);
-			if (req->updated || bw > 0)
-				trace_mmqos__update_qosbw(i, port_id,
-					port_index_list[port_id], bw);
-		}
-	}
-}
 
 static inline void init_larb_list(u32 larb_id)
 {
@@ -981,15 +947,15 @@ s32 mm_qos_add_request(struct plist_head *owner_list,
 	larb_id = SMI_PMQOS_LARB_DEC(smi_master_id);
 	port_id = SMI_PMQOS_PORT_MASK(smi_master_id);
 	if (!req) {
-		pr_debug("mm_add: Invalid req pointer\n");
+		pr_notice("mm_add: Invalid req pointer\n");
 		return -EINVAL;
 	}
 	if (larb_id >= MAX_LARB_COUNT || port_id >= MAX_PORT_COUNT) {
-		pr_debug("mm_add(0x%08x) Invalid master_id\n", smi_master_id);
+		pr_notice("mm_add(0x%08x) Invalid master_id\n", smi_master_id);
 		return -EINVAL;
 	}
 	if (req->init) {
-		pr_debug("mm_add(0x%08x) req is init\n", req->master_id);
+		pr_notice("mm_add(0x%08x) req is init\n", req->master_id);
 		return -EINVAL;
 	}
 
@@ -1016,8 +982,8 @@ s32 mm_qos_add_request(struct plist_head *owner_list,
 	mutex_unlock(&bw_mutex);
 
 	if (log_level & 1 << log_bw) {
-		pr_debug("mm_add larb=%u port=%d\n", larb_id, port_id);
-		pr_debug("req=%p\n", req);
+		pr_notice("mm_add larb=%u port=%d\n", larb_id, port_id);
+		pr_notice("req=%p\n", req);
 	}
 	return 0;
 }
@@ -1038,22 +1004,16 @@ s32 mm_qos_set_request(struct mm_qos_request *req, u32 bw_value,
 
 	larb = SMI_PMQOS_LARB_DEC(req->master_id);
 	port = SMI_PMQOS_PORT_MASK(req->master_id);
-	if (!req->init || larb >= MAX_LARB_COUNT ||
-		port >= MAX_PORT_COUNT || comp_type >= BW_COMP_END) {
-		pr_debug("mm_set(0x%08x) init=%d larb=%d port=%d comp=%d\n",
-			req->master_id, req->init, larb, port, comp_type);
-		dump_stack();
-		return -EINVAL;
-	}
-	if (!larb_req[larb].port_count || !larb_req[larb].ratio[port]) {
-		pr_debug("mm_set(0x%08x) invalid port_cnt=%d ratio=%d\n",
-			req->master_id, larb_req[larb].port_count,
-			larb_req[larb].ratio[port]);
+	if (!req->init ||
+		larb >= MAX_LARB_COUNT || !larb_req[larb].port_count ||
+		port >= MAX_PORT_COUNT || !larb_req[larb].ratio[port] ||
+		comp_type >= BW_COMP_END) {
+		pr_notice("mm_set(0x%08x) invalid req\n", req->master_id);
 		return -EINVAL;
 	}
 
 	if (bw_value > max_bw_bound || hrt_value > max_bw_bound) {
-		pr_debug("mm_set(0x%08x) invalid bw=%d hrt=%d bw_bound=%d\n",
+		pr_notice("mm_set(0x%08x) invalid bw=%d hrt=%d bw_bound=%d\n",
 			req->master_id, bw_value,
 			hrt_value, max_bw_bound);
 		return -EINVAL;
@@ -1063,7 +1023,7 @@ s32 mm_qos_set_request(struct mm_qos_request *req, u32 bw_value,
 		req->bw_value == bw_value &&
 		req->comp_type == comp_type) {
 		if (log_level & 1 << log_bw)
-			pr_debug("mm_set(0x%08x) no change\n", req->master_id);
+			pr_notice("mm_set(0x%08x) no change\n", req->master_id);
 		return 0;
 	}
 
@@ -1118,8 +1078,9 @@ s32 mm_qos_set_request(struct mm_qos_request *req, u32 bw_value,
 		larb_req[larb].total_mix_limit += new_comp_limit;
 
 	if (larb < MAX_LARB_COUNT && larb_req[larb].channel < MAX_CH_COUNT) {
-		channel_srt_bw[comm][larb_req[larb].channel] -= old_comp_bw;
-		channel_srt_bw[comm][larb_req[larb].channel] += new_comp_bw;
+		channel_bw[comm][larb_req[larb].channel] -= old_larb_mix_value;
+		channel_bw[comm][larb_req[larb].channel] +=
+			larb_req[larb].total_mix_limit;
 	}
 
 	if (larb < MAX_LARB_COUNT &&
@@ -1130,13 +1091,13 @@ s32 mm_qos_set_request(struct mm_qos_request *req, u32 bw_value,
 	}
 
 	if (log_level & 1 << log_bw) {
-		pr_debug("set=0x%08x comp=%u,%u\n", req->master_id,
+		pr_notice("set=0x%08x comp=%u,%u\n", req->master_id,
 		comp_type, req->comp_type);
-		pr_debug("set=0x%08x bw=%u,%u total_bw=%d\n", req->master_id,
+		pr_notice("set=0x%08x bw=%u,%u total_bw=%d\n", req->master_id,
 		bw_value, req->bw_value, larb_req[larb].total_bw_data);
-		pr_debug("set=0x%08x hrt=%u,%u total_hrt=%d\n", req->master_id,
+		pr_notice("set=0x%08x hrt=%u,%u total_hrt=%d\n", req->master_id,
 		hrt_value, req->hrt_value, larb_req[larb].total_hrt_data);
-		pr_debug("set=0x%08x o_mix=%u total_mix=%d\n", req->master_id,
+		pr_notice("set=0x%08x o_mix=%u total_mix=%d\n", req->master_id,
 		old_larb_mix_value, larb_req[larb].total_mix_limit);
 	}
 
@@ -1148,7 +1109,7 @@ s32 mm_qos_set_request(struct mm_qos_request *req, u32 bw_value,
 	hrt_port = hrt_value;
 	list_for_each_entry(enum_req, &(req->port_node), port_node) {
 		if (enum_req->hrt_value) {
-			bw += enum_req->hrt_value;
+			bw += SHIFT_ROUND(enum_req->hrt_value * 3, 1);
 			hrt_port = true;
 		} else
 			bw += get_comp_value(enum_req->bw_value,
@@ -1156,17 +1117,14 @@ s32 mm_qos_set_request(struct mm_qos_request *req, u32 bw_value,
 	}
 
 	req->ostd = bw ? SHIFT_ROUND(bw, larb_req[larb].ratio[port]) : 1;
-	if (hrt_port) {
-		req->ostd = SHIFT_ROUND(req->ostd * 3, 1);
-		if (larb_req[larb].is_max_ostd)
-			req->ostd = max_ostd;
-	}
+	if (hrt_port && larb_req[larb].is_max_ostd)
+		req->ostd = max_ostd;
 
 	list_for_each_entry(enum_req, &(req->port_node), port_node)
 		enum_req->ostd = req->ostd;
 
 	if (log_level & 1 << log_bw)
-		pr_debug("mm_set=0x%08x bw=%u ostd=%u hrt=%u comp=%u\n",
+		pr_notice("mm_set=0x%08x bw=%u ostd=%u hrt=%u comp=%u\n",
 			req->master_id, req->bw_value, req->ostd,
 			req->hrt_value, req->comp_type);
 
@@ -1198,29 +1156,25 @@ void mm_qos_update_all_request(struct plist_head *owner_list)
 	u64 profile;
 	u32 i = 0, larb_update = 0, mm_bw = 0;
 	s32 next_hrt_bw;
-	s32 cam_bw, larb_bw;
+	s32 cam_bw;
 	u32 larb_count = 0, larb_id = 0, larb_port_id = 0, larb_port_bw = 0;
 	u32 port_id = 0;
 	u32 comm, comm_port;
 	s32 smi_srt_clk = 0, smi_hrt_clk = 0;
 	s32 max_ch_srt_bw = 0, max_ch_hrt_bw = 0;
 	s32 final_chn_hrt_bw[MAX_COMM_NUM][MAX_CH_COUNT];
-#ifdef CHECK_OSTD_UPDATE
-	bool update_ostd;
-	struct mm_qos_request *enum_req = NULL;
-#endif
 
 	if (!owner_list || plist_head_empty(owner_list)) {
-		pr_debug("%s: owner_list is invalid\n", __func__);
+		pr_notice("%s: owner_list is invalid\n", __func__);
 		return;
 	}
 
 	req = plist_first_entry(owner_list, struct mm_qos_request, owner_node);
 
 	if (is_camera_larb(req->master_id)) {
-		cam_bw = dram_write_weight(get_cam_hrt_bw());
+		cam_bw = MULTIPLY_W_DRAM_WEIGHT(get_cam_hrt_bw());
 		if (cam_bw > camera_max_bw) {
-			pr_debug("cam_bw(%d) > camera_max_bw(%d)\n",
+			pr_notice("cam_bw(%d) > camera_max_bw(%d)\n",
 				cam_bw, camera_max_bw);
 #ifdef MMDVFS_MMP
 			mmprofile_log_ex(
@@ -1235,7 +1189,7 @@ void mm_qos_update_all_request(struct plist_head *owner_list)
 #endif
 		}
 		if (cam_scen_change) {
-			pr_debug("scenario change time=%u cam_bw=%d\n",
+			pr_notice("scenario change time=%u cam_bw=%d\n",
 				jiffies_to_msecs(jiffies-cam_scen_start_time),
 				cam_bw);
 			cam_scen_change = false;
@@ -1246,7 +1200,7 @@ void mm_qos_update_all_request(struct plist_head *owner_list)
 #endif
 		if (total_hrt_bw != UNINITIALIZED_VALUE &&
 			get_total_used_hrt_bw() > total_hrt_bw)
-			pr_debug("hrt bw overflow used=%d avail=%d\n",
+			pr_notice("hrt bw overflow used=%d avail=%d\n",
 				get_total_used_hrt_bw(), total_hrt_bw);
 	}
 
@@ -1261,9 +1215,6 @@ void mm_qos_update_all_request(struct plist_head *owner_list)
 	}
 	mutex_unlock(&bw_mutex);
 
-	if (log_level & 1 << log_qos_validation)
-		trace_qos_validation();
-
 	plist_for_each_entry(req, owner_list, owner_node) {
 		if (!req->updated)
 			continue;
@@ -1274,7 +1225,7 @@ void mm_qos_update_all_request(struct plist_head *owner_list)
 			&comm, &comm_port);
 		larb_update |= 1 << (comm * SMI_COMM_MASTER_NUM + comm_port);
 		if (log_level & 1 << log_bw)
-			pr_debug("update(0x%08x) ostd=%d value=%d hrt=%d\n",
+			pr_notice("update(0x%08x) ostd=%d value=%d hrt=%d\n",
 				req->master_id, req->ostd,
 				req->bw_value, req->hrt_value);
 		trace_mmqos__update_port(larb_id, port_id,
@@ -1292,22 +1243,6 @@ void mm_qos_update_all_request(struct plist_head *owner_list)
 			larb_port_id |= port_id << (8 * larb_count);
 			larb_count++;
 		}
-#ifdef CHECK_OSTD_UPDATE
-		mutex_lock(&bw_mutex);
-		if (!req->bw_value && !req->hrt_value) {
-			update_ostd = false;
-			list_for_each_entry(enum_req,
-					&(req->port_node), port_node) {
-				if (enum_req->bw_value ||
-					enum_req->hrt_value) {
-					update_ostd = true;
-					break;
-				}
-			}
-			req->updated = update_ostd;
-		}
-		mutex_unlock(&bw_mutex);
-#endif
 	}
 #ifdef MMDVFS_MMP
 	if (larb_count)
@@ -1319,7 +1254,7 @@ void mm_qos_update_all_request(struct plist_head *owner_list)
 		profile = sched_clock();
 		smi_ostd_update(owner_list, "MMDVFS");
 		if (log_level & 1 << log_bw)
-			pr_debug("config SMI (%d) cost: %llu us\n",
+			pr_notice("config SMI (%d) cost: %llu us\n",
 				i, div_u64(sched_clock() - profile, 1000));
 	}
 
@@ -1327,12 +1262,7 @@ void mm_qos_update_all_request(struct plist_head *owner_list)
 	for (comm = 0; comm < MAX_COMM_NUM; comm++) {
 		if (comm_freq_class[comm] == 0)
 			continue;
-		max_ch_srt_bw = 0;
-		max_ch_hrt_bw = 0;
 		for (i = 0; i < MAX_CH_COUNT; i++) {
-			/* channel_hrt_bw[] doesn't contain disp HRT BW, so
-			 * add one HRT BW to it if disp HRT count > 0
-			 */
 			final_chn_hrt_bw[comm][i] =
 				channel_disp_hrt_cnt[comm][i] > 0 ?
 				channel_hrt_bw[comm][i] +
@@ -1340,40 +1270,41 @@ void mm_qos_update_all_request(struct plist_head *owner_list)
 					PORT_VIRTUAL_DISP)].total_hrt_data :
 				channel_hrt_bw[comm][i];
 			max_ch_srt_bw = max_t(s32,
-				channel_srt_bw[comm][i], max_ch_srt_bw);
+				channel_bw[comm][i], max_ch_srt_bw);
 			max_ch_hrt_bw = max_t(s32,
 				final_chn_hrt_bw[comm][i], max_ch_hrt_bw);
 			if (log_level & 1 << log_smi_freq)
-				pr_debug("comm:%d chn:%d s_bw:%d h_bw:%d\n",
-					comm, i, channel_srt_bw[comm][i],
+				pr_notice("comm:%d chn:%d s_bw:%d h_bw:%d\n",
+					comm, i, channel_bw[comm][i],
 					final_chn_hrt_bw[comm][i]);
 #ifdef MMDVFS_MMP
 			mmprofile_log_ex(
 				mmdvfs_mmp_events.smi_freq,
 				MMPROFILE_FLAG_PULSE,
 				((comm+1) << 28) | (i << 24) | min_t(s32,
-					channel_srt_bw[comm][i], 0xffff),
+					channel_bw[comm][i], 0xffff),
 				((comm+1) << 28) | (i << 24) | min_t(s32,
 					final_chn_hrt_bw[comm][i], 0xffff));
 #endif
 		}
-		smi_srt_clk = max_ch_srt_bw ?
-			SHIFT_ROUND(max_ch_srt_bw, 4) : 0;
-		smi_hrt_clk = max_ch_hrt_bw ?
-			SHIFT_ROUND(max_ch_hrt_bw, 4) : 0;
+		if (max_ch_srt_bw)
+			smi_srt_clk = SHIFT_ROUND(max_ch_srt_bw, 4);
+		if (max_ch_hrt_bw)
+			smi_hrt_clk = SHIFT_ROUND(max_ch_hrt_bw, 4);
 		pm_qos_update_request(&smi_freq_request[comm],
 			max_t(s32, smi_srt_clk, smi_hrt_clk));
-		if (log_level & 1 << log_smi_freq)
-			pr_debug("comm:%d smi_srt_clk:%d smi_hrt_clk:%d\n",
-				comm, smi_srt_clk, smi_hrt_clk);
-#ifdef MMDVFS_MMP
-		mmprofile_log_ex(
-			mmdvfs_mmp_events.smi_freq,
-			MMPROFILE_FLAG_PULSE,
-			comm, (min_t(s32, smi_srt_clk, 0xffff) << 16) |
-			min_t(s32, smi_hrt_clk, 0xffff));
-#endif
 	}
+
+	if (log_level & 1 << log_smi_freq)
+		pr_notice("smi_srt_clk:%d smi_hrt_clk:%d\n",
+			smi_srt_clk, smi_hrt_clk);
+#ifdef MMDVFS_MMP
+	mmprofile_log_ex(
+		mmdvfs_mmp_events.smi_freq,
+		MMPROFILE_FLAG_PULSE,
+		smi_srt_clk, smi_hrt_clk);
+#endif
+
 
 	mutex_lock(&bw_mutex);
 	/* update larb-level BW */
@@ -1385,16 +1316,12 @@ void mm_qos_update_all_request(struct plist_head *owner_list)
 #endif
 
 	/* update mm total bw */
-	for (i = 0; i < MAX_LARB_COUNT; i++) {
-		larb_bw = (larb_req[i].comm_port != SMI_COMM_MASTER_NUM) ?
+	for (i = 0; i < MAX_LARB_COUNT; i++)
+		mm_bw += (larb_req[i].comm_port != SMI_COMM_MASTER_NUM) ?
 			larb_req[i].total_bw_data : 0;
-		mm_bw += larb_bw;
-		if (log_level & 1 << log_qoslarb)
-			trace_mmqos__update_qoslarb(i, larb_bw);
-	}
 	pm_qos_update_request(&mm_bw_request, mm_bw);
 	if (log_level & 1 << log_bw)
-		pr_debug("config mm_bw=%d\n", mm_bw);
+		pr_notice("config mm_bw=%d\n", mm_bw);
 	mutex_unlock(&bw_mutex);
 }
 EXPORT_SYMBOL_GPL(mm_qos_update_all_request);
@@ -1416,10 +1343,9 @@ void mm_qos_remove_all_request(struct plist_head *owner_list)
 
 	mutex_lock(&bw_mutex);
 	plist_for_each_entry_safe(req, temp, owner_list, owner_node) {
-		pr_debug("mm_del(0x%08x)\n", req->master_id);
+		pr_notice("mm_del(0x%08x)\n", req->master_id);
 		plist_del(&(req->owner_node), owner_list);
 		list_del(&(req->larb_node));
-		list_del(&(req->port_node));
 		req->init = false;
 	}
 	mutex_unlock(&bw_mutex);
@@ -1439,7 +1365,7 @@ s32 mm_hrt_get_available_hrt_bw(u32 master_id)
 		return UNINITIALIZED_VALUE;
 
 	if (is_camera_larb(master_id))
-		src_hrt_bw = dram_write_weight(get_cam_hrt_bw());
+		src_hrt_bw = MULTIPLY_W_DRAM_WEIGHT(get_cam_hrt_bw());
 
 	result = total_hrt_bw - total_used_hrt_bw + src_hrt_bw;
 
@@ -1447,7 +1373,7 @@ s32 mm_hrt_get_available_hrt_bw(u32 master_id)
 			SMI_PMQOS_LARB_DEC(PORT_VIRTUAL_DISP)) {
 		/* Consider worst camera bw if camera is on */
 		if (camera_max_bw > 0) {
-			cam_bw = dram_write_weight(get_cam_hrt_bw());
+			cam_bw = MULTIPLY_W_DRAM_WEIGHT(get_cam_hrt_bw());
 			result = result + cam_bw - camera_max_bw;
 		}
 
@@ -1483,7 +1409,7 @@ static int notify_bw_throttle(void *data)
 	blocking_notifier_call_chain(&hrt_bw_throttle_notifier,
 		(camera_max_bw > 0)?BW_THROTTLE_START:BW_THROTTLE_END, NULL);
 
-	pr_debug("notify_time=%u\n",
+	pr_notice("notify_time=%u\n",
 		jiffies_to_msecs(jiffies-start_jiffies));
 	return 0;
 }
@@ -1495,7 +1421,7 @@ static int notify_bw_throttle_blocking(void *data)
 
 	atomic_dec(&lock_cam_count);
 	wake_up(&hrt_wait);
-	pr_debug("decrease lock_cam_count=%d\n",
+	pr_notice("decrease lock_cam_count=%d\n",
 		atomic_read(&lock_cam_count));
 	return 0;
 }
@@ -1508,12 +1434,12 @@ static void set_camera_max_bw(u32 occ_bw)
 
 	camera_max_bw = occ_bw;
 	wait_next_max_cam_bw_set = false;
-	pr_debug("set cam max occupy_bw=%d\n", occ_bw);
+	pr_notice("set cam max occupy_bw=%d\n", occ_bw);
 #ifdef BLOCKING_MECHANISM
 	/* No need to blocking if cam bw is decreasing */
 	if (camera_overlap_bw == 0) {
 		atomic_inc(&lock_cam_count);
-		pr_debug("increase lock_cam_count=%d\n",
+		pr_notice("increase lock_cam_count=%d\n",
 			atomic_read(&lock_cam_count));
 		pKThread = kthread_run(notify_bw_throttle_blocking,
 			NULL, "notify bw throttle blocking");
@@ -1541,7 +1467,7 @@ void mmdvfs_set_max_camera_hrt_bw(u32 bw)
 
 	cancel_delayed_work_sync(&g_delay_work);
 
-	mw_hrt_bw = dram_write_weight(bw);
+	mw_hrt_bw = MULTIPLY_W_DRAM_WEIGHT(bw);
 	if (mw_hrt_bw < camera_max_bw) {
 		camera_overlap_bw = mw_hrt_bw;
 		schedule_delayed_work(&g_delay_work, 2 * HZ);
@@ -1550,7 +1476,7 @@ void mmdvfs_set_max_camera_hrt_bw(u32 bw)
 		set_camera_max_bw(mw_hrt_bw);
 	}
 
-	pr_debug("middleware set max camera hrt bw:%d\n", bw);
+	pr_notice("middleware set max camera hrt bw:%d\n", bw);
 #endif
 }
 EXPORT_SYMBOL_GPL(mmdvfs_set_max_camera_hrt_bw);
@@ -1558,16 +1484,10 @@ EXPORT_SYMBOL_GPL(mmdvfs_set_max_camera_hrt_bw);
 static s32 get_total_hrt_bw(void)
 {
 	s32 result = 0;
-#if defined(USE_MEDIATEK_EMI)
-	s32 max_freq = get_opp_ddr_freq(0)/1000;
-	s32 ch_num = mtk_emicen_get_ch_cnt();
-	s32 io_width = get_io_width();
-
-	result = MULTIPLY_BW_THRESH_HIGH(max_freq * ch_num * io_width);
-#elif defined(USE_MTK_DRAMC)
+#ifdef USE_MTK_DRAMC
 	s32 max_freq = dram_steps_freq(0);
 	s32 ch_num = get_emi_ch_num();
-	s32 io_width = get_io_width();
+	s32 io_width = get_io_width(); /* Todo: Use API from DRAM owner */
 
 	result = MULTIPLY_BW_THRESH_HIGH(max_freq * ch_num * io_width);
 #else
@@ -1575,6 +1495,7 @@ static s32 get_total_hrt_bw(void)
 #endif
 	return result;
 }
+#endif
 
 static void get_module_clock_by_index(struct device *dev,
 	u32 index, struct clk **clk_module)
@@ -1585,7 +1506,7 @@ static void get_module_clock_by_index(struct device *dev,
 	result = of_property_read_string_index(dev->of_node, "clock-names",
 		index, &clk_name);
 	if (unlikely(result)) {
-		pr_debug("Cannot get module name of index (%u), result (%d)\n",
+		pr_notice("Cannot get module name of index (%u), result (%d)\n",
 			index, result);
 		return;
 	}
@@ -1593,11 +1514,11 @@ static void get_module_clock_by_index(struct device *dev,
 	*clk_module = devm_clk_get(dev, clk_name);
 	if (IS_ERR(*clk_module)) {
 		/* error status print */
-		pr_debug("Cannot get module clock: %s\n", clk_name);
+		pr_notice("Cannot get module clock: %s\n", clk_name);
 		*clk_module = NULL;
 	} else {
 		/* message print */
-		pr_debug("Get module clock: %s\n", clk_name);
+		pr_notice("Get module clock: %s\n", clk_name);
 	}
 }
 
@@ -1629,35 +1550,33 @@ static void mmdvfs_get_step_node(struct device *dev,
 			step_config->pll_value =
 				step[mm_dp_pll_value];
 		}
-		pr_debug("%s: %lluMHz, clk:%u/%u/%u\n",
+		pr_notice("%s: %lluMHz, clk:%u/%u/%u\n",
 			name, step_config->freq_step,
 			step_config->clk_type,
 			step[mm_dp_clk_param1], step[mm_dp_clk_param2]);
 	} else {
-		pr_debug("read freq steps %s failed (%d)\n", name, result);
+		pr_notice("read freq steps %s failed (%d)\n", name, result);
 	}
 }
 
+#if IS_ENABLED(CONFIG_MTK_SMI_EXT)
 static void mmdvfs_get_larb_node(struct device *dev, u32 larb_id)
 {
 	u32 value, count = 0;
 	const __be32 *p;
 	struct property *prop;
 	char larb_name[MAX_LARB_NAME];
-	s32 result;
 
 	if (larb_id >= MAX_LARB_COUNT) {
-		pr_debug("larb_id:%d is over MAX_LARB_COUNT:%d\n",
+		pr_notice("larb_id:%d is over MAX_LARB_COUNT:%d\n",
 			larb_id, MAX_LARB_COUNT);
 		return;
 	}
 
-	result = snprintf(larb_name, MAX_LARB_NAME, "larb%d", larb_id);
-	if (result < 0)
-		pr_notice("snprintf fail(%d) larb_id=%d\n", result, larb_id);
+	snprintf(larb_name, MAX_LARB_NAME, "larb%d", larb_id);
 	of_property_for_each_u32(dev->of_node, larb_name, prop, p, value) {
 		if (count >= MAX_PORT_COUNT) {
-			pr_debug("port size is over (%d)\n", MAX_PORT_COUNT);
+			pr_notice("port size is over (%d)\n", MAX_PORT_COUNT);
 			break;
 		}
 
@@ -1667,7 +1586,7 @@ static void mmdvfs_get_larb_node(struct device *dev, u32 larb_id)
 
 	larb_req[larb_id].port_count = count;
 	if (!count)
-		pr_debug("no data in larb (%s)\n", larb_name);
+		pr_notice("no data in larb (%s)\n", larb_name);
 	else
 		init_larb_list(larb_id);
 }
@@ -1710,6 +1629,7 @@ static void init_virtual_larbs(void)
 	larb_req[SMI_PMQOS_LARB_DEC(PORT_VIRTUAL_MD)].total_hrt_data =
 						get_md_hrt_bw();
 }
+#endif
 
 static void mmdvfs_get_step_array_node(struct device *dev,
 	const char *freq_name, struct mm_freq_step_config step_configs[])
@@ -1719,14 +1639,14 @@ static void mmdvfs_get_step_array_node(struct device *dev,
 	const char *name;
 	char ext_name[32] = {0};
 
-	pr_debug("start get step node of %s\n", freq_name);
+	pr_notice("start get step node of %s\n", freq_name);
 	of_property_for_each_string(dev->of_node, freq_name, prop, name) {
 		if (count >= MAX_FREQ_STEP) {
-			pr_debug("freq setting %s is over the MAX_STEP (%d)\n",
+			pr_notice("freq setting %s is over the MAX_STEP (%d)\n",
 				freq_name, MAX_FREQ_STEP);
 			break;
 		}
-		pr_debug(" node name %s\n", name);
+		pr_notice(" node name %s\n", name);
 		mmdvfs_get_step_node(dev, name, &step_configs[count]);
 		strncpy(ext_name, name, sizeof(ext_name)-1);
 		strncat(ext_name, "_ext",
@@ -1736,9 +1656,9 @@ static void mmdvfs_get_step_array_node(struct device *dev,
 		count++;
 	}
 	if (count != step_size)
-		pr_debug("freq setting %s is not same as vcore_steps (%d)\n",
+		pr_notice("freq setting %s is not same as vcore_steps (%d)\n",
 			freq_name, step_size);
-	pr_debug("%s: step size:%u\n", freq_name, step_size);
+	pr_notice("%s: step size:%u\n", freq_name, step_size);
 }
 
 static void mmdvfs_get_limit_step_node(struct device *dev,
@@ -1757,38 +1677,36 @@ static void mmdvfs_get_limit_step_node(struct device *dev,
 	if (result < 0 || !limit_size)
 		return;
 
-	pr_debug("[limit]%s size: %u\n", freq_name, limit_size);
+	pr_notice("[limit]%s size: %u\n", freq_name, limit_size);
 	limit_config->limit_size = limit_size;
 	limit_config->limit_steps = kcalloc(limit_size,
 		sizeof(*limit_config->limit_steps), GFP_KERNEL);
 	for (i = 0; i < limit_size; i++) {
 		limit_config->limit_steps[i] = kcalloc(MAX_FREQ_STEP,
 			sizeof(*limit_config->limit_steps[i]), GFP_KERNEL);
-		result = snprintf(ext_name, sizeof(ext_name) - 1,
+		snprintf(ext_name, sizeof(ext_name) - 1,
 			"%s_limit_%d", freq_name, i);
-		if (result < 0) {
-			pr_notice("snprint fail(%d) freq=%s id=%d\n",
-				result, freq_name, i);
-			continue;
-		}
-		pr_debug("[limit]%s-%d: %s\n", freq_name, i, ext_name);
+		pr_notice("[limit]%s-%d: %s\n", freq_name, i, ext_name);
 		mmdvfs_get_step_array_node(dev, ext_name,
 			limit_config->limit_steps[i]);
 	}
 #else
-	pr_debug("MMDVFS limit is off\n");
+	pr_notice("MMDVFS limit is off\n");
 #endif
 }
 
 static int mmdvfs_probe(struct platform_device *pdev)
 {
-	u32 i, value, comm_count = 0;
+	u32 i, value;
 	struct device_node *node = pdev->dev.of_node;
 	struct property *prop;
 	struct mm_freq_config *mm_freq;
 	const __be32 *p;
 	u64 freq_steps[MAX_FREQ_STEP] = {0};
+#if IS_ENABLED(CONFIG_MTK_SMI_EXT)
 	const char *mux_name;
+	comm_count = 0;
+#endif
 
 #ifdef MMDVFS_MMP
 	mmprofile_enable(1);
@@ -1822,12 +1740,14 @@ static int mmdvfs_probe(struct platform_device *pdev)
 	mmdvfs_autok_enable = true;
 	pm_qos_add_request(&vcore_request, PM_QOS_VCORE_OPP,
 		PM_QOS_VCORE_OPP_DEFAULT_VALUE);
+#if IS_ENABLED(CONFIG_MTK_SMI_EXT)
 	pm_qos_add_request(&mm_bw_request, PM_QOS_MM_MEMORY_BANDWIDTH,
 		PM_QOS_MM_MEMORY_BANDWIDTH_DEFAULT_VALUE);
+#endif
 	step_size = 0;
 	of_property_for_each_u32(node, VCORE_NODE_NAME, prop, p, value) {
 		if (step_size >= MAX_FREQ_STEP) {
-			pr_debug(
+			pr_notice(
 				"vcore_steps is over the MAX_STEP (%d)\n",
 				MAX_FREQ_STEP);
 			break;
@@ -1839,7 +1759,7 @@ static int mmdvfs_probe(struct platform_device *pdev)
 	mux_size = 0;
 	of_property_for_each_u32(node, FMETER_MUX_NODE_NAME, prop, p, value) {
 		if (mux_size >= MAX_MUX_SIZE) {
-			pr_debug(
+			pr_notice(
 				"fmeter_mux_ids is over the MAX_MUX_SIZE (%d)\n",
 				MAX_MUX_SIZE);
 			break;
@@ -1848,7 +1768,7 @@ static int mmdvfs_probe(struct platform_device *pdev)
 		mux_size++;
 	}
 
-	pr_debug("vcore_steps: [%u, %u, %u, %u, %u, %u], count:%u\n",
+	pr_notice("vcore_steps: [%u, %u, %u, %u, %u, %u], count:%u\n",
 		vopp_steps[0], vopp_steps[1], vopp_steps[2],
 		vopp_steps[3], vopp_steps[4], vopp_steps[5], step_size);
 
@@ -1860,16 +1780,17 @@ static int mmdvfs_probe(struct platform_device *pdev)
 		if (likely(mm_freq->pm_qos_class >= PM_QOS_DISP_FREQ)) {
 			pm_qos_add_notifier(mm_freq->pm_qos_class,
 				&mm_freq->nb);
-			pr_debug("%s: add notifier\n", mm_freq->prop_name);
+			pr_notice("%s: add notifier\n", mm_freq->prop_name);
 		}
 
 		mmdvfs_get_limit_step_node(&pdev->dev, mm_freq->prop_name,
 			&mm_freq->limit_config);
 	}
 
+#if IS_ENABLED(CONFIG_MTK_SMI_EXT)
 	of_property_for_each_string(node, "comm_freq", prop, mux_name) {
 		if (comm_count >= MAX_COMM_NUM) {
-			pr_debug("comm_count > MAX_COMM_NUM (%d)\n",
+			pr_notice("comm_count > MAX_COMM_NUM (%d)\n",
 				MAX_COMM_NUM);
 			break;
 		}
@@ -1881,7 +1802,7 @@ static int mmdvfs_probe(struct platform_device *pdev)
 			}
 		}
 		if (i == ARRAY_SIZE(all_freqs)) {
-			pr_debug("wrong comm_freq name:%s\n", mux_name);
+			pr_notice("wrong comm_freq name:%s\n", mux_name);
 			break;
 		}
 		pm_qos_add_request(&smi_freq_request[comm_count],
@@ -1893,7 +1814,7 @@ static int mmdvfs_probe(struct platform_device *pdev)
 	cam_larb_size = 0;
 	of_property_for_each_u32(node, CAM_LARB_NODE_NAME, prop, p, value) {
 		if (cam_larb_size >= MAX_LARB_COUNT) {
-			pr_debug(
+			pr_notice(
 				"cam_larb is over the MAX_LARB_COUNT (%d)\n",
 				MAX_LARB_COUNT);
 			break;
@@ -1905,7 +1826,7 @@ static int mmdvfs_probe(struct platform_device *pdev)
 	of_property_for_each_u32(
 		node, MAX_OSTD_LARB_NODE_NAME, prop, p, value) {
 		if (value >= MAX_LARB_COUNT) {
-			pr_debug(
+			pr_notice(
 				"max_ostd_larb (%d) is over the MAX_LARB_COUNT (%d)\n",
 				value, MAX_LARB_COUNT);
 			continue;
@@ -1928,8 +1849,10 @@ static int mmdvfs_probe(struct platform_device *pdev)
 #endif
 #endif
 
+#if IS_ENABLED(CONFIG_MTK_SMI_EXT)
 	if (SMI_LARB_NUM != 0)
 		init_virtual_larbs();
+#endif
 
 	for (i = 0; i < SMI_LARB_NUM; i++) {
 		value = SMI_LARB_L1ARB[i];
@@ -1937,22 +1860,28 @@ static int mmdvfs_probe(struct platform_device *pdev)
 		if (value != SMI_COMM_MASTER_NUM)
 			larb_req[i].channel =
 				SMI_COMM_BUS_SEL[value & 0xffff];
-		pr_debug("larb[%d].comm_port=%d channel=%d\n",
+		pr_notice("larb[%d].comm_port=%d channel=%d\n",
 				i, value, larb_req[i].channel);
 	}
+#endif
 
 	mmdvfs_qos_get_freq_steps(PM_QOS_DISP_FREQ, freq_steps, &value);
-	pr_debug("disp step size:%u\n", value);
+	pr_notice("disp step size:%u\n", value);
 	for (i = 0; i < value && i < MAX_FREQ_STEP; i++)
-		pr_debug(" - step[%d]: %llu\n", i, freq_steps[i]);
+		pr_notice(" - step[%d]: %llu\n", i, freq_steps[i]);
 
+#if IS_ENABLED(CONFIG_MTK_SMI_EXT)
+	total_hrt_bw = get_total_hrt_bw();
 #ifdef BLOCKING_MECHANISM
 	init_waitqueue_head(&hrt_wait);
 #endif
-
+#endif
+#ifdef ENABLE_SCENARIO
+	mmdvfs_scen_init(&pdev->dev);
+#endif
 	vcore_reg_id = regulator_get(&pdev->dev, "vcore");
 	if (!vcore_reg_id)
-		pr_err("regulator_get vcore_reg_id failed\n");
+		pr_info("regulator_get vcore_reg_id failed\n");
 	return 0;
 
 }
@@ -1962,12 +1891,14 @@ static int mmdvfs_remove(struct platform_device *pdev)
 	u32 i;
 
 	pm_qos_remove_request(&vcore_request);
+#if IS_ENABLED(CONFIG_MTK_SMI_EXT)
 	pm_qos_remove_request(&mm_bw_request);
 	for (i = 0; i < MAX_COMM_NUM; i++) {
 		if (comm_freq_class[i] == 0)
 			continue;
 		pm_qos_remove_request(&smi_freq_request[i]);
 	}
+#endif
 	for (i = 0; i < ARRAY_SIZE(all_freqs); i++)
 		pm_qos_remove_notifier(
 			all_freqs[i]->pm_qos_class, &all_freqs[i]->nb);
@@ -2007,16 +1938,17 @@ static int __init mmdvfs_pmqos_init(void)
 
 	status = platform_driver_register(&mmdvfs_pmqos_driver);
 	if (status != 0) {
-		pr_debug(
+		pr_notice(
 			"Failed to register MMDVFS-PMQOS driver(%d)\n", status);
 		return -ENODEV;
 	}
-
-	pr_debug("%s\n", __func__);
+	mmdvfs_ioctl_register();
+	pr_notice("%s\n", __func__);
 	return 0;
 #endif /* CONFIG_FPGA_EARLY_PORTING */
 }
 
+#if IS_ENABLED(CONFIG_MTK_SMI_EXT)
 #ifdef QOS_BOUND_DETECT
 static int system_qos_update(struct notifier_block *nb,
 		unsigned long qos_status, void *v)
@@ -2044,6 +1976,7 @@ static struct system_qos_status system_qos = {
 	.nb.notifier_call = system_qos_update,
 };
 #endif
+#endif
 
 static void __exit mmdvfs_pmqos_exit(void)
 {
@@ -2061,14 +1994,12 @@ static int __init mmdvfs_pmqos_late_init(void)
 #ifdef MMDVFS_FORCE_STEP0
 	mmdvfs_qos_force_step(0);
 	mmdvfs_enable = false;
-	pr_debug("force set step0 when late_init\n");
+	pr_notice("force set step0 when late_init\n");
 #else
 	mmdvfs_qos_force_step(0);
 	mmdvfs_qos_force_step(-1);
-	pr_debug("force flip step0 when late_init\n");
+	pr_notice("force flip step0 when late_init\n");
 #endif
-	total_hrt_bw = get_total_hrt_bw();
-	init_me_swpm();
 	return 0;
 }
 
@@ -2099,18 +2030,18 @@ void mmdvfs_qos_limit_config(u32 pm_qos_class, u32 limit_value,
 	s32 old_level = 0;
 
 	if (unlikely(i >= ARRAY_SIZE(all_freqs))) {
-		pr_debug("[%d]Invalid class=%u %d\n",
+		pr_notice("[%d]Invalid class=%u %d\n",
 			source, pm_qos_class, old_level);
 		return;
 	}
 
 	if (!all_freqs[i]->limit_config.limit_size) {
-		pr_debug("[%d]Not support limit: %u\n", source, pm_qos_class);
+		pr_notice("[%d]Not support limit: %u\n", source, pm_qos_class);
 		return;
 	}
 
 	if (log_level & log_limit)
-		pr_debug("[%d][%d]limit score update=(%d, %u, %u)\n",
+		pr_notice("[%d][%d]limit score update=(%d, %u, %u)\n",
 			source, pm_qos_class, limit_value,
 			all_freqs[i]->limit_config.limit_value,
 			all_freqs[i]->limit_config.limit_level);
@@ -2123,7 +2054,7 @@ void mmdvfs_qos_limit_config(u32 pm_qos_class, u32 limit_value,
 		&all_freqs[i]->limit_config.limit_level);
 
 	if (old_level != all_freqs[i]->limit_config.limit_level) {
-		pr_debug("MMDVFS limit level changed for %s %d->%d\n",
+		pr_notice("MMDVFS limit level changed for %s %d->%d\n",
 			all_freqs[i]->prop_name, old_level,
 			all_freqs[i]->limit_config.limit_level);
 		mm_apply_clk(-1, all_freqs[i], current_max_step,
@@ -2162,26 +2093,25 @@ static int print_freq(char *buf, int length,
 	return length;
 }
 
-#define MAX_DUMP (PAGE_SIZE - 1)
 int dump_setting(char *buf, const struct kernel_param *kp)
 {
 	u32 i, l;
 	int length = 0;
 	struct mm_freq_config *mm_freq;
 
-	length += snprintf(buf + length, MAX_DUMP  - length,
+	length += snprintf(buf + length, PAGE_SIZE - length,
 		"force_step: %d\n", force_step);
 	for (i = 0; i < ARRAY_SIZE(all_freqs); i++) {
 		mm_freq = all_freqs[i];
-		length += snprintf(buf + length, MAX_DUMP  - length,
+		length += snprintf(buf + length, PAGE_SIZE - length,
 			"[%s] step_size: %u current_step:%d (%lluMhz)\n",
 			mm_freq->prop_name, step_size, mm_freq->current_step,
-			mmdvfs_qos_get_freq(PM_QOS_DISP_FREQ + i));
+			mmdvfs_qos_get_freq(mm_freq->pm_qos_class));
 		length = print_freq(buf, length,
 			mm_freq->step_config, mm_freq->current_step);
 		l = mm_freq->limit_config.limit_level;
 		if (l) {
-			length += snprintf(buf + length, MAX_DUMP  - length,
+			length += snprintf(buf + length, PAGE_SIZE - length,
 				"-[limit] level=%u value=0x%x\n",
 				mm_freq->limit_config.limit_level,
 				mm_freq->limit_config.limit_value);
@@ -2189,11 +2119,10 @@ int dump_setting(char *buf, const struct kernel_param *kp)
 				mm_freq->limit_config.limit_steps[l-1],
 				mm_freq->current_step);
 		}
-		if (length >= MAX_DUMP)
+		if (length >= PAGE_SIZE)
 			break;
 	}
-	if (length >= MAX_DUMP)
-		length = MAX_DUMP - 1;
+	buf[length] = '\0';
 
 	return length;
 }
@@ -2205,7 +2134,7 @@ MODULE_PARM_DESC(dump_setting, "dump mmdvfs current setting");
 int mmdvfs_qos_force_step(int step)
 {
 	if (step >= (s32)step_size || step < STEP_UNREQUEST) {
-		pr_debug("force set step invalid: %d\n", step);
+		pr_notice("force set step invalid: %d\n", step);
 		return -EINVAL;
 	}
 	force_step = step;
@@ -2221,7 +2150,7 @@ int set_force_step(const char *val, const struct kernel_param *kp)
 
 	result = kstrtoint(val, 0, &new_force_step);
 	if (result) {
-		pr_debug("force set step failed: %d\n", result);
+		pr_notice("force set step failed: %d\n", result);
 		return result;
 	}
 	return mmdvfs_qos_force_step(new_force_step);
@@ -2236,22 +2165,15 @@ MODULE_PARM_DESC(force_step, "force mmdvfs to specified step, -1 for unset");
 
 void mmdvfs_autok_qos_enable(bool enable)
 {
-	pr_debug("%s: step_size=%d current_max_step=%d\n",
-		__func__, step_size, current_max_step);
-	if (!enable && step_size > 0 && current_max_step == STEP_UNREQUEST)
-		mmdvfs_qos_force_step(step_size - 1);
-
 	mmdvfs_autok_enable = enable;
-	if (enable && step_size > 0)
-		mmdvfs_qos_force_step(-1);
-	pr_debug("mmdvfs_autok enabled? %d\n", enable);
+	pr_notice("mmdvfs_autok enabled? %d\n", enable);
 }
 EXPORT_SYMBOL_GPL(mmdvfs_autok_qos_enable);
 
 void mmdvfs_qos_enable(bool enable)
 {
 	mmdvfs_enable = enable;
-	pr_debug("mmdvfs enabled? %d\n", enable);
+	pr_notice("mmdvfs enabled? %d\n", enable);
 }
 EXPORT_SYMBOL_GPL(mmdvfs_qos_enable);
 
@@ -2262,7 +2184,7 @@ int set_enable(const char *val, const struct kernel_param *kp)
 
 	result = kstrtobool(val, &enable);
 	if (result) {
-		pr_debug("force set enable: %d\n", result);
+		pr_notice("force set enable: %d\n", result);
 		return result;
 	}
 	mmdvfs_qos_enable(enable);
@@ -2281,15 +2203,16 @@ void mmdvfs_prepare_action(enum mmdvfs_prepare_event event)
 {
 	if (event == MMDVFS_PREPARE_CALIBRATION_START) {
 		mmdvfs_autok_qos_enable(false);
-		pr_debug("mmdvfs service is disabled for calibration\n");
+		pr_notice("mmdvfs service is disabled for calibration\n");
 	} else if (event == MMDVFS_PREPARE_CALIBRATION_END) {
 		mmdvfs_autok_qos_enable(true);
-		pr_debug("mmdvfs service is enabled after calibration\n");
+		pr_notice("mmdvfs service is enabled after calibration\n");
 	} else {
-		pr_debug("%s: unknown event code:%d\n", __func__, event);
+		pr_notice("%s: unknown event code:%d\n", __func__, event);
 	}
 }
 
+#if IS_ENABLED(CONFIG_MTK_SMI_EXT)
 s32 get_virtual_port(enum virtual_source_id id)
 {
 	switch (id) {
@@ -2302,14 +2225,16 @@ s32 get_virtual_port(enum virtual_source_id id)
 	case VIRTUAL_CCU_COMMON2:
 		return PORT_VIRTUAL_CCU_COMMON2;
 	default:
-		pr_debug("invalid source id:%u\n", id);
+		pr_notice("invalid source id:%u\n", id);
 		return -1;
 	}
 }
+#endif
 
 module_param(log_level, uint, 0644);
 MODULE_PARM_DESC(log_level, "mmdvfs log level");
 
+#if IS_ENABLED(CONFIG_MTK_SMI_EXT)
 module_param(skip_smi_config, bool, 0644);
 MODULE_PARM_DESC(skip_smi_config, "mmdvfs smi config");
 
@@ -2341,9 +2266,9 @@ int get_larbs_info(char *buf)
 			if (!req->bw_value && !req->hrt_value)
 				continue;
 			length += snprintf(buf + length, MAX_DUMP - length,
-				"  [port-%u]: bw=%u ostd=%u hrt=%u comp=%d\n",
-				req->master_id & 0x1F, req->bw_value, req->ostd,
-				req->hrt_value, req->comp_type);
+				"  [port-%u]: bw=%u setting=%u hrt=%u\n",
+				req->master_id & 0xFFFF,
+				req->bw_value, req->ostd, req->hrt_value);
 			if (length >= MAX_DUMP)
 				break;
 		}
@@ -2369,12 +2294,12 @@ void mmdvfs_print_larbs_info(void)
 		tmp_str = log_str;
 		if (len > 0) {
 			while ((ptr = strsep(&tmp_str, "\n")) != NULL)
-				pr_debug("%s\n", ptr);
+				pr_notice("%s\n", ptr);
 		} else
-			pr_debug("no larbs info to print\n");
+			pr_notice("no larbs info to print\n");
 		kfree(log_str);
 	} else
-		pr_debug("kmalloc fails!\n");
+		pr_notice("kmalloc fails!\n");
 }
 
 int get_dump_larbs(char *buf, const struct kernel_param *kp)
@@ -2412,6 +2337,7 @@ static struct kernel_param_ops larb_mode_ops = {
 };
 module_param_cb(larb_mode, &larb_mode_ops, &force_larb_mode, 0644);
 MODULE_PARM_DESC(larb_mode, "set or get current larb mode");
+#endif
 static s32 vote_freq;
 static bool vote_req_init;
 struct pm_qos_request vote_req;
@@ -2422,7 +2348,7 @@ int set_vote_freq(const char *val, const struct kernel_param *kp)
 
 	result = kstrtoint(val, 0, &new_vote_freq);
 	if (result) {
-		pr_debug("force set step failed: %d\n", result);
+		pr_notice("force set step failed: %d\n", result);
 		return result;
 	}
 
@@ -2444,6 +2370,7 @@ static struct kernel_param_ops vote_freq_ops = {
 module_param_cb(vote_freq, &vote_freq_ops, &vote_freq, 0644);
 MODULE_PARM_DESC(vote_freq, "vote mmdvfs to specified freq, 0 for unset");
 
+#if IS_ENABLED(CONFIG_MTK_SMI_EXT)
 #define UT_MAX_REQUEST 10
 static s32 qos_ut_case;
 static struct plist_head ut_req_list;
@@ -2454,7 +2381,7 @@ static DECLARE_COMPLETION(comp);
 static int test_event(struct notifier_block *nb,
 		unsigned long value, void *v)
 {
-	pr_debug("ut test notifier: value=%lu\n", value);
+	pr_notice("ut test notifier: value=%lu\n", value);
 	/*msleep(50);*/ /* Use it when disp's notifier callback not ready*/
 	complete(&comp);
 	return 0;
@@ -2489,15 +2416,15 @@ int mmdvfs_qos_ut_set(const char *val, const struct kernel_param *kp)
 	result = sscanf(val, "%d %d %i %d", &qos_ut_case,
 		&req_id, &master, &value);
 	if (result != 4) {
-		pr_debug("invalid input: %s, result(%d)\n", val, result);
+		pr_notice("invalid input: %s, result(%d)\n", val, result);
 		return -EINVAL;
 	}
 	if (req_id >= UT_MAX_REQUEST) {
-		pr_debug("invalid req_id: %u\n", req_id);
+		pr_notice("invalid req_id: %u\n", req_id);
 		return -EINVAL;
 	}
 
-	pr_debug("ut with (case_id,req_id,master,value)=(%d,%u,%#x,%d)\n",
+	pr_notice("ut with (case_id,req_id,master,value)=(%d,%u,%#x,%d)\n",
 		qos_ut_case, req_id, master, value);
 	log_level = 1 << log_bw | 1 << log_freq | 1 << log_smi_freq;
 	if (!ut_req_init) {
@@ -2545,14 +2472,14 @@ int mmdvfs_qos_ut_set(const char *val, const struct kernel_param *kp)
 		pKThread = kthread_run(make_cam_hrt_bw,
 			NULL, "make_cam_hrt_bw");
 		if (IS_ERR(pKThread))
-			pr_debug("create cam hrt bw thread failed\n");
+			pr_notice("create cam hrt bw thread failed\n");
 		/* Notifier will call complete */
 		wait_for_completion(&comp);
 		reinit_completion(&comp);
 		start_jiffies = jiffies;
 		mmdvfs_set_max_camera_hrt_bw(0);
 		wait_for_completion(&comp);
-		pr_debug("wait time should > 2000 msecs:%u\n",
+		pr_notice("wait time should > 2000 msecs:%u\n",
 			jiffies_to_msecs(jiffies-start_jiffies));
 		mm_hrt_remove_bw_throttle_notifier(&test_notifier);
 		break;
@@ -2568,13 +2495,13 @@ int mmdvfs_qos_ut_set(const char *val, const struct kernel_param *kp)
 		mm_qos_update_all_request_zero(&ut_req_list);
 		break;
 	default:
-		pr_debug("invalid case_id: %d\n", qos_ut_case);
+		pr_notice("invalid case_id: %d\n", qos_ut_case);
 		break;
 	}
 
-	pr_debug("Call SMI Dump API Begin\n");
+	pr_notice("Call SMI Dump API Begin\n");
 	/* smi_debug_bus_hang_detect(false, "MMDVFS"); */
-	pr_debug("Call SMI Dump API END\n");
+	pr_notice("Call SMI Dump API END\n");
 	log_level = old_log_level;
 	return 0;
 }
@@ -2585,6 +2512,7 @@ static struct kernel_param_ops qos_ut_case_ops = {
 };
 module_param_cb(qos_ut_case, &qos_ut_case_ops, &qos_ut_case, 0644);
 MODULE_PARM_DESC(qos_ut_case, "force mmdvfs UT test case");
+#endif
 
 static s32 mmdvfs_ut_case;
 int mmdvfs_ut_set(const char *val, const struct kernel_param *kp)
@@ -2596,10 +2524,10 @@ int mmdvfs_ut_set(const char *val, const struct kernel_param *kp)
 
 	result = sscanf(val, "%d %d", &mmdvfs_ut_case, &value1);
 	if (result != 2) {
-		pr_debug("invalid input: %s, result(%d)\n", val, result);
+		pr_notice("invalid input: %s, result(%d)\n", val, result);
 		return -EINVAL;
 	}
-	pr_debug("%s (case_id, value): (%d,%d)\n",
+	pr_notice("%s (case_id, value): (%d,%d)\n",
 		__func__, mmdvfs_ut_case, value1);
 
 	log_level = 1 << log_freq |
@@ -2612,45 +2540,45 @@ int mmdvfs_ut_set(const char *val, const struct kernel_param *kp)
 		result = sscanf(val, "%d %d %d", &mmdvfs_ut_case,
 			&value1, &value2);
 		if (result != 3) {
-			pr_debug("invalid arguments: %s\n", val);
+			pr_notice("invalid arguments: %s\n", val);
 			break;
 		}
-		pr_debug("limit test score: %d\n", value2);
-		pr_debug("limit initial: %d\n",
+		pr_notice("limit test score: %d\n", value2);
+		pr_notice("limit initial: %d\n",
 			mmdvfs_get_limit_status(value1));
 		/* limit enable then opp1 -> opp0 */
 		mmdvfs_qos_limit_config(value1, 1, MMDVFS_LIMIT_THERMAL);
 		mmdvfs_qos_limit_config(value1, value2, MMDVFS_LIMIT_CAM);
 		pm_qos_update_request(&disp_req, 1000);
-		pr_debug("limit enable then opp up: %d freq=%llu MHz\n",
+		pr_notice("limit enable then opp up: %d freq=%llu MHz\n",
 			mmdvfs_get_limit_status(value1),
 			mmdvfs_qos_get_freq(value1));
 		/* limit disable when opp0 */
 		mmdvfs_qos_limit_config(value1, 0, MMDVFS_LIMIT_THERMAL);
-		pr_debug("limit disable when opp up: %d freq=%llu MHz\n",
+		pr_notice("limit disable when opp up: %d freq=%llu MHz\n",
 			mmdvfs_get_limit_status(value1),
 			mmdvfs_qos_get_freq(value1));
 		/* limit enable when opp0 */
 		mmdvfs_qos_limit_config(value1, 1, MMDVFS_LIMIT_THERMAL);
-		pr_debug("limit enable when opp up: %d freq=%llu MHz\n",
+		pr_notice("limit enable when opp up: %d freq=%llu MHz\n",
 			mmdvfs_get_limit_status(value1),
 			mmdvfs_qos_get_freq(value1));
 		/* limit disable then opp0 -> opp1 */
 		mmdvfs_qos_limit_config(value1, 0, MMDVFS_LIMIT_THERMAL);
 		pm_qos_update_request(&disp_req, 0);
-		pr_debug("limit disable then opp down: %d freq=%llu MHz\n",
+		pr_notice("limit disable then opp down: %d freq=%llu MHz\n",
 			mmdvfs_get_limit_status(value1),
 			mmdvfs_qos_get_freq(value1));
 		/* limit enable when opp1 */
 		mmdvfs_qos_limit_config(value1, 1, MMDVFS_LIMIT_THERMAL);
 		pm_qos_update_request(&disp_req, 0);
-		pr_debug("limit enable when opp down: %d freq=%llu MHz\n",
+		pr_notice("limit enable when opp down: %d freq=%llu MHz\n",
 			mmdvfs_get_limit_status(value1),
 			mmdvfs_qos_get_freq(value1));
 		/* limit disable when opp1 */
 		mmdvfs_qos_limit_config(value1, 0, MMDVFS_LIMIT_THERMAL);
 		pm_qos_update_request(&disp_req, 0);
-		pr_debug("limit disable when opp down: %d freq=%llu MHz\n",
+		pr_notice("limit disable when opp down: %d freq=%llu MHz\n",
 			mmdvfs_get_limit_status(value1),
 			mmdvfs_qos_get_freq(value1));
 
@@ -2659,30 +2587,30 @@ int mmdvfs_ut_set(const char *val, const struct kernel_param *kp)
 		result = sscanf(val, "%d %d %d", &mmdvfs_ut_case,
 			&value1, &value2);
 		if (result != 3) {
-			pr_debug("invalid arguments: %s\n", val);
+			pr_notice("invalid arguments: %s\n", val);
 			mmdvfs_qos_limit_config(value1, 0,
 				MMDVFS_LIMIT_THERMAL);
 			break;
 		}
-		pr_debug("limit test score: %d\n", value2);
-		pr_debug("limit initial: %d freq=%llu MHz\n",
+		pr_notice("limit test score: %d\n", value2);
+		pr_notice("limit initial: %d freq=%llu MHz\n",
 			mmdvfs_get_limit_status(value1),
 			mmdvfs_qos_get_freq(value1));
 		mmdvfs_qos_limit_config(value1, 1, MMDVFS_LIMIT_THERMAL);
 		mmdvfs_qos_limit_config(value1, value2, MMDVFS_LIMIT_CAM);
-		pr_debug("limit now: %d freq=%llu MHz\n",
+		pr_notice("limit now: %d freq=%llu MHz\n",
 			mmdvfs_get_limit_status(value1),
 			mmdvfs_qos_get_freq(value1));
 
 		break;
 	default:
-		pr_debug("invalid case_id: %d\n", mmdvfs_ut_case);
+		pr_notice("invalid case_id: %d\n", mmdvfs_ut_case);
 		break;
 	}
 
 	pm_qos_remove_request(&disp_req);
 
-	pr_debug("%s END\n", __func__);
+	pr_notice("%s END\n", __func__);
 	log_level = old_log_level;
 	return 0;
 }
@@ -2694,6 +2622,7 @@ static struct kernel_param_ops mmdvfs_ut_ops = {
 module_param_cb(mmdvfs_ut_case, &mmdvfs_ut_ops, &mmdvfs_ut_case, 0644);
 MODULE_PARM_DESC(mmdvfs_ut_case, "force mmdvfs UT test case");
 
+#if IS_ENABLED(CONFIG_MTK_SMI_EXT)
 int set_disp_bw_ceiling(const char *val, const struct kernel_param *kp)
 {
 	int result;
@@ -2703,17 +2632,17 @@ int set_disp_bw_ceiling(const char *val, const struct kernel_param *kp)
 
 	result = sscanf(val, "%d %d", &disp_bw, &wait);
 	if (result != 2) {
-		pr_debug("invalid input: %s, result(%d)\n", val, result);
+		pr_notice("invalid input: %s, result(%d)\n", val, result);
 		return -EINVAL;
 	}
-	pr_debug("%s (disp_bw, wait): (%d,%d)\n",
+	pr_notice("%s (disp_bw, wait): (%d,%d)\n",
 		__func__, disp_bw, wait);
 
 	disp_bw_ceiling = (disp_bw < 0)?0:disp_bw;
 	wait_next_max_cam_bw_set = wait;
 
 	disp_avail_hrt_bw = mm_hrt_get_available_hrt_bw(PORT_VIRTUAL_DISP);
-	pr_debug("disp_bw_ceiling=%d total_hrt_bw=%d disp_avail_hrt_bw=%d\n",
+	pr_notice("disp_bw_ceiling=%d total_hrt_bw=%d disp_avail_hrt_bw=%d\n",
 		disp_bw_ceiling, total_hrt_bw, disp_avail_hrt_bw);
 
 	if (!wait_next_max_cam_bw_set)
@@ -2740,7 +2669,7 @@ int set_force_bwl(const char *val, const struct kernel_param *kp)
 
 	result = sscanf(val, "%d %d %d", &comm, &port, &bwl);
 	if (result != 3) {
-		pr_debug("invalid input: %s, result(%d)\n", val, result);
+		pr_notice("invalid input: %s, result(%d)\n", val, result);
 		return -EINVAL;
 	}
 
@@ -2773,6 +2702,7 @@ module_param_cb(force_bwl, &force_bwl_ops,
 	NULL, 0644);
 MODULE_PARM_DESC(force_bwl,
 	"force bwl for each larb");
+#endif
 
 late_initcall(mmdvfs_pmqos_late_init);
 module_init(mmdvfs_pmqos_init);
