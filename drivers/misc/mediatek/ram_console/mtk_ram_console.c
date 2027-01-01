@@ -31,23 +31,23 @@
 #include <linux/of_fdt.h>
 #include <linux/of_reserved_mem.h>
 #include <linux/pstore.h>
-#include <linux/pstore_ram.h>
 #include <linux/io.h>
 #include <mt-plat/aee.h>
 #include "ram_console.h"
-#include <mach/memory_layout.h>
 
 #define RAM_CONSOLE_HEADER_STR_LEN 1024
 
-#define THERMAL_RESERVED_TZS (10)
+#define THERMAL_RESERVED_TZS (25)
 static int thermal_num = THERMAL_RESERVED_TZS;
 
 static int mtk_cpu_num;
 
+#define ARRAY_LEN_4 4
+#define ARRAY_LEN_8 8
+
 static int ram_console_init_done;
 static unsigned int old_wdt_status;
 static int ram_console_clear;
-static bool reserve_mem_fail;
 
 /*
  *  This group of API call by sub-driver module to report reboot reasons
@@ -58,7 +58,7 @@ struct last_reboot_reason {
 	/* 0xaeedeadX: X=1 (HWT), X=2 (KE), X=3 (nested panic) */
 	uint32_t exp_type;
 	uint64_t kaslr_offset;
-	uint64_t ram_console_buffer_addr;
+	uint64_t oops_in_progress_addr;
 
 	uint32_t last_irq_enter[AEE_MTK_CPU_NUMS];
 	uint64_t jiffies_last_irq_enter[AEE_MTK_CPU_NUMS];
@@ -90,19 +90,22 @@ struct last_reboot_reason {
 	uint32_t deepidle_data;
 	uint32_t sodi3_data;
 	uint32_t sodi_data;
+	uint32_t cidle_model;
+	uint32_t cidle_data;
+	uint64_t cidle_time;
 	uint32_t mcsodi_data;
 	uint32_t spm_suspend_data;
 	uint32_t spm_common_scenario_data;
 	uint32_t mtk_cpuidle_footprint[AEE_MTK_CPU_NUMS];
 	uint32_t mcdi_footprint[AEE_MTK_CPU_NUMS];
-	uint32_t clk_data[8];
+	uint32_t clk_data[ARRAY_LEN_8];
 	uint32_t suspend_debug_flag;
 	uint32_t fiq_cache_step;
 
 	uint32_t vcore_dvfs_opp;
 	uint32_t vcore_dvfs_status;
 
-	uint32_t ppm_cluster_limit[8];
+	uint32_t ppm_cluster_limit[ARRAY_LEN_8];
 	uint8_t ppm_step;
 	uint8_t ppm_cur_state;
 	uint32_t ppm_min_pwr_bgt;
@@ -122,6 +125,7 @@ struct last_reboot_reason {
 	uint8_t gpu_dvfs_vgpu;
 	uint8_t gpu_dvfs_oppidx;
 	uint8_t gpu_dvfs_status;
+	int8_t gpu_dvfs_power_count;
 
 	uint32_t drcc_0;
 	uint32_t drcc_1;
@@ -178,7 +182,7 @@ struct last_reboot_reason {
 	uint8_t etc_mode;
 
 
-	int8_t thermal_temp[THERMAL_RESERVED_TZS];
+	int16_t thermal_temp[THERMAL_RESERVED_TZS];
 	uint8_t thermal_status;
 	uint8_t thermal_ATM_status;
 	uint64_t thermal_ktime;
@@ -193,7 +197,7 @@ struct last_reboot_reason {
 	uint16_t idvfs_swreq_next_pct_x100;
 	uint8_t idvfs_state_manchine;
 
-	uint32_t ocp_target_limit[4];
+	uint32_t ocp_target_limit[ARRAY_LEN_4];
 	uint8_t ocp_enable;
 	uint32_t scp_pc;
 	uint32_t scp_lr;
@@ -232,12 +236,6 @@ struct ram_console_buffer {
 	uint32_t log_start;
 	uint32_t log_size;
 	uint32_t sz_console;
-};
-
-struct boot_tag_lastpc {
-	unsigned int tag_size;
-	unsigned int tag_magic;
-	unsigned int lastpc[4][8];
 };
 
 #define REBOOT_REASON_SIG (0x43474244)	/* DBRR */
@@ -509,30 +507,8 @@ static int ram_console_lastk_show(struct ram_console_buffer *buffer,
 			"Clear" : "Not Clear", old_wdt_status);
 
 #ifdef CONFIG_PSTORE_CONSOLE
-
 	pstore_console_show(PSTORE_TYPE_CONSOLE, m, v);
-
 #else
-
-#ifdef CONFIG_OF
-	if (of_chosen) {
-		struct boot_tag_lastpc *tags = (struct boot_tag_lastpc *)
-			of_get_property(of_chosen, "atag,lastpc", NULL);
-
-		if (tags) {
-			int i, j;
-
-			for (i = 0; i < 4; i++) {
-				seq_printf(m, "LASTPC CORE%d: ", i);
-				for (j = 0; j < 8; j++)
-					seq_printf(m, "0x%08X ",
-							tags->lastpc[i][j]);
-				seq_puts(m, "\n");
-			}
-		}
-	}
-#endif
-
 	if (buffer->off_console != 0
 	    && buffer->off_linux + ALIGN(sizeof(struct last_reboot_reason),
 					 64) == buffer->off_console
@@ -588,54 +564,11 @@ static int __init ram_console_save_old(struct ram_console_buffer *buffer,
 	return 0;
 }
 
-/* dumping action must be done before calling pstore_mkfile() */
-static void dump_lastpc(void)
-{
-#ifdef CONFIG_OF
-	struct boot_tag_lastpc *tags;
-
-	if (!of_chosen) {
-		pr_err("of_chosen is null\n");
-		return;
-	}
-
-	tags = (struct boot_tag_lastpc *)of_get_property(of_chosen, "atag,lastpc", NULL);
-
-	if (tags) {
-		int i, j;
-
-		for (i = 0; i < 4; i++) {
-			ramoops_append_plat_log("LASTPC CORE%d: ", i);
-			for (j = 0; j < 8; j++)
-				ramoops_append_plat_log("0x%08X ", tags->lastpc[i][j]);
-			ramoops_append_plat_log("\n");
-		}
-		pr_info("Dump lastpc info\n");
-	}
-#endif
-}
-
-static void dump_platform_debug_info(void)
-{
-	if (ram_console_buffer == NULL) {
-		pr_notice("dump_spm_latch_info: ram console buffer is NULL!\n");
-		return;
-	}
-#ifdef CONFIG_MTK_AEE_SAVE_DEBUGINFO_CONSOLE
-	ramoops_append_plat_log("\n-- platform_debug info --\n");
-	ramoop_append_buffer((char *)ram_console_buffer + ram_console_buffer->off_console,
-				ram_console_buffer->log_size);
-#endif
-}
-
 static int __init ram_console_init(struct ram_console_buffer *buffer,
 		size_t buffer_size)
 {
 	ram_console_buffer = buffer;
 	buffer->sz_buffer = buffer_size;
-
-	dump_lastpc();
-	dump_platform_debug_info();
 
 	if (buffer->sig != REBOOT_REASON_SIG  ||
 			ram_console_check_header(buffer)) {
@@ -656,12 +589,7 @@ static int __init ram_console_init(struct ram_console_buffer *buffer,
 	buffer->off_console = buffer->off_linux +
 		ALIGN(sizeof(struct last_reboot_reason), 64);
 	buffer->sz_console = buffer->sz_buffer - buffer->off_console;
-#ifndef CONFIG_MTK_AEE_SAVE_DEBUGINFO_CONSOLE
-	/* off_console is used for saving latch spm info in lk stage */
-	buffer->log_start = 0;
-	buffer->log_size = 0;
-#endif
-
+	memset_io(&buffer->log_start, 0, 2*sizeof(uint32_t));
 	memset_io((void *)buffer + buffer->off_linux, 0,
 			buffer_size - buffer->off_linux);
 	ram_console_init_desc(buffer->off_linux);
@@ -673,7 +601,6 @@ static int __init ram_console_init(struct ram_console_buffer *buffer,
 	return 0;
 }
 
-#if defined(CONFIG_MTK_RAM_CONSOLE_USING_DRAM)
 static void *remap_lowmem(phys_addr_t start, phys_addr_t size)
 {
 	struct page **pages;
@@ -686,7 +613,7 @@ static void *remap_lowmem(phys_addr_t start, phys_addr_t size)
 	page_start = start - offset_in_page(start);
 	page_count = DIV_ROUND_UP(size + offset_in_page(start), PAGE_SIZE);
 
-	prot = pgprot_writecombine(PAGE_KERNEL);
+	prot = pgprot_noncached(PAGE_KERNEL);
 
 	pages = kmalloc_array(page_count, sizeof(struct page *), GFP_KERNEL);
 	if (!pages)
@@ -706,14 +633,14 @@ static void *remap_lowmem(phys_addr_t start, phys_addr_t size)
 
 	return vaddr + offset_in_page(start);
 }
-#endif
 
 struct mem_desc_t {
-	unsigned long start;
-	unsigned long size;
+	unsigned int start;
+	unsigned int size;
+	unsigned int def_type;
+	unsigned int offset;
 };
 
-#if defined(CONFIG_MTK_RAM_CONSOLE_USING_SRAM)
 #ifdef CONFIG_OF
 static int __init dt_get_ram_console(unsigned long node, const char *uname,
 		int depth, void *data)
@@ -727,72 +654,191 @@ static int __init dt_get_ram_console(unsigned long node, const char *uname,
 	sram = (struct mem_desc_t *) of_get_flat_dt_prop(node,
 			"ram_console", NULL);
 	if (sram) {
-		pr_notice("ram_console:[DT] 0x%lx@0x%lx\n",
-				sram->size, sram->start);
+		pr_notice("ram_console:[DT] 0x%x@0x%x, 0x%x(0x%x)\n",
+				sram->size, sram->start,
+				sram->def_type, sram->offset);
 		*(struct mem_desc_t *) data = *sram;
 	}
 
 	return 1;
 }
 #endif
-#endif
+
+enum RAM_CONSOLE_DEF_TYPE {
+	RAM_CONSOLE_DEF_UNKNOWN = 0,
+	RAM_CONSOLE_DEF_SRAM,
+	RAM_CONSOLE_DEF_DRAM,
+};
+
+#define MEM_MAGIC1 0x61646472 /* "addr" */
+#define MEM_MAGIC2 0x73697a65 /* "size" */
+struct ram_console_memory_info {
+	u32 magic1;
+	u32 sram_plat_dbg_info_addr;
+	u32 sram_plat_dbg_info_size;
+	u32 sram_log_store_addr;
+	u32 sram_log_store_size;
+	u32 mrdump_addr;
+	u32 mrdump_size;
+	u32 dram_addr;
+	u32 dram_size;
+	u32 pstore_addr;
+	u32 pstore_size;
+	u32 pstore_console_size;
+	u32 pstore_pmsg_size;
+	u32 mrdump_mini_header_addr;
+	u32 mrdump_mini_header_size;
+	u32 magic2;
+};
+
+static void ram_console_fatal(const char *str)
+{
+	pr_err("ram_console: FATAL:%s\n", str);
+	BUG();
+}
+
+void __weak pstore_set_addr_size(unsigned int addr, unsigned int size,
+		unsigned int console_size, unsigned int pmsg_size)
+{
+}
+void __weak mrdump_mini_set_addr_size(unsigned int addr, unsigned int size)
+{
+}
+
+void __weak sram_log_store_set_addr_size(unsigned int addr, unsigned int size)
+{
+}
+
+static void ram_console_parse_memory_info(struct mem_desc_t *sram,
+		struct ram_console_memory_info *p_memory_info)
+{
+	struct ram_console_memory_info *memory_info = NULL;
+	u32 magic1, magic2;
+	u32 log_store_addr, log_store_size;
+	u32 mrdump_addr, mrdump_size;
+	u32 dram_addr, dram_size;
+	u32 pstore_addr, pstore_size;
+	u32 pstore_console_size, pstore_pmsg_size;
+	u32 mini_addr, mini_size;
+
+	if (sram->offset > sram->size) {
+		memory_info = ioremap_wc((sram->start + sram->offset),
+				sizeof(struct ram_console_memory_info));
+		if (memory_info == NULL) {
+			pr_err("ram_console: [DT] offset:0x%x not map\n",
+					sram->offset);
+			ram_console_fatal("memory_info not map");
+			return;
+		}
+		magic1 = memory_info->magic1;
+		magic2 = memory_info->magic2;
+		log_store_addr = memory_info->sram_log_store_addr;
+		log_store_size = memory_info->sram_log_store_size;
+		mrdump_addr = memory_info->mrdump_addr;
+		mrdump_size = memory_info->mrdump_size;
+		dram_addr = memory_info->dram_addr;
+		dram_size = memory_info->dram_size;
+		pstore_addr = memory_info->pstore_addr;
+		pstore_size = memory_info->pstore_size;
+		pstore_console_size = memory_info->pstore_console_size;
+		pstore_pmsg_size = memory_info->pstore_pmsg_size;
+		mini_addr = memory_info->mrdump_mini_header_addr;
+		mini_size = memory_info->mrdump_mini_header_size;
+
+		if (magic1 == MEM_MAGIC1 && magic2 == MEM_MAGIC2) {
+			pstore_set_addr_size(pstore_addr, pstore_size,
+				pstore_console_size, pstore_pmsg_size);
+			mrdump_mini_set_addr_size(mini_addr, mini_size);
+			sram_log_store_set_addr_size(log_store_addr,
+					log_store_size);
+			pr_notice("ram_console: [DT] 0x%x@0x%x-0x%x@0x%x\n",
+					pstore_size, pstore_addr,
+					mini_size, mini_addr);
+			memcpy(p_memory_info, memory_info,
+					sizeof(struct ram_console_memory_info));
+		} else {
+			pr_err("ram_console: [DT] self (0x%x@0x%x)-0x%x@0x%x\n",
+					magic1, magic2,
+					dram_size, dram_addr);
+			pr_err("ram_console: [DT] pstore 0x%x@0x%x-0x%x@0x%x\n",
+					pstore_size, pstore_addr,
+					pstore_console_size, pstore_pmsg_size);
+			pr_err("ram_console: [DT] mrdump 0x%x@0x%x-0x%x@0x%x\n",
+					mini_size, mini_addr,
+					mrdump_size, mrdump_addr);
+			ram_console_fatal("illegal magic number");
+		}
+	} else {
+		pr_err("ram_console: [DT] offset:0x%x illegal\n",
+			sram->offset);
+		ram_console_fatal("illegal offset");
+	}
+}
 
 static int __init ram_console_early_init(void)
 {
 	struct ram_console_buffer *bufp = NULL;
 	size_t buffer_size = 0;
-#if defined(CONFIG_MTK_RAM_CONSOLE_USING_SRAM)
 #ifdef CONFIG_OF
 	struct mem_desc_t sram = { 0 };
+	struct ram_console_memory_info memory_info_data = {0};
+	unsigned int start, size;
 
 	if (of_scan_flat_dt(dt_get_ram_console, &sram)) {
-		if (sram.start == 0) {
-			sram.start = CONFIG_MTK_RAM_CONSOLE_ADDR;
-			sram.size = CONFIG_MTK_RAM_CONSOLE_SIZE;
+		ram_console_parse_memory_info(&sram, &memory_info_data);
+		if (sram.def_type == RAM_CONSOLE_DEF_SRAM) {
+			pr_info("ram_console: using sram:0x%x\n", sram.start);
+			start = sram.start;
+			size  = sram.size;
+			bufp = ioremap_wc(sram.start, sram.size);
+		} else if (sram.def_type == RAM_CONSOLE_DEF_DRAM) {
+			pr_info("ram_console: using dram:0x%x\n",
+					memory_info_data.dram_addr);
+			start = memory_info_data.dram_addr;
+			size = memory_info_data.dram_size;
+			bufp = remap_lowmem(start, size);
+		} else {
+			pr_err("ram_console: unknown def type:%d\n",
+					sram.def_type);
+			ram_console_fatal("unknown def type");
+			return -ENODEV;
 		}
-		bufp = ioremap_wc(sram.start, sram.size);
-		ram_console_buffer_pa = (struct ram_console_buffer *)sram.start;
-		if (bufp)
-			buffer_size = sram.size;
-		else {
-			pr_err("ram_console: ioremap failed, [0x%lx, 0x%lx]\n",
-					sram.start,
-			       sram.size);
-			return 0;
+		/* unsigned long conversion:
+		 * make size equals to pointer size
+		 * to avoid build error as below for aarch64 case
+		 * (error: cast to 'struct ram_console_buffer *' from
+		 * smaller integer type 'unsigned int'
+		 * [-Werror,-Wint-to-pointer-cast])
+		 */
+		ram_console_buffer_pa =
+			(struct ram_console_buffer *)(unsigned long)start;
+		if (bufp) {
+			buffer_size = size;
+			if (bufp->sig != REBOOT_REASON_SIG) {
+				pr_err("ram_console: illegal sig:0x%x\n",
+						bufp->sig);
+				ram_console_fatal("illegal sig");
+			}
+		} else {
+			pr_err("ram_console: ioremap failed, [0x%x, 0x%x]\n",
+					start, size);
+			ram_console_fatal("ioremap failed");
 		}
 	} else {
-		return 0;
+		pr_err("ram_console: of_scan_flat_dt failed\n");
+		ram_console_fatal("of_scan_flat_dt failed");
 	}
 #else
-	bufp = ioremap_wc(CONFIG_MTK_RAM_CONSOLE_ADDR,
-			CONFIG_MTK_RAM_CONSOLE_SIZE);
-	if (bufp)
-		buffer_size = CONFIG_MTK_RAM_CONSOLE_SIZE;
-		ram_console_buffer_pa = CONFIG_MTK_RAM_CONSOLE_ADDR;
-	else {
-		pr_err("ram_console: ioremap failed, [0x%x, 0x%x]\n",
-				sram.start, sram.size);
-		return 0;
-	}
-#endif
-#elif defined(CONFIG_MTK_RAM_CONSOLE_USING_DRAM)
-	bufp = remap_lowmem(CONFIG_MTK_RAM_CONSOLE_DRAM_ADDR,
-			CONFIG_MTK_RAM_CONSOLE_DRAM_SIZE);
-	ram_console_buffer_pa =
-		(struct ram_console_buffer *)CONFIG_MTK_RAM_CONSOLE_DRAM_ADDR;
-	if (bufp == NULL) {
-		pr_err("ram_console: ioremap failed\n");
-		return 0;
-	}
-	buffer_size = CONFIG_MTK_RAM_CONSOLE_DRAM_SIZE;
-#else
-	return 0;
+#error "CONFIG_OF NOT defined"
 #endif
 
-	pr_notice("ram_console: buffer start: 0x%p, size: 0x%zx\n",
-			bufp, buffer_size);
+	pr_notice("ram_console: buffer start: 0x%lx, size: 0x%zx\n",
+			(unsigned long)bufp, buffer_size);
 	mtk_cpu_num = num_present_cpus();
-	return ram_console_init(bufp, buffer_size);
+	if (bufp)
+		return ram_console_init(bufp, buffer_size);
+	else
+		return -ENODEV;
 }
 
 static int ram_console_show(struct seq_file *m, void *v)
@@ -818,10 +864,6 @@ static int __init ram_console_late_init(void)
 {
 	struct proc_dir_entry *entry;
 
-	if (reserve_mem_fail) {
-		pr_info("ram_console/pstore wrong reserved memory\n");
-		BUG();
-	}
 	entry = proc_create("last_kmsg", 0444, NULL, &ram_console_file_ops);
 	if (!entry) {
 		pr_err("ram_console: failed to create proc entry\n");
@@ -837,13 +879,6 @@ late_initcall(ram_console_late_init);
 
 int ram_console_pstore_reserve_memory(struct reserved_mem *rmem)
 {
-#ifndef DUMMY_MEMORY_LAYOUT
-	if (rmem->base != KERN_PSTORE_BASE ||
-		rmem->size > KERN_PSTORE_MAX_SIZE) {
-		reserve_mem_fail = true;
-		pr_info("pstore: Check the reserved address and size\n");
-	}
-#endif
 	pr_info("[memblock]%s: 0x%llx - 0x%llx (0x%llx)\n", "mediatek,pstore",
 		 (unsigned long long)rmem->base,
 		 (unsigned long long)rmem->base +
@@ -854,13 +889,6 @@ int ram_console_pstore_reserve_memory(struct reserved_mem *rmem)
 
 int ram_console_binary_reserve_memory(struct reserved_mem *rmem)
 {
-#ifndef DUMMY_MEMORY_LAYOUT
-	if (rmem->base != KERN_RAMCONSOLE_BASE ||
-		rmem->size > KERN_RAMCONSOLE_MAX_SIZE) {
-		reserve_mem_fail = true;
-		pr_info("ram_console: Check the reserved address and size\n");
-	}
-#endif
 	pr_info("[memblock]%s: 0x%llx - 0x%llx (0x%llx)\n",
 		"mediatek,ram_console",
 		 (unsigned long long)rmem->base,
@@ -905,8 +933,8 @@ static void ram_console_init_val(void)
 #else
 	LAST_RR_SET(kaslr_offset, 0xd15ab1e);
 #endif
-	LAST_RR_SET(ram_console_buffer_addr,
-		(unsigned long)&ram_console_buffer);
+	LAST_RR_SET(oops_in_progress_addr,
+		(unsigned long)&oops_in_progress);
 }
 
 void aee_rr_rec_fiq_step(u8 step)
@@ -951,6 +979,8 @@ void aee_rr_rec_last_irq_enter(int cpu, int irq, u64 jiffies)
 	if (cpu >= 0 && cpu < num_possible_cpus()) {
 		LAST_RR_SET_WITH_ID(last_irq_enter, cpu, irq);
 		LAST_RR_SET_WITH_ID(jiffies_last_irq_enter, cpu, jiffies);
+	} else {
+		pr_notice("%s invalid cpu= %d\n", __func__, cpu);
 	}
 	mb();			/*TODO:need add comments */
 }
@@ -962,6 +992,8 @@ void aee_rr_rec_last_irq_exit(int cpu, int irq, u64 jiffies)
 	if (cpu >= 0 && cpu < num_possible_cpus()) {
 		LAST_RR_SET_WITH_ID(last_irq_exit, cpu, irq);
 		LAST_RR_SET_WITH_ID(jiffies_last_irq_exit, cpu, jiffies);
+	} else {
+		pr_notice("%s invalid cpu= %d\n", __func__, cpu);
 	}
 	mb();			/*TODO:need add comments */
 }
@@ -972,6 +1004,8 @@ void aee_rr_rec_hotplug_footprint(int cpu, u8 fp)
 		return;
 	if (cpu >= 0 && cpu < num_possible_cpus())
 		LAST_RR_SET_WITH_ID(hotplug_footprint, cpu, fp);
+	else
+		pr_notice("%s invalid cpu= %d\n", __func__, cpu);
 }
 
 void aee_rr_rec_hotplug_cpu_event(u8 val)
@@ -1096,7 +1130,10 @@ void aee_rr_rec_clk(int id, u32 val)
 {
 	if (!ram_console_init_done || !ram_console_buffer)
 		return;
-	LAST_RR_SET_WITH_ID(clk_data, id, val);
+	if (id >= 0 && id < ARRAY_LEN_8)
+		LAST_RR_SET_WITH_ID(clk_data, id, val);
+	else
+		pr_notice("%s invalid id= %d\n", __func__, id);
 }
 
 void aee_rr_rec_deepidle_val(u32 val)
@@ -1115,7 +1152,10 @@ void aee_rr_rec_mcdi_val(int id, u32 val)
 {
 	if (!ram_console_init_done || !ram_console_buffer)
 		return;
-	LAST_RR_SET_WITH_ID(mcdi_footprint, id, val);
+	if (id >= 0 && id < num_possible_cpus())
+		LAST_RR_SET_WITH_ID(mcdi_footprint, id, val);
+	else
+		pr_notice("%s invalid id= %d\n", __func__, id);
 }
 
 void aee_rr_rec_mcdi_wfi_val(u32 val)
@@ -1161,6 +1201,42 @@ void aee_rr_rec_sodi_val(u32 val)
 u32 aee_rr_curr_sodi_val(void)
 {
 	return LAST_RR_VAL(sodi_data);
+}
+
+void aee_rr_rec_cidle_model_val(u32 val)
+{
+	if (!ram_console_init_done || !ram_console_buffer)
+		return;
+	LAST_RR_SET(cidle_model, val);
+}
+
+u32 aee_rr_curr_cidle_model_val(void)
+{
+	return LAST_RR_VAL(cidle_model);
+}
+
+void aee_rr_rec_cidle_data_val(u32 val)
+{
+	if (!ram_console_init_done || !ram_console_buffer)
+		return;
+	LAST_RR_SET(cidle_data, val);
+}
+
+u32 aee_rr_curr_cidle_data_val(void)
+{
+	return LAST_RR_VAL(cidle_data);
+}
+
+void aee_rr_rec_cidle_time_val(u64 val)
+{
+	if (!ram_console_init_done || !ram_console_buffer)
+		return;
+	LAST_RR_SET(cidle_time, val);
+}
+
+u32 aee_rr_curr_cidle_time_val(void)
+{
+	return LAST_RR_VAL(cidle_time);
 }
 
 void aee_rr_rec_mcsodi_val(u32 val)
@@ -1266,7 +1342,10 @@ void aee_rr_rec_ppm_cluster_limit(int id, u32 val)
 {
 	if (!ram_console_init_done || !ram_console_buffer)
 		return;
-	LAST_RR_SET_WITH_ID(ppm_cluster_limit, id, val);
+	if (id >= 0 && id < ARRAY_LEN_8)
+		LAST_RR_SET_WITH_ID(ppm_cluster_limit, id, val);
+	else
+		pr_notice("%s invalid id= %d\n", __func__, id);
 }
 
 void aee_rr_rec_ppm_step(u8 val)
@@ -1409,6 +1488,11 @@ void aee_rr_rec_gpu_dvfs_vgpu(u8 val)
 	LAST_RR_SET(gpu_dvfs_vgpu, val);
 }
 
+u8 aee_rr_curr_gpu_dvfs_vgpu(void)
+{
+	return LAST_RR_VAL(gpu_dvfs_vgpu);
+}
+
 void aee_rr_rec_gpu_dvfs_oppidx(u8 val)
 {
 	if (!ram_console_init_done || !ram_console_buffer)
@@ -1426,6 +1510,13 @@ void aee_rr_rec_gpu_dvfs_status(u8 val)
 u8 aee_rr_curr_gpu_dvfs_status(void)
 {
 	return LAST_RR_VAL(gpu_dvfs_status);
+}
+
+void aee_rr_rec_gpu_dvfs_power_count(int val)
+{
+	if (!ram_console_init_done || !ram_console_buffer)
+		return;
+	LAST_RR_SET(gpu_dvfs_power_count, val);
 }
 
 void aee_rr_rec_drcc_0(u32 val)
@@ -1789,7 +1880,7 @@ int aee_rr_init_thermal_temp(int num)
 	return 0;
 }
 
-int aee_rr_rec_thermal_temp(int index, s8 val)
+int aee_rr_rec_thermal_temp(int index, s16 val)
 {
 	if (!ram_console_init_done || !ram_console_buffer)
 		return -1;
@@ -1892,7 +1983,7 @@ void aee_rr_rec_ocp_target_limit(int id, u32 val)
 	if (!ram_console_init_done || !ram_console_buffer)
 		return;
 
-	if (id < 0 || id >= 4) {
+	if (id < 0 || id >= ARRAY_LEN_4) {
 		pr_notice("%s: Invalid ocp id = %d\n", __func__, id);
 		return;
 	}
@@ -2157,7 +2248,7 @@ u8 aee_rr_curr_etc_mode(void)
 	return LAST_RR_VAL(etc_mode);
 }
 
-s8 aee_rr_curr_thermal_temp(int index)
+s16 aee_rr_curr_thermal_temp(int index)
 {
 	if (index < 0 || index >= thermal_num)
 		return -127;
@@ -2227,10 +2318,12 @@ u8 aee_rr_curr_idvfs_state_manchine(void)
 
 u32 aee_rr_curr_ocp_target_limit(int id)
 {
-	if (id < 0 || id >= 4)
+	if (id < 0 || id >= ARRAY_LEN_4) {
+		pr_notice("%s invalid id= %d\n", __func__, id);
 		return 0;
-	else
-		return LAST_RR_VAL(ocp_target_limit[id]);
+	}
+
+	return LAST_RR_VAL(ocp_target_limit[id]);
 }
 
 u8 aee_rr_curr_ocp_enable(void)
@@ -2402,10 +2495,10 @@ void aee_rr_show_kaslr_offset(struct seq_file *m)
 
 void aee_rr_show_ram_console_buffer_addr(struct seq_file *m)
 {
-	uint64_t ram_console_buffer_addr;
+	uint64_t oops_in_progress_addr;
 
-	ram_console_buffer_addr = LAST_RRR_VAL(ram_console_buffer_addr);
-	seq_printf(m, "&ram_console_buffer: 0x%llx\n", ram_console_buffer_addr);
+	oops_in_progress_addr = LAST_RRR_VAL(oops_in_progress_addr);
+	seq_printf(m, "&oops_in_progress: 0x%llx\n", oops_in_progress_addr);
 }
 
 void aee_rr_show_last_irq_enter(struct seq_file *m, int cpu)
@@ -2521,6 +2614,21 @@ void aee_rr_show_sodi(struct seq_file *m)
 	seq_printf(m, "sodi: 0x%x\n", LAST_RRR_VAL(sodi_data));
 }
 
+void aee_rr_show_cidle_model(struct seq_file *m)
+{
+	seq_printf(m, "cidle_model: 0x%x\n", LAST_RRR_VAL(cidle_model));
+}
+
+void aee_rr_show_cidle_data(struct seq_file *m)
+{
+	seq_printf(m, "cidle_data: 0x%x\n", LAST_RRR_VAL(cidle_data));
+}
+
+void aee_rr_show_cidle_time(struct seq_file *m)
+{
+	seq_printf(m, "cidle_time: %llu\n", LAST_RRR_VAL(cidle_time));
+}
+
 void aee_rr_show_mcsodi(struct seq_file *m)
 {
 	seq_printf(m, "mcsodi: 0x%x\n", LAST_RRR_VAL(mcsodi_data));
@@ -2553,7 +2661,7 @@ void aee_rr_show_clk(struct seq_file *m)
 {
 	int i = 0;
 
-	for (i = 0; i < 8; i++)
+	for (i = 0; i < ARRAY_LEN_8; i++)
 		seq_printf(m, "clk_data: 0x%x\n", LAST_RRR_VAL(clk_data[i]));
 }
 
@@ -2577,7 +2685,7 @@ void aee_rr_show_ppm_cluster_limit(struct seq_file *m)
 {
 	int i = 0;
 
-	for (i = 0; i < 8; i++)
+	for (i = 0; i < ARRAY_LEN_8; i++)
 		seq_printf(m, "ppm_cluster_limit: 0x%08x\n",
 				LAST_RRR_VAL(ppm_cluster_limit[i]));
 }
@@ -2673,6 +2781,12 @@ void aee_rr_show_gpu_dvfs_oppidx(struct seq_file *m)
 void aee_rr_show_gpu_dvfs_status(struct seq_file *m)
 {
 	seq_printf(m, "gpu_dvfs_status: 0x%x\n", LAST_RRR_VAL(gpu_dvfs_status));
+}
+
+void aee_rr_show_gpu_dvfs_power_count(struct seq_file *m)
+{
+	seq_printf(m, "gpu_dvfs_power_count: %d\n",
+		LAST_RRR_VAL(gpu_dvfs_power_count));
 }
 
 void aee_rr_show_drcc_0(struct seq_file *m)
@@ -3135,7 +3249,7 @@ void aee_rr_show_ocp_target_limit(struct seq_file *m)
 {
 	int i = 0;
 
-	for (i = 0; i < 4; i++)
+	for (i = 0; i < ARRAY_LEN_4; i++)
 		seq_printf(m, "ocp_target_limit[%d]: %d\n", i,
 				LAST_RRR_VAL(ocp_target_limit[i]));
 }
@@ -3302,8 +3416,8 @@ void aee_rr_show_last_bus(struct seq_file *m)
 
 	if (reg_buf) {
 		if (mt_lastbus_dump) {
-			mt_lastbus_dump(reg_buf);
-			seq_printf(m, "%s\n", reg_buf);
+			if (mt_lastbus_dump(reg_buf) == 0)
+				seq_printf(m, "%s\n", reg_buf);
 		}
 		kfree(reg_buf);
 	}
@@ -3326,6 +3440,9 @@ last_rr_show_t aee_rr_show[] = {
 	aee_rr_show_deepidle,
 	aee_rr_show_sodi3,
 	aee_rr_show_sodi,
+	aee_rr_show_cidle_model,
+	aee_rr_show_cidle_data,
+	aee_rr_show_cidle_time,
 	aee_rr_show_mcsodi,
 	aee_rr_show_spm_suspend,
 	aee_rr_show_spm_common_scenario,
@@ -3352,6 +3469,7 @@ last_rr_show_t aee_rr_show[] = {
 	aee_rr_show_gpu_dvfs_vgpu,
 	aee_rr_show_gpu_dvfs_oppidx,
 	aee_rr_show_gpu_dvfs_status,
+	aee_rr_show_gpu_dvfs_power_count,
 	aee_rr_show_drcc_0,
 	aee_rr_show_drcc_1,
 	aee_rr_show_drcc_2,

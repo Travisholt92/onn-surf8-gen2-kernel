@@ -1047,6 +1047,7 @@ struct disp_lcm_handle *disp_lcm_probe(char *plcm_name,
 	DISPCHECK("plcm_name=%s is_lcm_inited %d\n", plcm_name, is_lcm_inited);
 
 #if defined(MTK_LCM_DEVICE_TREE_SUPPORT)
+	pr_err("STAGE: disp_lcm_probe MTK_LCM_DEVICE_TREE_SUPPORT -> check_lcm_node_from_DT\n");
 	if (check_lcm_node_from_DT() == 0) {
 		lcm_drv = &lcm_common_drv;
 		lcm_drv->name = lcm_name_list[0];
@@ -1128,8 +1129,43 @@ struct disp_lcm_handle *disp_lcm_probe(char *plcm_name,
 	}
 
 	if (isLCMFound == false) {
-		DISPERR("FATAL ERROR!!!No LCM Driver defined\n");
-		return NULL;
+		/* [A-fix v2] The flashed mtk.dtb carries no atag,videolfb-lcmname node,
+		 * so plcm_name="" and the search loop finds nothing. The vendor default for
+		 * this platform is the F716 driver: items.c prints "not present, using F716
+		 * defaults", the stock device kernel compiles+boots with
+		 * f716_fx_ek79029_boe_wxga_ips_8, and jd936x_wxga_dsi_vdo.c runs the
+		 * "(F716 stock sequence)" in that driver's init/resume/suspend. The compiled
+		 * list is [jd9366_wxga_dsi_vdo_fiti_kd, f716_fx_ek79029_boe_wxga_ips_8]
+		 * (count 2), so the old list[0] fallback picked the WRONG IC (jd9366/FITI).
+		 * Select F716 by name; keep list[0] only if F716 is somehow absent.
+		 */
+		int f716_index = -1;
+		int i;
+		for (i = 0; i < _lcm_count(); i++) {
+			if (!strcmp(lcm_driver_list[i]->name,
+					"f716_fx_ek79029_boe_wxga_ips_8")) {
+				f716_index = i;
+				break;
+			}
+		}
+		if (f716_index >= 0) {
+			lcm_drv = lcm_driver_list[f716_index];
+			isLCMFound = true;
+			isLCMInited = false;
+			lcmindex = f716_index;
+			DISPERR("A-fix v2: falling back to F716 driver (%s) at index %d\n",
+				lcm_drv->name, f716_index);
+		} else if (_lcm_count() > 0) {
+			lcm_drv = lcm_driver_list[0];
+			isLCMFound = true;
+			isLCMInited = false;
+			lcmindex = 0;
+			DISPERR("A-fix v2: F716 not found, using lcm_driver_list[0] (%s)\n",
+				lcm_drv->name);
+		} else {
+			DISPERR("FATAL ERROR!!!No LCM Driver defined\n");
+			return NULL;
+		}
 	}
 
 	plcm = kzalloc(sizeof(uint8_t *) *
@@ -1302,6 +1338,7 @@ int disp_lcm_init(struct disp_lcm_handle *plcm, int force)
 	if (lcm_drv->init_power) {
 		if (!disp_lcm_is_inited(plcm) || force) {
 			DISPMSG("lcm init power()\n");
+			pr_err("STAGE: disp_lcm_init calling init_power\n");
 			lcm_drv->init_power();
 		}
 	}
@@ -1309,6 +1346,7 @@ int disp_lcm_init(struct disp_lcm_handle *plcm, int force)
 	if (lcm_drv->init) {
 		if (!disp_lcm_is_inited(plcm) || force) {
 			DISPMSG("lcm init()\n");
+			pr_err("STAGE: disp_lcm_init calling lcm_drv->init\n");
 			lcm_drv->init();
 		}
 	} else {
@@ -1405,21 +1443,6 @@ int disp_lcm_esd_recover(struct disp_lcm_handle *plcm)
 	return -1;
 }
 
-int disp_lcm_suspend_power(struct disp_lcm_handle *plcm)
-{
-	struct LCM_DRIVER *lcm_drv = NULL;
-
-	DISPFUNC();
-	if (_is_lcm_inited(plcm)) {
-		lcm_drv = plcm->drv;
-		if (lcm_drv->suspend_power)
-			lcm_drv->suspend_power();
-		return 0;
-	}
-	DISPERR("lcm_drv is null\n");
-	return -1;
-}
-
 int disp_lcm_suspend(struct disp_lcm_handle *plcm)
 {
 	struct LCM_DRIVER *lcm_drv = NULL;
@@ -1433,21 +1456,11 @@ int disp_lcm_suspend(struct disp_lcm_handle *plcm)
 			DISPERR("FATAL ERROR, lcm_drv->suspend is null\n");
 			return -1;
 		}
-		return 0;
-	}
-	DISPERR("lcm_drv is null\n");
-	return -1;
-}
 
-int disp_lcm_resume_power(struct disp_lcm_handle *plcm)
-{
-	struct LCM_DRIVER *lcm_drv = NULL;
+		if (lcm_drv->suspend_power)
+			lcm_drv->suspend_power();
 
-	DISPFUNC();
-	if (_is_lcm_inited(plcm)) {
-		lcm_drv = plcm->drv;
-		if (lcm_drv->resume_power)
-			lcm_drv->resume_power();
+
 		return 0;
 	}
 	DISPERR("lcm_drv is null\n");
@@ -1461,12 +1474,18 @@ int disp_lcm_resume(struct disp_lcm_handle *plcm)
 	DISPFUNC();
 	if (_is_lcm_inited(plcm)) {
 		lcm_drv = plcm->drv;
+
+		if (lcm_drv->resume_power)
+			lcm_drv->resume_power();
+
+
 		if (lcm_drv->resume) {
 			lcm_drv->resume();
 		} else {
 			DISPERR("FATAL ERROR, lcm_drv->resume is null\n");
 			return -1;
 		}
+
 		return 0;
 	}
 	DISPERR("lcm_drv is null\n");
@@ -1543,43 +1562,6 @@ int disp_lcm_set_backlight(struct disp_lcm_handle *plcm,
 	}
 
 	return 0;
-}
-
-int disp_lcm_set_backlight_mode(struct disp_lcm_handle *plcm, int mode)
-{
-	/*DISPFUNC(); */
-	struct  LCM_DRIVER *lcm_drv = NULL;
-
-	DISPFUNC();
-
-	if (_is_lcm_inited(plcm)) {
-		lcm_drv = plcm->drv;
-		if (lcm_drv->set_backlight_mode) {
-			lcm_drv->set_backlight_mode(mode);
-		} else {
-			DISPERR("ERROR, lcm_drv->set_backlight_mode is null\n");
-			return -1;
-		}
-
-		return 0;
-	}
-	DISPERR("lcm_drv is null\n");
-	return -1;
-}
-
-int disp_lcm_set_backlight_power_off(struct disp_lcm_handle *plcm)
-{
-	struct LCM_DRIVER *lcm_drv = NULL;
-
-	DISPFUNC();
-	if (_is_lcm_inited(plcm)) {
-		lcm_drv = plcm->drv;
-		if (lcm_drv->set_backlight_power_off)
-			lcm_drv->set_backlight_power_off();
-		return 0;
-	}
-	DISPERR("lcm_drv is null\n");
-	return -1;
 }
 
 int disp_lcm_ioctl(struct disp_lcm_handle *plcm, enum LCM_IOCTL ioctl,

@@ -238,16 +238,15 @@ static int mtkfb_setcolreg(u_int regno, u_int red, u_int green,
 	u_int blue, u_int transp, struct fb_info *info)
 {
 	int r = 0;
-	struct mtkfb_device *fbdev = (struct mtkfb_device *)info->par;
-	unsigned int bpp, size;
+	unsigned int bpp, m;
 
 	NOT_REFERENCED(transp);
 
 	MSG_FUNC_ENTER();
 
 	bpp = info->var.bits_per_pixel;
-	size = ARRAY_SIZE(fbdev->pseudo_palette);
-	if (regno >= size) {
+	m = 1 << bpp;
+	if (regno >= m) {
 		r = -EINVAL;
 		goto exit;
 	}
@@ -280,6 +279,7 @@ exit:
 	return r;
 }
 
+#if defined(CONFIG_PM)
 #if defined(CONFIG_MTK_DUAL_DISPLAY_SUPPORT) && \
 	(CONFIG_MTK_DUAL_DISPLAY_SUPPORT == 2)
 static int mtkfb1_blank(int blank_mode, struct fb_info *info)
@@ -318,7 +318,6 @@ static int mtkfb_blank(int blank_mode, struct fb_info *info)
 	case FB_BLANK_UNBLANK:
 	case FB_BLANK_NORMAL:
 		DISPDBG("%s mtkfb_late_resume\n", __func__);
-		pr_notice("[METRIC_DISP] mtkfb_blank UNBLANK\n");
 		if (bypass_blank) {
 			DISPWARN("FB_BLANK_UNBLANK bypass_blank %d\n",
 				bypass_blank);
@@ -335,7 +334,6 @@ static int mtkfb_blank(int blank_mode, struct fb_info *info)
 		break;
 	case FB_BLANK_POWERDOWN:
 		DISPDBG("%s mtkfb_early_suspend\n", __func__);
-		pr_notice("[METRIC_DISP] mtkfb_blank POWERDOWN\n");
 		if (bypass_blank) {
 			DISPWARN("FB_BLANK_POWERDOWN bypass_blank %d\n",
 				bypass_blank);
@@ -352,14 +350,9 @@ static int mtkfb_blank(int blank_mode, struct fb_info *info)
 		return -EINVAL;
 	}
 
-	pr_notice("[METRIC_DISP] mtkfb_blank end\n");
 	return 0;
 }
-
-struct fb_info *mtkfb_get_fb_info(void)
-{
-	return mtkfb_fbi;
-}
+#endif
 
 int mtkfb_set_backlight_level(unsigned int level)
 {
@@ -385,7 +378,6 @@ int mtkfb1_set_backlight_level(unsigned int level)
 EXPORT_SYMBOL(mtkfb1_set_backlight_level);
 #endif
 
-static unsigned int cabc_mode = CABC_OFF ;
 int mtkfb_set_backlight_mode(unsigned int mode)
 {
 	MTKFB_FUNC();
@@ -408,10 +400,6 @@ int mtkfb_set_backlight_mode(unsigned int mode)
 		goto End;
 
 	/* DISP_SetBacklight_mode(mode); */
-	cabc_mode = mode;
-	DISPCHECK("CABC mode: present %d, new %d", cabc_mode, mode);
-	primary_display_setbacklight_mode(mode);
-
 End:
 	sem_flipping_cnt++;
 	sem_early_suspend_cnt++;
@@ -515,10 +503,6 @@ static int _convert_fb_layer_to_disp_input(struct fb_overlay_layer *src,
 		dst->src_fmt = DISP_FORMAT_BGRA8888;
 		break;
 
-	case MTK_FB_FORMAT_RGBA8888:
-		dst->src_fmt = DISP_FORMAT_RGBA8888;
-		break;
-
 	case MTK_FB_FORMAT_XRGB8888:
 		dst->src_fmt = DISP_FORMAT_XRGB8888;
 		break;
@@ -551,9 +535,7 @@ static int _convert_fb_layer_to_disp_input(struct fb_overlay_layer *src,
 	/* set Alpha blending */
 	dst->alpha = src->alpha;
 	if (src->src_fmt == MTK_FB_FORMAT_ARGB8888 ||
-		src->src_fmt == MTK_FB_FORMAT_ABGR8888 ||
-		src->src_fmt == MTK_FB_FORMAT_BGRA8888 ||
-		src->src_fmt == MTK_FB_FORMAT_RGBA8888)
+		src->src_fmt == MTK_FB_FORMAT_ABGR8888)
 		dst->alpha_enable = TRUE;
 	else
 		dst->alpha_enable = FALSE;
@@ -917,9 +899,8 @@ static int mtkfb_set_par(struct fb_info *fbi)
 	case 32:
 		fb_layer.src_use_color_key = 0;
 		DISPDBG("set_par,var->blue.offset=%d\n", var->blue.offset);
-		/*align with mtkfb_pan_display_impl()*/
 		fb_layer.src_fmt = (var->blue.offset == 0) ?
-		    MTK_FB_FORMAT_BGRA8888 : MTK_FB_FORMAT_RGBA8888;
+		    MTK_FB_FORMAT_ARGB8888 : MTK_FB_FORMAT_BGRA8888;
 		fb_layer.src_color_key = 0;
 		break;
 
@@ -1026,16 +1007,9 @@ unsigned int mtkfb_fm_auto_test(void)
 		DISPWARN("primary display path is already sleep, skip\n");
 		return 0;
 	}
-#ifdef FREE_FB_BUFFER
-	down_read(&fb_free_lock);
-	if (is_fb_freed) {
-		DISPERR("Not support. framebuffer has been freed !!!\n");
-		up_read(&fb_free_lock);
-		return -EPERM;
-	}
-#endif
+
 	if (idle_state_backup) {
-		primary_display_idlemgr_kick(__func__, 1);
+		primary_display_idlemgr_kick(__func__, 0);
 		disp_helper_set_option(DISP_OPT_IDLE_MGR, 0);
 	}
 	fbVirAddr = (unsigned long)fbdev->fb_va_base;
@@ -1079,9 +1053,7 @@ unsigned int mtkfb_fm_auto_test(void)
 		DISPERR("ATA LCM failed\n");
 	else
 		DISPMSG("ATA LCM passed\n");
-#ifdef FREE_FB_BUFFER
-	up_read(&fb_free_lock);
-#endif
+
 
 	return result;
 }
@@ -1101,12 +1073,8 @@ static int mtkfb_ioctl(struct fb_info *info, unsigned int cmd,
 	switch (cmd) {
 
 	case MTKFB_GET_FRAMEBUFFER_MVA:
-#ifdef FREE_FB_BUFFER
-		DISPERR("Not support. framebuffer possibly freed !!!\n");
-		return -EPERM;
-#else
 		return copy_to_user(argp, &fb_pa, sizeof(fb_pa)) ? -EFAULT : 0;
-#endif
+
 	case MTKFB_GET_DISPLAY_IF_INFORMATION:
 	{
 		int displayid = 0;
@@ -1262,6 +1230,105 @@ static int mtkfb_ioctl(struct fb_info *info, unsigned int cmd,
 		}
 		sem_early_suspend_cnt--;
 		up(&sem_early_suspend);
+		return r;
+	}
+	case MTKFB_CAPTURE_FRAMEBUFFER:
+	{
+		unsigned long dst_pbuf = 0;
+		unsigned long *src_pbuf = 0;
+		unsigned int pixel_bpp = primary_display_get_bpp() / 8;
+		unsigned int fbsize = DISP_GetScreenHeight() *
+			DISP_GetScreenWidth() * pixel_bpp;
+
+		if (copy_from_user(&dst_pbuf, (void __user *)arg,
+				sizeof(dst_pbuf))) {
+			MTKFB_LOG("[FB]: copy_from_user failed! line:%d\n",
+				__LINE__);
+			return -EFAULT;
+		}
+
+		src_pbuf = vmalloc(fbsize);
+		if (!src_pbuf) {
+			MTKFB_LOG(
+				"[FB]: vmalloc capture src_pbuf failed! line:%d\n",
+				__LINE__);
+			return -EFAULT;
+		}
+
+		/* dprec_logger_start(DPREC_LOGGER_WDMA_DUMP, 0, 0); */
+		r = primary_display_capture_framebuffer_ovl(
+			(unsigned long)src_pbuf, UFMT_BGRA8888);
+		if (r < 0)
+			DISPERR(
+			"primary display capture framebuffer failed!\n");
+		/* dprec_logger_done(DPREC_LOGGER_WDMA_DUMP, 0, 0); */
+		if (copy_to_user((unsigned long *)dst_pbuf,
+				src_pbuf, fbsize)) {
+			MTKFB_LOG("[FB]: copy_to_user failed! line:%d\n",
+				__LINE__);
+			r = -EFAULT;
+		}
+		vfree(src_pbuf);
+		return r;
+	}
+	case MTKFB_SLT_AUTO_CAPTURE:
+	{
+		struct fb_slt_catpure capConfig;
+		unsigned long *src_pbuf = 0;
+		unsigned int format;
+		unsigned int pixel_bpp = primary_display_get_bpp() / 8;
+		unsigned int fbsize = DISP_GetScreenHeight() *
+			DISP_GetScreenWidth() * pixel_bpp;
+
+		if (copy_from_user(&capConfig, (void __user *)arg,
+				sizeof(capConfig))) {
+			MTKFB_LOG("[FB]: copy_from_user failed! line:%d\n",
+				__LINE__);
+			return -EFAULT;
+		}
+
+		switch (capConfig.format) {
+		case MTK_FB_FORMAT_RGB888:
+			format = UFMT_RGB888;
+			break;
+		case MTK_FB_FORMAT_BGR888:
+			format = UFMT_BGR888;
+			break;
+		case MTK_FB_FORMAT_ARGB8888:
+			format = UFMT_ARGB8888;
+			break;
+		case MTK_FB_FORMAT_RGB565:
+			format = UFMT_RGB565;
+			break;
+		case MTK_FB_FORMAT_UYVY:
+			format = UFMT_UYVY;
+			break;
+		case MTK_FB_FORMAT_ABGR8888:
+		default:
+			format = UFMT_ABGR8888;
+			break;
+		}
+		src_pbuf = vmalloc(fbsize);
+		if (!src_pbuf) {
+			MTKFB_LOG(
+				"[FB]: vmalloc capture src_pbuf failed! line:%d\n",
+				__LINE__);
+			return -EFAULT;
+		}
+
+		r = primary_display_capture_framebuffer_ovl(
+				(unsigned long)src_pbuf, format);
+		if (r < 0)
+			DISPERR(
+			"primary display capture framebuffer failed!\n");
+
+		if (copy_to_user((unsigned long *)capConfig.outputBuffer,
+				src_pbuf, fbsize)) {
+			MTKFB_LOG("[FB]: copy_to_user failed! line:%d\n",
+				__LINE__);
+			r = -EFAULT;
+		}
+		vfree(src_pbuf);
 		return r;
 	}
 	case MTKFB_GET_OVERLAY_LAYER_INFO:
@@ -1497,14 +1564,6 @@ static int mtkfb_ioctl(struct fb_info *info, unsigned int cmd,
 			(struct mtkfb_device *)mtkfb_fbi->par;
 		struct disp_input_config *input;
 
-#ifdef FREE_FB_BUFFER
-		down_read(&fb_free_lock);
-		if (is_fb_freed) {
-			DISPERR("Not support. framebuffer has been freed !!!\n");
-			up_read(&fb_free_lock);
-			return -EPERM;
-		}
-#endif
 		DISPMSG("MTKFB_META_SHOW_BOOTLOGO\n");
 		memset((void *)&session_input, 0, sizeof(session_input));
 
@@ -1547,9 +1606,7 @@ static int mtkfb_ioctl(struct fb_info *info, unsigned int cmd,
 		session_input.setter = SESSION_USER_PANDISP;
 		primary_display_config_input_multiple(&session_input);
 		primary_display_trigger(1, NULL, 0);
-#ifdef FREE_FB_BUFFER
-		up_read(&fb_free_lock);
-#endif
+
 		return 0;
 	}
 	default:
@@ -1851,170 +1908,11 @@ static int mtkfb_compat_ioctl(struct fb_info *info, unsigned int cmd,
 static int mtkfb_pan_display_proxy(struct fb_var_screeninfo *var,
 	struct fb_info *info)
 {
-#ifdef FREE_FB_BUFFER
-	int err = 0;
-#endif
 #ifdef CONFIG_MTPROF_APPLAUNCH	/* eng enable, user disable */
 	LOG_PRINT(ANDROID_LOG_INFO, "AppLaunch", "mtkfb_pan_display_proxy.\n");
 #endif
-#ifdef FREE_FB_BUFFER
-	down_read(&fb_free_lock);
-	if (is_fb_freed) {
-		DISPERR("Not support. framebuffer has been freed !!!\n");
-		up_read(&fb_free_lock);
-		return -EPERM;
-	}
-	err = mtkfb_pan_display_impl(var, info);
-	up_read(&fb_free_lock);
-	return err;
-#else
 	return mtkfb_pan_display_impl(var, info);
-#endif
 }
-
-#ifdef FREE_FB_BUFFER
-static ssize_t mtkfb_fb_write(struct fb_info *info, const char __user *buf,
-				size_t count, loff_t *ppos)
-{
-	unsigned long p = *ppos;
-	u8 *buffer, *src;
-	u8 __iomem *dst;
-	int c, cnt = 0, err = 0;
-	unsigned long total_size;
-
-	down_read(&fb_free_lock);
-	if (is_fb_freed) {
-		DISPERR("Not support. framebuffer has been freed !!!\n");
-		up_read(&fb_free_lock);
-		return -EPERM;
-	}
-
-	total_size = info->screen_size;
-
-	if (total_size == 0)
-		total_size = info->fix.smem_len;
-
-	if (p > total_size) {
-		up_read(&fb_free_lock);
-		return -EFBIG;
-	}
-
-	if (count > total_size) {
-		err = -EFBIG;
-		count = total_size;
-	}
-
-	if (count + p > total_size) {
-		if (!err)
-			err = -ENOSPC;
-
-		count = total_size - p;
-	}
-
-	buffer = kmalloc((count > PAGE_SIZE) ? PAGE_SIZE : count,
-			GFP_KERNEL);
-	if (!buffer) {
-		up_read(&fb_free_lock);
-		return -ENOMEM;
-	}
-
-	dst = (u8 __iomem *) (info->screen_base + p);
-
-	if (info->fbops->fb_sync)
-		info->fbops->fb_sync(info);
-
-	while (count) {
-		c = (count > PAGE_SIZE) ? PAGE_SIZE : count;
-		src = buffer;
-
-		if (copy_from_user(src, buf, c)) {
-			err = -EFAULT;
-			break;
-		}
-
-		fb_memcpy_tofb(dst, src, c);
-		dst += c;
-		src += c;
-		*ppos += c;
-		buf += c;
-		cnt += c;
-		count -= c;
-	}
-
-	kfree(buffer);
-
-	up_read(&fb_free_lock);
-	return (cnt) ? cnt : err;
-
-}
-
-static ssize_t mtkfb_fb_read(struct fb_info *info, char __user *buf,
-				size_t count, loff_t *ppos)
-{
-	unsigned long p = *ppos;
-	u8 *buffer, *dst;
-	u8 __iomem *src;
-	int c, cnt = 0, err = 0;
-	unsigned long total_size;
-
-	down_read(&fb_free_lock);
-	if (is_fb_freed) {
-		DISPERR("Not support. framebuffer has been freed !!!\n");
-		up_read(&fb_free_lock);
-		return -EPERM;
-	}
-
-	total_size = info->screen_size;
-
-	if (total_size == 0)
-		total_size = info->fix.smem_len;
-
-	if (p >= total_size) {
-		up_read(&fb_free_lock);
-		return 0;
-	}
-
-	if (count >= total_size)
-		count = total_size;
-
-	if (count + p > total_size)
-		count = total_size - p;
-
-	buffer = kmalloc((count > PAGE_SIZE) ? PAGE_SIZE : count,
-			GFP_KERNEL);
-	if (!buffer) {
-		up_read(&fb_free_lock);
-		return -ENOMEM;
-	}
-
-	src = (u8 __iomem *)(info->screen_base + p);
-
-	if (info->fbops->fb_sync)
-		info->fbops->fb_sync(info);
-
-	while (count) {
-		c  = (count > PAGE_SIZE) ? PAGE_SIZE : count;
-		dst = buffer;
-		fb_memcpy_fromfb(dst, src, c);
-		dst += c;
-		src += c;
-
-		if (copy_to_user(buf, buffer, c)) {
-			err = -EFAULT;
-			break;
-		}
-		*ppos += c;
-		buf += c;
-		cnt += c;
-		count -= c;
-	}
-
-	kfree(buffer);
-
-	up_read(&fb_free_lock);
-	return (err) ? err : cnt;
-}
-#endif
 
 /* Callback table for the frame buffer framework. Some of these pointers
  * will be changed according to the current setting of fb_info->accel_flags.
@@ -2035,10 +1933,8 @@ static struct fb_ops mtkfb_ops = {
 #ifdef CONFIG_COMPAT
 	.fb_compat_ioctl = mtkfb_compat_ioctl,
 #endif
+#if defined(CONFIG_PM)
 	.fb_blank = mtkfb_blank,
-#ifdef FREE_FB_BUFFER
-	.fb_read	= mtkfb_fb_read,
-	.fb_write	= mtkfb_fb_write,
 #endif
 };
 
@@ -2061,7 +1957,9 @@ static struct fb_ops mtkfb1_ops = {
 #ifdef CONFIG_COMPAT
 	.fb_compat_ioctl = NULL,
 #endif
+#if defined(CONFIG_PM)
 	.fb_blank = mtkfb1_blank,
+#endif
 };
 #endif
 /*
@@ -2070,82 +1968,16 @@ static struct fb_ops mtkfb1_ops = {
  * ---------------------------------------------------------------------------
  */
 
-static ssize_t mtkfb_backlight_mode_show(struct device *dev,
-				struct device_attribute *attr,
-				char *buf)
-{
-	int cnt;
-	DISPDBG("show cabc_mode=%x", cabc_mode);
-	switch (cabc_mode) {
-	case CABC_OFF:
-		cnt = snprintf(buf, PAGE_SIZE, "off\n");
-		break;
-	case CABC_UI:
-		cnt = snprintf(buf, PAGE_SIZE, "ui\n");
-		break;
-	case CABC_STILL:
-		cnt = snprintf(buf, PAGE_SIZE, "still\n");
-		break;
-	case CABC_MOVIE:
-		cnt = snprintf(buf, PAGE_SIZE, "mov\n");
-		break;
-	default:
-		cnt = 0;
-	}
-
-	if (cnt < 0) {
-		DISPERR("%s snprintf err, cabc_mode=%d\n", __func__, cabc_mode);
-		return 0;
-	}
-
-	return cnt;
-}
-
-static ssize_t mtkfb_backlight_mode_store(struct device *dev,
-				struct device_attribute *attr,
-				const char *buf, size_t size)
-{
-
-	if (strncmp(buf, "off", 3) == 0) {
-		DISPDBG("cabc off \n");
-		mtkfb_set_backlight_mode(CABC_OFF);
-	} else if (strncmp(buf, "ui", 2) == 0) {
-		DISPDBG("cabc ui \n");
-		mtkfb_set_backlight_mode(CABC_UI);
-	} else if (strncmp(buf, "still", 5) == 0) {
-		DISPDBG("cabc still \n");
-		mtkfb_set_backlight_mode(CABC_STILL);
-	} else if (strncmp(buf, "mov", 3) == 0) {
-		DISPDBG("cabc mov \n");
-		mtkfb_set_backlight_mode(CABC_MOVIE);
-	} else {
-		return 0;
-	}
-
-	return size;
-}
-static DEVICE_ATTR(backlight_mode, S_IWUSR|S_IRUSR|S_IRGRP|S_IWGRP,
-	mtkfb_backlight_mode_show, mtkfb_backlight_mode_store);
-
 static int mtkfb_register_sysfs(struct mtkfb_device *fbdev)
 {
-	struct device *dev = fbdev->dev;
-	int r = 0;
-	r = device_create_file(dev, &dev_attr_backlight_mode);
-	if (r) {
-		dev_err(dev, "%s: Error, fail to create set_backlight_mode\n",
-			__func__);
-	}
+	NOT_REFERENCED(fbdev);
 
-	return r;
+	return 0;
 }
 
 static void mtkfb_unregister_sysfs(struct mtkfb_device *fbdev)
 {
-
-	struct device *dev = fbdev->dev;
-
-	device_remove_file(dev, &dev_attr_backlight_mode);
+	NOT_REFERENCED(fbdev);
 }
 
 /*
@@ -2192,7 +2024,7 @@ static int mtkfb_fbinfo_init(struct fb_info *info)
 
 	var.transp.offset = 24;
 	var.red.length = 8;
-#if 1
+#if 0
 	var.red.offset = 16;
 	var.red.length = 8;
 	var.green.offset = 8;
@@ -2478,14 +2310,15 @@ static int __parse_tag_videolfb(struct device_node *node)
 
 #if defined(CONFIG_MTK_DUAL_DISPLAY_SUPPORT) && \
 	(CONFIG_MTK_DUAL_DISPLAY_SUPPORT == 2)
-int __init __parse_tag_ext_videolfb(unsigned long node)
+int __init __parse_tag_ext_videolfb(struct device_node *node)
 {
 	struct tag_ext_videolfb *tag_ext_videolfb = NULL;
 	unsigned long size = 0;
 	char *lcm_name;
 
+	//of_get_flat_dt_prop
 	tag_ext_videolfb =
-		(struct tag_ext_videolfb *)of_get_flat_dt_prop(
+		(struct tag_ext_videolfb *)of_get_property(
 			node, "atag,ext_videolfb", (int *)&size);
 	if (tag_ext_videolfb) {
 		lcm_name = tag_ext_videolfb->ext_lcmname;
@@ -2588,7 +2421,6 @@ size_t mtkfb_get_fb_size(void)
 	return vramsize;
 }
 EXPORT_SYMBOL(mtkfb_get_fb_size);
-
 #endif
 
 /* used when early porting, test pan display*/
@@ -2603,14 +2435,6 @@ int pan_display_test(int frame_num, int bpp)
 	int yoffset_max;
 	int yoffset;
 
-#ifdef FREE_FB_BUFFER
-	down_read(&fb_free_lock);
-	if (is_fb_freed) {
-		DISPERR("Not support. framebuffer has been freed !!!\n");
-		up_read(&fb_free_lock);
-		return -EPERM;
-	}
-#endif
 	mtkfb_fbi->var.yoffset = 0;
 	disp_get_fb_address((unsigned long *)&fb_va, &fb_pa);
 	fb_size = mtkfb_fbi->fix.smem_len;
@@ -2645,9 +2469,6 @@ int pan_display_test(int frame_num, int bpp)
 		mtkfb_fbi->var.yoffset = yoffset;
 		mtkfb_pan_display_impl(&mtkfb_fbi->var, mtkfb_fbi);
 	}
-#ifdef FREE_FB_BUFFER
-	up_read(&fb_free_lock);
-#endif
 
 	return 0;
 }
@@ -2727,6 +2548,11 @@ static int mtkfb_probe(struct platform_device *pdev)
 	int init_state;
 	int r = 0;
 
+#if 0 /*def CONFIG_MTK_IOMMU*/
+	struct ion_client *ion_display_client = NULL;
+	struct ion_handle *ion_display_handle = NULL;
+	size_t temp_va = 0;
+#endif
 	/* struct platform_device *pdev; */
 	long dts_gpio_state = 0;
 
@@ -2741,6 +2567,14 @@ static int mtkfb_probe(struct platform_device *pdev)
 	_parse_tag_videolfb();
 
 	init_state = 0;
+	free_fb_buf = 0;
+
+#ifdef FREE_FB_BUFFER
+	if (get_boot_mode() == NORMAL_BOOT) {
+		free_fb_buf = 1;
+		pr_info("%s free_fb_buf 1\n", __func__);
+	}
+#endif
 
 	/* pdev = to_platform_device(dev); */
 	/* repo call DTS gpio module, if not necessary, invoke nothing */
@@ -2763,9 +2597,34 @@ static int mtkfb_probe(struct platform_device *pdev)
 
 	DISPMSG("%s: fb_pa = %pa\n", __func__, &fb_base);
 
+#if 0 /*def CONFIG_MTK_IOMMU*/
+	temp_va = (size_t)ioremap_nocache(fb_base,
+		(fb_base + vramsize - fb_base));
+	fbdev->fb_va_base = (void *)temp_va;
+	ion_display_client = disp_ion_create("disp_fb0");
+	if (ion_display_client == NULL) {
+		DISPERR("%s: fail to create ion\n", __func__);
+		r = -1;
+		goto cleanup;
+	}
+
+	ion_display_handle = disp_ion_alloc(ion_display_client,
+		ION_HEAP_MULTIMEDIA_MAP_MVA_MASK, temp_va,
+		(fb_base + vramsize - fb_base));
+	if (r != 0) {
+		DISPERR("%s: fail to allocate buffer\n", __func__);
+		r = -1;
+		goto cleanup;
+	}
+
+	disp_ion_get_mva(ion_display_client,
+		ion_display_handle,
+		&fb_pa,
+		DISP_M4U_PORT_DISP_OVL0);
+#else
 	disp_hal_allocate_framebuffer(fb_base, (fb_base + vramsize - 1),
 		(unsigned long *)(&fbdev->fb_va_base), &fb_pa);
-
+#endif
 	fbdev->fb_pa_base = fb_base;
 
 	primary_display_set_frame_buffer_address(
@@ -2861,6 +2720,17 @@ static int mtkfb_probe(struct platform_device *pdev)
 	if (disp_helper_get_stage() != DISP_HELPER_STAGE_NORMAL)
 		primary_display_diagnose();
 
+
+	/* this function will get fb_heap base address to ion
+	 * for management frame buffer
+	 */
+#ifdef MTK_FB_ION_SUPPORT
+#ifndef FREE_FB_BUFFER
+	pr_info("%s ion_drv_create_FB_heap\n", __func__);
+	ion_drv_create_FB_heap(mtkfb_get_fb_base(),
+		mtkfb_get_fb_size() - DAL_GetLayerSize());
+#endif
+#endif
 	fbdev->state = MTKFB_ACTIVE;
 
 #if 0 /* CONFIG_FPGA_EARLY_PORTING */
@@ -2925,7 +2795,7 @@ static int mtkfb_resume(struct platform_device *pdev)
 static void mtkfb_shutdown(struct platform_device *pdev)
 {
 	MTKFB_LOG("[FB Driver] %s()\n", __func__);
-	primary_backlight_power_off();
+	/* mt65xx_leds_brightness_set(MT65XX_LED_TYPE_LCD, LED_OFF); */
 	if (!lcd_fps)
 		msleep(30);
 	else
@@ -3141,16 +3011,6 @@ int mtkfb_get_debug_state(char *stringbuf, int buf_len)
 	    scnprintf(stringbuf + len, buf_len - len,
 			"|--------------------------------------------------------------------------------------|\n");
 
-#ifdef FREE_FB_BUFFER
-	down_read(&fb_free_lock);
-	if (is_fb_freed) {
-		len +=
-			scnprintf(stringbuf + len, buf_len - len,
-					"|Framebuffer is freed, ignore below debug infomation.\n");
-	}
-	up_read(&fb_free_lock);
-#endif
-
 	len +=
 	    scnprintf(stringbuf + len, buf_len - len,
 			"|Framebuffer VA:0x%lx, PA:0x%lx, MVA:0x%lx, Reserved Size:0x%08x|%d\n",
@@ -3183,9 +3043,9 @@ int __init mtkfb_init(void)
 	int r = 0;
 
 	MSG_FUNC_ENTER();
-	DISPCHECK("%s Enter\n", __func__);
+	pr_info("%s\n", __func__);
 	if (platform_driver_register(&mtkfb_driver)) {
-		PRNERR("failed to register mtkfb driver\n");
+		PRNERR("%s failed to register mtkfb driver\n", __func__);
 		r = -ENODEV;
 		goto exit;
 	}
@@ -3206,6 +3066,7 @@ static void __exit mtkfb_cleanup(void)
 {
 	MSG_FUNC_ENTER();
 
+	pr_info("%s\n", __func__);
 	platform_driver_unregister(&mtkfb_driver);
 
 #ifdef CONFIG_HAS_EARLYSUSPEND

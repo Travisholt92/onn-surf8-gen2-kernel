@@ -21,6 +21,7 @@
 #include <linux/vmalloc.h>
 #include <linux/bug.h>
 #include <linux/compiler.h>
+#include <linux/printk.h>
 #include <linux/sizes.h>
 #include <linux/spinlock.h>
 #include <linux/stacktrace.h>
@@ -30,6 +31,7 @@
 #include <asm-generic/sections.h>
 #include <asm/page.h>
 #include <asm/irq.h>
+#include <asm/kexec.h>
 #include <mrdump.h>
 #include <mt-plat/aee.h>
 #include <linux/of.h>
@@ -40,9 +42,6 @@
 #include "../../../../kernel/sched/sched.h"
 #include "mrdump_mini.h"
 #include "mrdump_private.h"
-#include <mach/memory_layout.h>
-
-static bool reserve_mem_fail;
 
 #define LOG_DEBUG(fmt, ...)			\
 	do {	\
@@ -73,17 +72,11 @@ static char modules_info_buf[MODULES_INFO_BUF_SIZE];
 
 static bool dump_all_cpus;
 
-__weak void get_android_log_buffer(unsigned long *addr, unsigned long *size,
-		unsigned long *start, int type)
+__weak void get_gz_log_buffer(unsigned long *addr, unsigned long *paddr,
+			unsigned long *size, unsigned long *start)
 {
+	*addr = *paddr = *size = *start = 0;
 }
-
-#if defined(CONFIG_TRUSTY_LOG)
-__weak void get_gz_log_buffer(unsigned long *addr, unsigned long *size,
-		unsigned long *start)
-{
-}
-#endif
 
 __weak void get_disp_err_buffer(unsigned long *addr, unsigned long *size,
 		unsigned long *start)
@@ -120,20 +113,12 @@ __weak void get_pidmap_aee_buffer(unsigned long *addr, unsigned long *size)
 {
 }
 
-__weak struct vm_struct *find_vm_area(const void *addr)
-{
-	return NULL;
-}
-
 #ifdef __aarch64__
 #define MIN_MARGIN KIMAGE_VADDR
 #else
 #define MIN_MARGIN PAGE_OFFSET
 #endif
 
-#undef mrdump_virt_addr_valid
-#define mrdump_virt_addr_valid(kaddr) \
-	pfn_valid(virt_2_pfn((unsigned long)(kaddr)))
 #ifdef __aarch64__
 static unsigned long virt_2_pfn(unsigned long addr)
 {
@@ -361,35 +346,10 @@ void mrdump_mini_add_misc(unsigned long addr, unsigned long size,
 
 int kernel_addr_valid(unsigned long addr)
 {
-	pgd_t *pgd;
-	pud_t *pud;
-	pmd_t *pmd;
-	pte_t *pte;
-
 	if (addr < MIN_MARGIN)
 		return 0;
 
-	pgd = pgd_offset_k(addr);
-	if (pgd_none(*pgd))
-		return 0;
-	pr_notice("[%08lx] *pgd=%08llx", addr, (long long)pgd_val(*pgd));
-
-	pud = pud_offset(pgd, addr);
-	if (pud_none(*pud))
-		return 0;
-	pr_notice("*pud=%08llx", (long long)pud_val(*pud));
-
-	pmd = pmd_offset(pud, addr);
-	if (pmd_none(*pmd))
-		return 0;
-	pr_notice("*pmd=%08llx", (long long)pmd_val(*pmd));
-
-	pte = pte_offset_kernel(pmd, addr);
-	if (pte_none(*pte))
-		return 0;
-	pr_notice("*pte=%08llx", (long long)pte_val(*pte));
-
-	return pfn_valid(pte_pfn(*pte));
+	return pfn_valid(virt_2_pfn(addr));
 }
 
 static void mrdump_mini_add_entry_ext(unsigned long start, unsigned long end,
@@ -558,8 +518,6 @@ static int mrdump_mini_cpu_regs(int cpu, struct pt_regs *regs,
 	if (regs == NULL)
 		return -1;
 	id = main ? 0 : cpu + 1;
-	if (id < 0)
-		return -1;
 	if (strncmp(mrdump_mini_ehdr->prstatus[id].name, "NA", 2))
 		return -1;
 	snprintf(name, NOTE_NAME_SHORT - 1, main ? "ke%d" : "core%d", cpu);
@@ -579,7 +537,7 @@ EXPORT_SYMBOL(mrdump_mini_per_cpu_regs);
 
 void mrdump_mini_build_task_info(struct pt_regs *regs)
 {
-#define MAX_STACK_TRACE_DEPTH 32
+#define MAX_STACK_TRACE_DEPTH 64
 	unsigned long ipanic_stack_entries[MAX_STACK_TRACE_DEPTH];
 	char symbol[96] = {'\0'};
 	int sz;
@@ -639,6 +597,15 @@ void mrdump_mini_build_task_info(struct pt_regs *regs)
 	 */
 	trace.skip = 4;
 	save_stack_trace_tsk(cur, &trace);
+	if (regs) {
+		cur_proc->ke_frame.pc = (__u64) regs->reg_pc;
+		cur_proc->ke_frame.lr = (__u64) regs->reg_lr;
+	} else {
+		/* in case panic() is called without die */
+		/* Todo: a UT for this */
+		cur_proc->ke_frame.pc = ipanic_stack_entries[0];
+		cur_proc->ke_frame.lr = ipanic_stack_entries[1];
+	}
 	/* Skip the entries -
 	 * ipanic_save_current_tsk_info/save_stack_trace_tsk
 	 */
@@ -646,7 +613,9 @@ void mrdump_mini_build_task_info(struct pt_regs *regs)
 		off = strlen(cur_proc->backtrace);
 		plen = AEE_BACKTRACE_LENGTH - ALIGN(off, 8);
 		if (plen > 16) {
-			sz = snprintf(symbol, 96, "[<%p>] %pS\n",
+			if (ipanic_stack_entries[i] != cur_proc->ke_frame.pc)
+				ipanic_stack_entries[i] -= 4;
+			sz = snprintf(symbol, 96, "[<%px>] %pS\n",
 				      (void *)ipanic_stack_entries[i],
 				      (void *)ipanic_stack_entries[i]);
 			if (ALIGN(sz, 8) - sz) {
@@ -659,19 +628,10 @@ void mrdump_mini_build_task_info(struct pt_regs *regs)
 						symbol, ALIGN(sz, 8));
 		}
 	}
-	if (regs) {
-		cur_proc->ke_frame.pc = (__u64) regs->reg_pc;
-		cur_proc->ke_frame.lr = (__u64) regs->reg_lr;
-	} else {
-		/* in case panic() is called without die */
-		/* Todo: a UT for this */
-		cur_proc->ke_frame.pc = ipanic_stack_entries[0];
-		cur_proc->ke_frame.lr = ipanic_stack_entries[1];
-	}
-	snprintf(cur_proc->ke_frame.pc_symbol, AEE_SZ_SYMBOL_S, "[<%p>] %pS",
+	snprintf(cur_proc->ke_frame.pc_symbol, AEE_SZ_SYMBOL_S, "[<%px>] %pS",
 		 (void *)(unsigned long)cur_proc->ke_frame.pc,
 		 (void *)(unsigned long)cur_proc->ke_frame.pc);
-	snprintf(cur_proc->ke_frame.lr_symbol, AEE_SZ_SYMBOL_L, "[<%p>] %pS",
+	snprintf(cur_proc->ke_frame.lr_symbol, AEE_SZ_SYMBOL_L, "[<%px>] %pS",
 		 (void *)(unsigned long)cur_proc->ke_frame.lr,
 		 (void *)(unsigned long)cur_proc->ke_frame.lr);
 }
@@ -788,28 +748,54 @@ void mrdump_mini_ke_cpu_regs(struct pt_regs *regs)
 
 	if (!regs) {
 		regs = &context;
-		mrdump_mini_save_regs(regs);
+		crash_setup_regs(regs, NULL);
 	}
 	cpu = get_HW_cpuid();
 	mrdump_mini_cpu_regs(cpu, regs, current, 1);
 	mrdump_mini_add_loads();
 	mrdump_mini_build_task_info(regs);
-	mrdump_modules_info(NULL, -1);
 	mrdump_mini_add_extra_misc();
 }
 EXPORT_SYMBOL(mrdump_mini_ke_cpu_regs);
 
+static void mrdump_mini_fatal(const char *str)
+{
+	LOGE("minirdump: FATAL:%s\n", str);
+	BUG();
+}
+
+static unsigned int mrdump_mini_addr;
+static unsigned int mrdump_mini_size;
+void mrdump_mini_set_addr_size(unsigned int addr, unsigned int size)
+{
+	mrdump_mini_addr = addr;
+	mrdump_mini_size = size;
+}
+
 static void mrdump_mini_build_elf_misc(void)
 {
-	int i;
 	struct mrdump_mini_elf_misc misc;
-	char log_type[][16] = { "_MAIN_LOG_", "_EVENTS_LOG_", "_RADIO_LOG_",
-		"_SYSTEM_LOG_" };
 	unsigned long task_info_va =
 	    (unsigned long)((void *)mrdump_mini_ehdr + MRDUMP_MINI_HEADER_SIZE);
-	unsigned long task_info_pa =
-	    MRDUMP_MINI_BUF_PADDR ? (MRDUMP_MINI_BUF_PADDR +
-			MRDUMP_MINI_HEADER_SIZE) : __pa_nodebug(task_info_va);
+	unsigned long task_info_pa = 0;
+	unsigned long gz_log_pa = 0;
+
+	memset_io(&misc, 0, sizeof(struct mrdump_mini_elf_misc));
+	get_gz_log_buffer(&misc.vaddr, &gz_log_pa, &misc.size, &misc.start);
+	if (gz_log_pa != 0)
+		mrdump_mini_add_misc_pa(misc.vaddr, gz_log_pa, misc.size,
+					misc.start, "_GZ_LOG_");
+	if (mrdump_mini_addr != 0
+		&& mrdump_mini_size != 0
+		&& MRDUMP_MINI_HEADER_SIZE < mrdump_mini_size) {
+		task_info_pa = (unsigned long)(mrdump_mini_addr +
+				MRDUMP_MINI_HEADER_SIZE);
+	} else {
+		LOGE("minirdump: unexpected addr:0x%x, size:0x%x(0x%x)\n",
+			mrdump_mini_addr, mrdump_mini_size,
+			(unsigned int)MRDUMP_MINI_HEADER_SIZE);
+		mrdump_mini_fatal("illegal addr size");
+	}
 	mrdump_mini_add_misc_pa(task_info_va, task_info_pa,
 			sizeof(struct aee_process_info), 0, "PROC_CUR_TSK");
 	memset_io(&misc, 0, sizeof(struct mrdump_mini_elf_misc));
@@ -818,11 +804,6 @@ static void mrdump_mini_build_elf_misc(void)
 	memset_io(&misc, 0, sizeof(struct mrdump_mini_elf_misc));
 	aee_rr_get_desc_info(&misc.vaddr, &misc.size, &misc.start);
 	mrdump_mini_add_misc(misc.vaddr, misc.size, misc.start, "_RR_DESC_");
-#if defined(CONFIG_TRUSTY_LOG)
-	memset_io(&misc, 0, sizeof(struct mrdump_mini_elf_misc));
-	get_gz_log_buffer(&misc.vaddr, &misc.size, &misc.start);
-	mrdump_mini_add_misc(misc.vaddr, misc.size, misc.start, "_GZ_LOG_");
-#endif
 	memset_io(&misc, 0, sizeof(struct mrdump_mini_elf_misc));
 	get_disp_err_buffer(&misc.vaddr, &misc.size, &misc.start);
 	mrdump_mini_add_misc(misc.vaddr, misc.size, misc.start, "_DISP_ERR_");
@@ -840,18 +821,17 @@ static void mrdump_mini_build_elf_misc(void)
 		(unsigned long)__pa_nodebug((unsigned long)modules_info_buf),
 		MODULES_INFO_BUF_SIZE, 0, "SYS_MODULES_INFO");
 #endif
-	for (i = 0; i < 4; i++) {
-		memset_io(&misc, 0, sizeof(struct mrdump_mini_elf_misc));
-		get_android_log_buffer(&misc.vaddr, &misc.size, &misc.start,
-				i + 1);
-		mrdump_mini_add_misc(misc.vaddr, misc.size, misc.start,
-				log_type[i]);
-	}
 
 	memset_io(&misc, 0, sizeof(struct mrdump_mini_elf_misc));
 	get_pidmap_aee_buffer(&misc.vaddr, &misc.size);
 	misc.start = 0;
 	mrdump_mini_add_misc(misc.vaddr, misc.size, misc.start, "_PIDMAP_");
+
+	memset_io(&misc, 0, sizeof(struct mrdump_mini_elf_misc));
+	misc.vaddr = (unsigned long)(void *)linux_banner;
+	misc.size = strlen(linux_banner);
+	misc.start = 0;
+	mrdump_mini_add_misc(misc.vaddr, misc.size, misc.start, "_VERSION_BR");
 }
 
 static void mrdump_mini_add_loads(void)
@@ -878,8 +858,6 @@ static void mrdump_mini_add_loads(void)
 						MRDUMP_MINI_SECTION_SIZE);
 			cpu = prstatus->pr_pid - 100;
 			mrdump_mini_add_tsk_ti(cpu, &regs, tsk, 1);
-			mrdump_mini_add_entry((unsigned long)cpu_rq(cpu),
-					MRDUMP_MINI_SECTION_SIZE);
 		} else if (prstatus->pr_pid <= AEE_MTK_CPU_NUMS) {
 			cpu = prstatus->pr_pid - 1;
 			mrdump_mini_add_tsk_ti(cpu, &regs, tsk, 0);
@@ -893,8 +871,6 @@ static void mrdump_mini_add_loads(void)
 		}
 	}
 
-	mrdump_mini_add_entry((unsigned long)__per_cpu_offset,
-			MRDUMP_MINI_SECTION_SIZE);
 	mrdump_mini_add_entry((unsigned long)&mem_map,
 			MRDUMP_MINI_SECTION_SIZE);
 	mrdump_mini_add_entry((unsigned long)mem_map, MRDUMP_MINI_SECTION_SIZE);
@@ -905,8 +881,6 @@ static void mrdump_mini_add_loads(void)
 				ti = (struct thread_info *)tsk->stack;
 			else
 				ti = NULL;
-			mrdump_mini_add_entry((unsigned long)cpu_rq(cpu),
-					MRDUMP_MINI_SECTION_SIZE);
 			mrdump_mini_add_entry((unsigned long)tsk,
 					MRDUMP_MINI_SECTION_SIZE);
 			mrdump_mini_add_entry((unsigned long)ti,
@@ -929,19 +903,16 @@ static void mrdump_mini_clear_loads(void)
 	}
 }
 
-static void __init *remap_lowmem(phys_addr_t start, phys_addr_t size)
+static void *remap_lowmem(phys_addr_t start, phys_addr_t size)
 {
 	struct page **pages;
 	phys_addr_t page_start;
 	unsigned int page_count;
-	pgprot_t prot;
 	unsigned int i;
 	void *vaddr;
 
 	page_start = start - offset_in_page(start);
 	page_count = DIV_ROUND_UP(size + offset_in_page(start), PAGE_SIZE);
-
-	prot = pgprot_noncached(PAGE_KERNEL);
 
 	pages = kmalloc_array(page_count, sizeof(struct page *), GFP_KERNEL);
 	if (!pages) {
@@ -955,7 +926,7 @@ static void __init *remap_lowmem(phys_addr_t start, phys_addr_t size)
 
 		pages[i] = pfn_to_page(addr >> PAGE_SHIFT);
 	}
-	vaddr = vmap(pages, page_count, VM_MAP, prot);
+	vaddr = vmap(pages, page_count, VM_MAP, PAGE_KERNEL);
 	kfree(pages);
 	if (!vaddr) {
 		LOGE("%s: Failed to map %u pages\n", __func__, page_count);
@@ -969,19 +940,26 @@ static void __init *remap_lowmem(phys_addr_t start, phys_addr_t size)
 #define PSTORE_SIZE 0x8000
 static void __init mrdump_mini_elf_header_init(void)
 {
-	if (MRDUMP_MINI_BUF_PADDR)
+	if (mrdump_mini_addr != 0
+		&& mrdump_mini_size != 0) {
 		mrdump_mini_ehdr =
-		    remap_lowmem(MRDUMP_MINI_BUF_PADDR,
-				 MRDUMP_MINI_HEADER_SIZE + TASK_INFO_SIZE +
-				 PSTORE_SIZE);
-	else
-		mrdump_mini_ehdr = kmalloc(MRDUMP_MINI_HEADER_SIZE, GFP_KERNEL);
+		    remap_lowmem(mrdump_mini_addr,
+				 mrdump_mini_size);
+		LOGE("minirdump: [DT] reserved 0x%x+0x%lx->%p\n",
+			mrdump_mini_addr,
+			(unsigned long)mrdump_mini_size,
+			mrdump_mini_ehdr);
+	} else {
+		LOGE("minirdump: [DT] illegal value 0x%x(0x%x)\n",
+				mrdump_mini_addr,
+				mrdump_mini_size);
+		mrdump_mini_fatal("illegal addr size");
+	}
 	if (mrdump_mini_ehdr == NULL) {
 		LOGE("mrdump mini reserve buffer fail");
+		mrdump_mini_fatal("header null pointer");
 		return;
 	}
-	LOGE("mirdump: reserved %x+%lx->%p", MRDUMP_MINI_BUF_PADDR,
-	     (unsigned long)MRDUMP_MINI_HEADER_SIZE, mrdump_mini_ehdr);
 	memset_io(mrdump_mini_ehdr, 0, MRDUMP_MINI_HEADER_SIZE +
 			sizeof(struct aee_process_info));
 	fill_elf_header(&mrdump_mini_ehdr->ehdr, MRDUMP_MINI_NR_SECTION);
@@ -989,14 +967,9 @@ static void __init mrdump_mini_elf_header_init(void)
 
 int mrdump_mini_init(void)
 {
-	int i;
+	int i, cpu;
 	unsigned long size, offset;
 	struct pt_regs regs;
-
-	if (reserve_mem_fail) {
-		pr_info("minirdump wrong reserved memory\n");
-		BUG();
-	}
 
 	mrdump_mini_elf_header_init();
 
@@ -1044,25 +1017,20 @@ int mrdump_mini_init(void)
 		  mrdump_cblock->machdesc.kallsyms.size + 2 * PAGE_SIZE);
 	}
 
-	return 0;
-}
+	/* add __per_cpu_offset */
+	mrdump_mini_add_entry((unsigned long)__per_cpu_offset,
+			MRDUMP_MINI_SECTION_SIZE);
 
-void mrdump_mini_reserve_memory(void)
-{
-	if (MRDUMP_MINI_BUF_PADDR)
-		memblock_reserve(MRDUMP_MINI_BUF_PADDR,
-			MRDUMP_MINI_HEADER_SIZE + TASK_INFO_SIZE + PSTORE_SIZE);
+	for (cpu = 0; cpu < AEE_MTK_CPU_NUMS; cpu++) {
+		mrdump_mini_add_entry((unsigned long)cpu_rq(cpu),
+				MRDUMP_MINI_SECTION_SIZE);
+	}
+
+	return 0;
 }
 
 int mini_rdump_reserve_memory(struct reserved_mem *rmem)
 {
-#ifndef DUMMY_MEMORY_LAYOUT
-	if (rmem->base != KERN_MINIDUMP_BASE ||
-		rmem->size > KERN_MINIDUMP_MAX_SIZE) {
-		reserve_mem_fail = true;
-		pr_info("minirdump: Check the reserved address and size\n");
-	}
-#endif
 	pr_info("[memblock]%s: 0x%llx - 0x%llx (0x%llx)\n",
 		"mediatek,minirdump",
 		 (unsigned long long)rmem->base,
