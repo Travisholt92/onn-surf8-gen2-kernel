@@ -187,7 +187,6 @@ void ion_heap_freelist_add(struct ion_heap *heap, struct ion_buffer *buffer)
 	long nice;
 	size_t free_list_size = 0;
 	size_t unit = 200 * 1024 * 1024; //200M
-	char buf[200] = {0};
 
 	spin_lock(&heap->free_lock);
 	list_add(&buffer->list, &heap->free_list);
@@ -208,17 +207,14 @@ void ion_heap_freelist_add(struct ion_heap *heap, struct ion_buffer *buffer)
 		nice = -10;
 		break;
 	}
-
-	if (free_list_size > unit) {
-		scnprintf(buf, 200,
-			  "%s: free_size=%zu,heap_id:%u,nice:%ld,buf_name:%s,addr:0x%p,bf_size:%zu\n",
-			  __func__, heap->free_list_size, heap->id, nice,
-			  buffer->alloc_dbg, buffer, buffer->size);
-	}
 	spin_unlock(&heap->free_lock);
 
-	if (free_list_size > unit)
-		IONMSG("%s", buf);
+	if (free_list_size > unit) {
+		IONMSG(
+			"%s: free_size=%zu,heap_id:%u,nice:%ld\n",
+			__func__, heap->free_list_size, heap->id, nice);
+	}
+
 	set_user_nice(heap->task, nice);
 	wake_up(&heap->waitqueue);
 }
@@ -381,6 +377,11 @@ struct ion_heap *ion_heap_create(struct ion_platform_heap *heap_data)
 	case ION_HEAP_TYPE_SYSTEM:
 		heap = ion_system_heap_create(heap_data);
 		break;
+#ifdef CONFIG_ION_RBIN_HEAP
+	case ION_HEAP_TYPE_RBIN:
+		heap = ion_rbin_heap_create(heap_data);
+		break;
+#endif
 	case ION_HEAP_TYPE_CARVEOUT:
 		heap = ion_carveout_heap_create(heap_data);
 		break;
