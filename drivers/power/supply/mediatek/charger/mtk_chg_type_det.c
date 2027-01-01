@@ -52,15 +52,6 @@
 
 #include "mtk_charger_intf.h"
 
-extern int aeon_gpio_set(const char *name);
-extern unsigned int aeon_gpio_get(const char *name);
-extern void mt6360_enable_uug_on(bool en);
-extern void usb_gpio_init(void);
-extern unsigned char aeon_usbr_state;
-extern unsigned char aeon_usbl_state;
-extern int usbr_cc1;
-extern int usbr_cc2;
-
 #ifdef CONFIG_EXTCON_USB_CHG
 struct usb_extcon_info {
 	struct device *dev;
@@ -229,7 +220,7 @@ static int mt_charger_set_property(struct power_supply *psy,
 	enum power_supply_property psp, const union power_supply_propval *val)
 {
 	struct mt_charger *mtk_chg = power_supply_get_drvdata(psy);
-	struct chg_type_info *cti = NULL;
+	struct chg_type_info *cti;
 	#ifdef CONFIG_EXTCON_USB_CHG
 	struct usb_extcon_info *info;
 	#endif
@@ -270,14 +261,10 @@ static int mt_charger_set_property(struct power_supply *psy,
 			info->vbus_state = 1;
 			#endif
 		} else {
-			if (aeon_usbl_state == 2 || aeon_usbr_state == 2) {
-				
-			} else {
-				mt_usb_disconnect();
-				#ifdef CONFIG_EXTCON_USB_CHG
-				info->vbus_state = 0;
-				#endif
-			}
+			mt_usb_disconnect();
+			#ifdef CONFIG_EXTCON_USB_CHG
+			info->vbus_state = 0;
+			#endif
 		}
 	}
 
@@ -398,21 +385,6 @@ static int pd_tcp_notifier_call(struct notifier_block *pnb,
 			pr_info("%s USB Plug in, pol = %d\n", __func__,
 					noti->typec_state.polarity);
 			plug_in_out_handler(cti, true, false);
-			
-			//aeon add
-			printk("%s:usbr_cc1=%d, usbr_cc2=%d\n", __func__, usbr_cc1, usbr_cc2);
-			if ((usbr_cc1 == 0 && usbr_cc2 == 5)||(usbr_cc1 == 5 && usbr_cc2 == 0)){
-				if (aeon_usbl_state == 1){
-					aeon_gpio_set("usbl_chg_en_high"); //GPIO34
-				} else if (aeon_usbl_state == 2){
-					mt6360_enable_uug_on(0);
-				} else if (aeon_usbl_state == 3 || aeon_usbl_state == 0){
-
-				}
-				aeon_gpio_set("wireless_chg_en_high"); //GPIO99
-				aeon_usbr_state = 1;
-			}
-			//end
 		} else if ((noti->typec_state.old_state == TYPEC_ATTACHED_SNK ||
 		    noti->typec_state.old_state == TYPEC_ATTACHED_CUSTOM_SRC ||
 			noti->typec_state.old_state == TYPEC_ATTACHED_NORP_SRC)
@@ -428,23 +400,6 @@ static int pd_tcp_notifier_call(struct notifier_block *pnb,
 			}
 			pr_info("%s USB Plug out\n", __func__);
 			plug_in_out_handler(cti, false, false);
-			
-			//aeon add
-			if (aeon_usbr_state == 1) {
-				aeon_usbr_state = 0;
-				aeon_gpio_set("wireless_chg_en_low"); //GPIO99
-				if (aeon_usbl_state == 1){
-					aeon_gpio_set("usbl_chg_en_low"); //GPIO34
-				} else if (aeon_usbl_state == 2){
-					printk("usbl otg, usbr charging plugout\n");
-					mt6360_enable_uug_on(1);
-				} else if (aeon_usbl_state == 3){
-				
-				} else if (aeon_usbl_state == 0){
-					usb_gpio_init();
-				}
-			}
-			//end
 		} else if (noti->typec_state.old_state == TYPEC_ATTACHED_SRC &&
 			noti->typec_state.new_state == TYPEC_ATTACHED_SNK) {
 			pr_info("%s Source_to_Sink\n", __func__);
@@ -521,6 +476,7 @@ static void init_extcon_work(struct work_struct *work)
 }
 #endif
 
+
 static int mt_charger_probe(struct platform_device *pdev)
 {
 	int ret = 0;
@@ -596,6 +552,23 @@ static int mt_charger_probe(struct platform_device *pdev)
 	}
 	cti->dev = &pdev->dev;
 
+#ifdef CONFIG_TCPC_CLASS
+	cti->tcpc_dev = tcpc_dev_get_by_name("type_c_port0");
+	if (cti->tcpc_dev == NULL) {
+		pr_info("%s: tcpc device not ready, defer\n", __func__);
+		ret = -EPROBE_DEFER;
+		goto err_get_tcpc_dev;
+	}
+	cti->pd_nb.notifier_call = pd_tcp_notifier_call;
+	ret = register_tcp_dev_notifier(cti->tcpc_dev,
+		&cti->pd_nb, TCP_NOTIFY_TYPE_ALL);
+	if (ret < 0) {
+		pr_info("%s: register tcpc notifer fail\n", __func__);
+		ret = -EINVAL;
+		goto err_get_tcpc_dev;
+	}
+#endif
+
 	cti->chg_consumer = charger_manager_get_by_name(cti->dev,
 							"charger_port1");
 	if (!cti->chg_consumer) {
@@ -646,6 +619,7 @@ static int mt_charger_probe(struct platform_device *pdev)
 	schedule_delayed_work(&mt_chg->extcon_work, 0);
 	#endif
 
+
 	pr_info("%s done\n", __func__);
 	return 0;
 
@@ -691,11 +665,6 @@ static int mt_charger_resume(struct device *dev)
 	struct platform_device *pdev = to_platform_device(dev);
 	struct mt_charger *mt_charger = platform_get_drvdata(pdev);
 
-	if (!mt_charger) {
-		pr_info("%s: get mt_charger failed\n", __func__);
-		return -ENODEV;
-	}
-
 	power_supply_changed(mt_charger->chg_psy);
 	power_supply_changed(mt_charger->ac_psy);
 	power_supply_changed(mt_charger->usb_psy);
@@ -725,7 +694,7 @@ static struct platform_driver mt_charger_driver = {
 /* Legacy api to prevent build error */
 bool upmu_is_chr_det(void)
 {
-	struct mt_charger *mtk_chg = NULL;
+	struct mt_charger *mtk_chg;
 	struct power_supply *psy = power_supply_get_by_name("charger");
 
 	if (!psy) {
@@ -748,7 +717,7 @@ bool pmic_chrdet_status(void)
 
 enum charger_type mt_get_charger_type(void)
 {
-	struct mt_charger *mtk_chg = NULL;
+	struct mt_charger *mtk_chg;
 	struct power_supply *psy = power_supply_get_by_name("charger");
 
 	if (!psy) {
@@ -761,10 +730,9 @@ enum charger_type mt_get_charger_type(void)
 
 bool mt_charger_plugin(void)
 {
-	struct mt_charger *mtk_chg = NULL;
+	struct mt_charger *mtk_chg;
 	struct power_supply *psy = power_supply_get_by_name("charger");
-	struct chg_type_info *cti = NULL;
-	int boot_mode = 0;
+	struct chg_type_info *cti;
 
 	if (!psy) {
 		pr_info("%s: get power supply failed\n", __func__);
@@ -774,12 +742,6 @@ bool mt_charger_plugin(void)
 	cti = mtk_chg->cti;
 	pr_info("%s plugin:%d\n", __func__, cti->plugin);
 
-	boot_mode = get_boot_mode();
-	if (boot_mode == KERNEL_POWER_OFF_CHARGING_BOOT || boot_mode == LOW_POWER_OFF_CHARGING_BOOT) {
-		if (aeon_gpio_get("hdmi_hpd_state") == 0 && aeon_gpio_get("usbl_charger_state") == 0) {
-			return true;
-		}
-	}
 	return cti->plugin;
 }
 
@@ -795,43 +757,6 @@ static void __exit mt_charger_det_exit(void)
 
 subsys_initcall(mt_charger_det_init);
 module_exit(mt_charger_det_exit);
-
-#ifdef CONFIG_TCPC_CLASS
-static int __init mt_charger_det_notifier_call_init(void)
-{
-	int ret = 0;
-	struct power_supply *psy = power_supply_get_by_name("charger");
-	struct mt_charger *mt_chg = NULL;
-	struct chg_type_info *cti = NULL;
-
-	if (!psy) {
-		pr_notice("%s: get power supply fail\n", __func__);
-		return -ENODEV;
-	}
-	mt_chg = power_supply_get_drvdata(psy);
-	cti = mt_chg->cti;
-
-	cti->tcpc_dev = tcpc_dev_get_by_name("type_c_port0");
-	if (cti->tcpc_dev == NULL) {
-		pr_notice("%s: get tcpc dev fail\n", __func__);
-		ret = -ENODEV;
-		goto out;
-	}
-	cti->pd_nb.notifier_call = pd_tcp_notifier_call;
-	ret = register_tcp_dev_notifier(cti->tcpc_dev,
-		&cti->pd_nb, TCP_NOTIFY_TYPE_ALL);
-	if (ret < 0) {
-		pr_notice("%s: register tcpc notifier fail(%d)\n",
-			  __func__, ret);
-		goto out;
-	}
-	pr_info("%s done\n", __func__);
-out:
-	power_supply_put(psy);
-	return ret;
-}
-late_initcall(mt_charger_det_notifier_call_init);
-#endif
 
 MODULE_DESCRIPTION("mt-charger-detection");
 MODULE_AUTHOR("MediaTek");

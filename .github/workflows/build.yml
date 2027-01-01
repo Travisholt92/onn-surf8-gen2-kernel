@@ -67,6 +67,7 @@ jobs:
           ci/kmake.sh . out -k -j"$(nproc)" Image > build.log 2>&1 || status=$?
           ccache -s | head -8
           grep -E ' error: |undefined (symbol|reference)|No rule to make' build.log | sed -E "s#$PWD/##g" | sort | uniq -c | sort -rn > errors.txt || true
+          (cd out && find . -name '*.o' ! -name built-in.o ! -name '.tmp*' -printf '%P\n' | sort) > objects.txt
           { echo "### Build: exit $status, $(wc -l < errors.txt) distinct errors"; echo '```'; head -60 errors.txt; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
           [ "$status" = 0 ]
           ci/check-build.py image out/arch/arm64/boot/Image
@@ -85,6 +86,7 @@ jobs:
             build.log
             errors.txt
             config-drift.txt
+            objects.txt
           retention-days: 14
       - name: Upload the unbooted kernel for testing
         uses: actions/upload-artifact@v7

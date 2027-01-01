@@ -286,6 +286,11 @@ int __init pob_qos_pfm_init(void)
 	return 0;
 }
 
+void __exit pob_qos_pfm_exit(void)
+{
+	unregister_qos_notifier(&pob_pfm_qos_notifier);
+}
+
 int pob_qos_pfm_enable(void)
 {
 	pob_qos_set_last_time_ms(0);

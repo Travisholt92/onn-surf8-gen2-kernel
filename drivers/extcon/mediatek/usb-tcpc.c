@@ -28,18 +28,13 @@
 #include "typec.h"
 #endif
 
-extern void mt6360_enable_uug_on(bool en);
-extern void usb_gpio_init(void);
-extern unsigned char aeon_usbr_state;
-extern unsigned char aeon_usbl_state;
-
 static struct notifier_block otg_nb;
 static bool usbc_otg_attached;
 static struct tcpc_device *otg_tcpc_dev;
 static struct mutex tcpc_otg_lock;
 static bool tcpc_boost_on;
 
-int tcpc_otg_enable(void)
+static int tcpc_otg_enable(void)
 {
 	if (!usbc_otg_attached) {
 		mt_usbhost_connect();
@@ -48,7 +43,7 @@ int tcpc_otg_enable(void)
 	return 0;
 }
 
-int tcpc_otg_disable(void)
+static int tcpc_otg_disable(void)
 {
 	if (usbc_otg_attached) {
 		mt_usbhost_disconnect();
@@ -98,43 +93,15 @@ static int otg_tcp_notifier_call(struct notifier_block *nb,
 			noti->typec_state.new_state == TYPEC_ATTACHED_SRC) {
 			pr_info("%s OTG Plug in\n", __func__);
 			tcpc_otg_enable();
-			printk("aeon usbr is otg plugin\n");
-			if (aeon_usbl_state == 0 || aeon_usbl_state == 3){
-				
-			} else if (aeon_usbl_state == 1){
-				mt6360_enable_uug_on(0);
-			} else if (aeon_usbl_state == 2){
-				
-			} 
-			aeon_usbr_state = 2;
 		} else if ((noti->typec_state.old_state == TYPEC_ATTACHED_SRC ||
 			noti->typec_state.old_state == TYPEC_ATTACHED_SNK) &&
 			noti->typec_state.new_state == TYPEC_UNATTACHED) {
-			if (aeon_usbl_state == 2 && aeon_usbr_state == 1) {
-				aeon_usbr_state = 0;
+			if (otg_on) {
+				pr_info("%s OTG Plug out\n", __func__);
+				tcpc_otg_disable();
 			} else {
-				aeon_usbr_state = 0;
-				if (aeon_usbl_state == 0){
-					usb_gpio_init();
-				} else if (aeon_usbl_state == 1){
-					mt6360_enable_uug_on(1);
-				} else if (aeon_usbl_state == 2){
-					
-				} else if (aeon_usbl_state == 3){
-					
-				}
-				if (aeon_usbl_state == 2 || aeon_usbr_state == 2){
-					printk("usbl otg, aeon usbr is charger plugout\n");
-				} else {
-					if (otg_on) {
-						pr_info("%s OTG Plug out\n", __func__);
-						tcpc_otg_disable();
-						printk("aeon usbr is otg plugout\n");
-					} else {
-						pr_info("%s USB Plug out\n", __func__);
-						mt_usb_disconnect();
-					}
-				}
+				pr_info("%s USB Plug out\n", __func__);
+				mt_usb_disconnect();
 			}
 		}
 		/* switch U3 mux */
@@ -149,9 +116,9 @@ static int otg_tcp_notifier_call(struct notifier_block *nb,
 		} else if (noti->typec_state.new_state == TYPEC_ATTACHED_SRC) {
 			usb3_switch_dps_en(false);
 			if (noti->typec_state.polarity == 0)
-				usb3_switch_ctrl_sel(CC1_SIDE);
-			else
 				usb3_switch_ctrl_sel(CC2_SIDE);
+			else
+				usb3_switch_ctrl_sel(CC1_SIDE);
 		} else if (noti->typec_state.new_state == TYPEC_UNATTACHED) {
 			usb3_switch_dps_en(true);
 		}
@@ -163,13 +130,8 @@ static int otg_tcp_notifier_call(struct notifier_block *nb,
 		if (otg_on &&
 			noti->swap_state.new_role == PD_ROLE_UFP) {
 			pr_info("%s switch role to device\n", __func__);
-			if (aeon_usbl_state == 2 || aeon_usbr_state == 2) {
-				mt6360_enable_uug_on(0);
-			} else {
-				mt6360_enable_uug_on(1);
-				tcpc_otg_disable();
-				mt_usb_connect();
-			}
+			tcpc_otg_disable();
+			mt_usb_connect();
 		} else if (!otg_on &&
 			noti->swap_state.new_role == PD_ROLE_DFP) {
 			pr_info("%s switch role to host\n", __func__);

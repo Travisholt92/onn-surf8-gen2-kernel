@@ -278,23 +278,11 @@ static const char *const typec_state_name[] = {
 	"UnattachWait.PE",
 };
 
-int usbr_cc1 = 0;
-int usbr_cc2 = 0;
-
 static inline void typec_transfer_state(struct tcpc_device *tcpc_dev,
 					enum TYPEC_CONNECTION_STATE state)
 {
 	if (state > 0 && state < ARRAY_SIZE(typec_state_name))
 		TYPEC_INFO("** %s\r\n", typec_state_name[state]);
-	
-	if (strcmp((typec_state_name[state]), "Attached.SNK") == 0){
-		printk("aeon usbr is charger plugin\n");
-	} else if (strcmp((typec_state_name[state]), "Unattached.SNK") == 0){
-		printk("aeon usbr is charger plugout\n");
-	}
-	usbr_cc1 = typec_get_cc1();
-	usbr_cc2 = typec_get_cc2();
-		
 	tcpc_dev->typec_state = (uint8_t) state;
 }
 

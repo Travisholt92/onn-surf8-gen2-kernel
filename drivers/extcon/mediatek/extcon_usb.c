@@ -23,9 +23,6 @@
 
 #include "extcon_usb.h"
 
-extern unsigned char aeon_usbr_state;
-extern unsigned char aeon_usbl_state;
-
 struct usb_extcon_info {
 	struct device *dev;
 	struct extcon_dev *edev;
@@ -134,9 +131,6 @@ static void issue_connection_work(unsigned int dr)
 #if !defined(CONFIG_USB_MU3D_DRV)
 void mt_usb_connect(void)
 {
-	if (aeon_usbl_state == 2 || aeon_usbr_state == 2){
-		return;
-	}
 #ifndef CONFIG_TCPC_CLASS
 #ifdef CONFIG_DUAL_ROLE_USB_INTF
 	mt_usb_dual_role_to_device();
