@@ -1093,13 +1093,6 @@ static struct io_pgtable *arm_v7s_alloc_pgtable(struct io_pgtable_cfg *cfg,
 		return NULL;
 	}
 
-#ifndef CONFIG_MTK_IOMMU_V2
-#ifdef PHYS_OFFSET
-	if (PHYS_OFFSET > (1ULL << cfg->oas))
-		return NULL;
-#endif
-#endif
-
 	if (cfg->quirks & ~(IO_PGTABLE_QUIRK_ARM_NS |
 			    IO_PGTABLE_QUIRK_NO_PERMS |
 			    IO_PGTABLE_QUIRK_TLBI_ON_MAP |

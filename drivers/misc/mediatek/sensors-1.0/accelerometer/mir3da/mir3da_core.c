@@ -1813,7 +1813,7 @@ int mir3da_temp_calibrate(int *x,int *y, int *z)
 	short temp;
 
 	*z = *z+z_offset;
-	lz_offset  =  *z%5;
+	lz_offset  =  *z%10;
 
 	MI_MSG("101 start mir3da_temp_calibrate z_offset = %d,z_offset_b=%d\n",z_offset,z_offset_b);
 

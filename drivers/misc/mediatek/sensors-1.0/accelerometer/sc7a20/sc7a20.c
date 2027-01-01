@@ -55,10 +55,10 @@
 #define Z_OFF_DEFAULT  (110)
 #define XY_THR_N      (-200)
 #define XY_THR_P      (200)
-#define Z_THR_MIN_N   (-700)
-#define Z_THR_MIN_P   (700)
-#define Z_THR_MAX_N   (-1300)
-#define Z_THR_MAX_P   (1300)
+#define Z_THR_MIN_N   (-780)
+#define Z_THR_MIN_P   (780)
+#define Z_THR_MAX_N   (-1200)
+#define Z_THR_MAX_P   (1200)
 #define SUM_DOT       (50)
 #define THRESHOLD_VAL (40)
 #define SC7A20_AXIS_X          0
@@ -2356,7 +2356,7 @@ static int sc7a20_i2c_remove(struct i2c_client *client)
 		GSE_ERR("sc7a20_delete_attr fail: %d\n", err);
 	}
 
-    misc_deregister(&sc7a20_device);
+
 
 
        /* err = hwmsen_detach(ID_ACCELEROMETER);

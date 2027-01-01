@@ -464,9 +464,9 @@ static void mm_apply_clk_for_all(u32 pm_qos_class, s32 src_mux_id,
 		freq[i] = set_freq_for_log(
 			freq[i], all_freqs[i]->current_step, i);
 	}
-	set_swpm_me_freq(all_freqs[2]->step_config[step].freq_step,
-			all_freqs[1]->step_config[step].freq_step,
-			all_freqs[0]->step_config[step].freq_step);
+	set_swpm_me_freq(all_freqs[3]->step_config[step].freq_step,
+			all_freqs[2]->step_config[step].freq_step,
+			all_freqs[1]->step_config[step].freq_step);
 	first_log = (pm_qos_class << 16) | step;
 
 #ifdef MMDVFS_MMP

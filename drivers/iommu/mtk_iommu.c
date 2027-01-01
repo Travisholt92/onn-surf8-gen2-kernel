@@ -363,6 +363,9 @@ static int mtk_iommu_domain_finalise(struct mtk_iommu_domain *dom)
 {
 	struct mtk_iommu_data *data = mtk_iommu_get_m4u_data();
 
+	if (!data)
+		return -EINVAL;
+
 	spin_lock_init(&dom->pgtlock);
 
 	dom->cfg = (struct io_pgtable_cfg) {
@@ -442,7 +445,7 @@ static void mtk_iommu_get_resv_regions(struct device *dev,
 	size_t size = 0;
 	int prot = IOMMU_WRITE | IOMMU_READ;
 
-	if (!total_cnt || !of_device_is_compatible(dev->of_node,
+	if (!total_cnt || !data || !of_device_is_compatible(dev->of_node,
 				data->plat_data->spec_device_comp))
 		return;
 
@@ -587,6 +590,9 @@ static int mtk_iommu_map(struct iommu_domain *domain, unsigned long iova,
 	unsigned long flags;
 	int ret;
 
+	if (!data)
+		return 0;
+
 	if (IS_ENABLED(CONFIG_PHYS_ADDR_T_64BIT) &&
 	    data->plat_data->has_4gb_mode &&
 	    data->enable_4GB)
@@ -626,6 +632,8 @@ static phys_addr_t mtk_iommu_iova_to_phys(struct iommu_domain *domain,
 	unsigned long flags;
 	phys_addr_t pa;
 
+	if (!data)
+		return 0;
 	spin_lock_irqsave(&dom->pgtlock, flags);
 	pa = dom->iop->iova_to_phys(dom->iop, iova);
 	spin_unlock_irqrestore(&dom->pgtlock, flags);

@@ -1451,7 +1451,7 @@ static ssize_t chipregister_store(struct device_driver *ptDevDrv, const char *pb
 
 	_baDataBuf[0] = ((u8) _nRegister);
 	_baDataBuf[1] = ((u8) _nValue);
-	mc34xx_i2c_write_block(_pt_i2c_client, _baDataBuf[0], &_baDataBuf[1], 0x02);
+	mc34xx_i2c_write_block(_pt_i2c_client, _baDataBuf[0], &_baDataBuf[1], 0x01);
 
 	return (tCount);
 }

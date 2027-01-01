@@ -738,16 +738,13 @@ struct ion_handle *ion_alloc(struct ion_client *client, size_t len,
 	ret = ion_handle_add(client, handle);
 	ion_client_buf_add(heap, client, len);
 	mutex_unlock(&client->lock);
-	end = sched_clock();
 	if (ret) {
 		ion_handle_put(handle);
 		handle = ERR_PTR(ret);
 		IONMSG("%s ion handle add failed %d.\n", __func__, ret);
-	} else {
-		handle->dbg.user_ts = end;
-		do_div(handle->dbg.user_ts, 1000000);
-		memcpy(buffer->alloc_dbg, client->dbg_name, ION_MM_DBG_NAME_LEN);
 	}
+
+	end = sched_clock();
 
 	if (end - start > 100000000ULL) {/* unit is ns */
 		IONMSG("warn: ion alloc buffer size: %zu time: %lld ns\n",
@@ -760,6 +757,10 @@ struct ion_handle *ion_alloc(struct ion_client *client, size_t len,
 #ifdef CONFIG_MTK_ION
 	ion_history_count_kick(true, len);
 #endif
+
+	handle->dbg.user_ts = end;
+	do_div(handle->dbg.user_ts, 1000000);
+	memcpy(buffer->alloc_dbg, client->dbg_name, ION_MM_DBG_NAME_LEN);
 
 	return handle;
 }
@@ -813,7 +814,6 @@ static void *ion_buffer_kmap_get(struct ion_buffer *buffer)
 {
 	void *vaddr;
 
-
 	if (buffer->kmap_cnt) {
 		buffer->kmap_cnt++;
 		return buffer->vaddr;
@@ -838,7 +838,6 @@ static void *ion_handle_kmap_get(struct ion_handle *handle)
 {
 	struct ion_buffer *buffer = handle->buffer;
 	void *vaddr;
-
 
 	if (handle->kmap_cnt) {
 		handle->kmap_cnt++;

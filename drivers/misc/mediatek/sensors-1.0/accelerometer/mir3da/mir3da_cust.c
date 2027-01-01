@@ -55,8 +55,6 @@ static struct i2c_client		*mir3da_i2c_client;
 static struct mir3da_i2c_data   *mir3da_obj_i2c_data;
 
 extern int Log_level;
-
-/* read by mir3da_temp_calibrate() in mir3da_core.c */
 int mir3da_factory_read;	/* 1 while the factory ioctl reads data */
 int mir3da_z_layout;		/* -1: z axis is inverted */
 
@@ -345,6 +343,7 @@ static ssize_t mir3da_enable_show(struct device_driver *ddri, char *buf)
     struct i2c_client *client = mir_handle;
 
     MI_FUN;
+	
     ret = mir3da_get_enable(client, &bEnable);   
     if (ret < 0){
         ret = -EINVAL;
@@ -1039,7 +1038,13 @@ static const struct of_device_id accel_of_match[] = {
 	{},
 };
 #endif
-
+/*
+#ifdef CONFIG_PM_SLEEP
+static const struct dev_pm_ops mir3da_pm_ops = {
+	SET_SYSTEM_SLEEP_PM_OPS(mir3da_suspend, mir3da_resume)
+};
+#endif
+*/
 static const struct i2c_device_id mir3da_id[] = {
     { MIR3DA_DRV_NAME, 0 },
     { }
