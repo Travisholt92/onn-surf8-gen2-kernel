@@ -44,8 +44,9 @@ static void __iomem *g_apmixed_base;
 /* Utility Macro */
 /*********************************/
 
-#define VALIDATE_PLLID(id) WARN_ON((id >= FH_PLL_NUM)  \
-	|| (g_reg_pll_con0[id] == REG_PLL_NOT_SUPPORT))
+/* Each function checks the PLL id and returns if it is wrong.
+ * A PLL without FHCTL has the address REG_PLL_NOT_SUPPORT.
+ */
 #define VALIDATE_DDS(dds)  WARN_ON(dds >  FH_DDS_MASK)
 #define PERCENT_TO_DDSLMT(dDS, pERCENT_M10) \
 			(((dDS * pERCENT_M10) >> 5) / 100)
@@ -223,7 +224,11 @@ static void fh_switch2fhctl(enum FH_PLL_ID pll_id, int i_control)
 {
 	unsigned int mask = 0;
 
-	VALIDATE_PLLID(pll_id);
+	if ((pll_id >= FH_PLL_NUM) ||
+		(g_reg_pll_con0[pll_id] == REG_PLL_NOT_SUPPORT)) {
+		pr_err("Invalid pll id!\n");
+		return;
+	}
 
 	/*mask = 0x1U << pllid_to_hp_con[pll_id];*/
 	mask = 0x1U << pll_id;
@@ -264,7 +269,11 @@ static void fh_sync_ncpo_to_fhctl_dds(enum FH_PLL_ID pll_id)
 	unsigned long reg_src = 0;
 	unsigned long reg_dst = 0;
 
-	VALIDATE_PLLID(pll_id);
+	if ((pll_id >= FH_PLL_NUM) ||
+		(g_reg_pll_con0[pll_id] == REG_PLL_NOT_SUPPORT)) {
+		pr_err("Invalid pll id!\n");
+		return;
+	}
 
 	reg_src = g_reg_pll_con1[pll_id];
 	reg_dst = g_reg_dds[pll_id];
@@ -353,6 +362,12 @@ static noinline int __freq_to_index(enum FH_PLL_ID pll_id, int pattern)
 	unsigned int i = PLL_IDX__DEF;	/* start from 1 */
 	const unsigned int size = ARRAY_SIZE(g_pll_ssc_tbl[pll_id]);
 
+	if ((pll_id >= FH_PLL_NUM) ||
+		(g_reg_pll_con0[pll_id] == REG_PLL_NOT_SUPPORT)) {
+		pr_err("Invalid pll id!\n");
+		return 0;
+	}
+
 	while (i < size) {
 		if (pattern == g_pll_ssc_tbl[pll_id][i].idx_pattern) {
 			retVal = i;
@@ -377,7 +392,11 @@ static int __freqhopping_ctrl(struct freqhopping_ioctl *fh_ctl, bool enable)
 	FH_MSG("%s for pll %d", __func__, fh_ctl->pll_id);
 
 	/* Check the out of range of frequency hopping PLL ID */
-	VALIDATE_PLLID(fh_ctl->pll_id);
+	if ((fh_ctl->pll_id >= FH_PLL_NUM) ||
+		(g_reg_pll_con0[fh_ctl->pll_id] == REG_PLL_NOT_SUPPORT)) {
+		pr_err("Invalid pll id!\n");
+		return 0;
+	}
 
 	pfh_pll = &g_fh_pll[fh_ctl->pll_id];
 
@@ -496,7 +515,11 @@ static int mt_fh_hal_hopping(enum FH_PLL_ID pll_id, unsigned int dds_value)
 		return -1;
 	}
 
-	VALIDATE_PLLID(pll_id);
+	if ((pll_id >= FH_PLL_NUM) ||
+		(g_reg_pll_con0[pll_id] == REG_PLL_NOT_SUPPORT)) {
+		pr_err("Invalid pll id!\n");
+		return -1;
+	}
 
 	if (dds_value > FH_DVFS_MASK) {
 		FH_MSG("[ERROR] Overflow! [%s] [pll_id]:%d [dds]:0x%x",
@@ -709,7 +732,12 @@ static int mt_fh_hal_general_pll_dfs(enum FH_PLL_ID pll_id,
 	const unsigned long reg_cfg = g_reg_cfg[pll_id];
 	unsigned long flags = 0;
 
-	VALIDATE_PLLID(pll_id);
+	if ((pll_id >= FH_PLL_NUM) ||
+		(g_reg_pll_con0[pll_id] == REG_PLL_NOT_SUPPORT)) {
+		pr_err("Invalid pll id!\n");
+		return -1;
+	}
+
 	if (g_initialize == 0) {
 		FH_MSG("(Warning) %s FHCTL isn't ready. ", __func__);
 		return -1;

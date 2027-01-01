@@ -28,7 +28,6 @@ void mmdvfs_update_qos_sram(struct mm_larb_request larb_req[], u32 larb_update);
 void mmdvfs_update_limit_config(enum mmdvfs_limit_source source,
 	u32 source_value, u32 *limit_value, u32 *limit_level);
 
-void mmdvfs_update_plat_ostd(u32 larb, u32 hrt_port, u32 *ostd);
 
 bool mmdvfs_log_larb_mmp(s32 common_port_id, s32 larb_id);
 
@@ -49,5 +48,9 @@ static inline u32 get_comp_value(u32 bw_value, u32 comp_type, bool is_bw)
 u32 mmdvfs_get_ccu_smi_common_port(void);
 
 s32 get_ccu_hrt_bw(struct mm_larb_request larb_req[]);
+
+s32 get_md_hrt_bw(void);
+
+s32 dram_write_weight(s32 val);
 
 #endif /* __MMDVFS_PLAT_H__ */

@@ -128,7 +128,7 @@ static int mmdvfs_apply_hw_config(
 static int mmdvfs_apply_vcore_hw_config(
 	struct mmdvfs_adaptor *self, int mmdvfs_step);
 static int mmdvfs_apply_clk_hw_config(
-	struct mmdvfs_adaptor *self, int mmdvfs_step);
+	struct mmdvfs_adaptor *self, int mmdvfs_step, const bool to_high);
 static int mmdvfs_get_cam_sys_clk(
 	struct mmdvfs_adaptor *self, int mmdvfs_step);
 static int check_camera_profile(struct mmdvfs_cam_property *cam_setting,
@@ -315,14 +315,14 @@ static int mmdvfs_apply_hw_config(struct mmdvfs_adaptor *self,
 
 		if (self->apply_clk_hw_config) {
 			MMDVFSDEBUG(3, "Apply CLK setting:\n");
-			self->apply_clk_hw_config(self, mmdvfs_step);
+			self->apply_clk_hw_config(self, mmdvfs_step, true);
 		} else {
 			MMDVFSDEBUG(3, "clk_hw_config is NULL.\n");
 		}
 	} else {
 		if (self->apply_clk_hw_config) {
 			MMDVFSDEBUG(3, "Apply CLK setting:\n");
-			self->apply_clk_hw_config(self, mmdvfs_step);
+			self->apply_clk_hw_config(self, mmdvfs_step, false);
 		} else {
 			MMDVFSDEBUG(3, "clk_hw_config is NULL.\n");
 		}
@@ -465,7 +465,8 @@ static int mmdvfs_apply_clk_pll_config(s32 pll_id, s32 clk_rate)
 #endif
 }
 static int mmdvfs_apply_clk_hw_config(
-	struct mmdvfs_adaptor *self, int mmdvfs_step_request)
+	struct mmdvfs_adaptor *self, int mmdvfs_step_request,
+	const bool to_high)
 {
 	struct mmdvfs_hw_configurtion *hw_config_ptr = NULL;
 	int clk_idx = 0;
@@ -500,8 +501,8 @@ static int mmdvfs_apply_clk_hw_config(
 	if (hw_config_ptr == NULL)
 		return -1;
 
-	MMDVFSDEBUG(3, "CLK SWITCH: total = %d, step: (%d)\n",
-		hw_config_ptr->total_clks, mmdvfs_step);
+	MMDVFSDEBUG(3, "CLK SWITCH: total = %d, step: (%d), %d\n",
+		hw_config_ptr->total_clks, mmdvfs_step, to_high);
 
 	/* Get each clk and setp it accord to config method   */
 	for (clk_idx = 0; clk_idx < hw_config_ptr->total_clks; clk_idx++) {

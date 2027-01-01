@@ -34,6 +34,7 @@
 #endif
 
 /* MMDVFS legacy APIs */
+/* stock has one line more up to here */
 
 #define MMDVFS_CLK_SWITCH_CB_MAX 16
 #define MMDVFS_CLK_SWITCH_CLIENT_MSG_MAX 20
@@ -729,6 +730,8 @@ void mmdvfs_init(struct device *dev, struct MTK_SMI_BWC_MM_INFO *info)
 	if (mmdvfs_get_mmdvfs_profile() == MMDVFS_PROFILE_EIG)
 		g_mmdvfs_mgr->is_mmdvfs_start = 1;
 	if (mmdvfs_get_mmdvfs_profile() == MMDVFS_PROFILE_LAF)
+		g_mmdvfs_mgr->is_mmdvfs_start = 1;
+	if (mmdvfs_get_mmdvfs_profile() == MMDVFS_PROFILE_CAN)
 		g_mmdvfs_mgr->is_mmdvfs_start = 1;
 	if (mmdvfs_get_mmdvfs_profile() == MMDVFS_PROFILE_AQU)
 		g_mmdvfs_mgr->is_mmdvfs_start = 1;

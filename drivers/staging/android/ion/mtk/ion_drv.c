@@ -433,12 +433,6 @@ static long ion_sys_cache_sync(struct ion_client *client,
 		return -EINVAL;
 	}
 
-	if (kernel_handle->buffer->size < param->size) {
-		IONMSG("%s error, sync size is larger than buf_sz:%zu\n",
-		       __func__, kernel_handle->buffer->size);
-		goto err;
-	}
-
 	buffer = kernel_handle->buffer;
 	sync_size = param->size;
 
@@ -454,32 +448,31 @@ static long ion_sys_cache_sync(struct ion_client *client,
 			 */
 			sync_size = buffer->size;
 
-			/* Do kernel map and do cache sync
-			 * 32bit project, vmap space is small,
-			 *    4MB as a boundary for mapping.
-			 * 64bit vmap space is huge
-			 */
-#ifdef CONFIG_ARM64
-			sync_va = (unsigned long)ion_map_kernel(client,
-								kernel_handle);
-			ion_need_unmap_flag = 1;
-#else
-			if (sync_size <= SZ_4M) {
-				sync_va = (unsigned long)
-				ion_map_kernel(client, kernel_handle);
-				ion_need_unmap_flag = 1;
+			if (buffer->kmap_cnt != 0) {
+				sync_va = (unsigned long)buffer->vaddr;
 			} else {
-				ret =
-				ion_sys_cache_sync_buf(client, sync_type,
-						       kernel_handle);
-				goto out;
-			}
+				/* Do kernel map and do cache sync
+				 * 32bit project, vmap space is small,
+				 *    4MB as a boundary for mapping.
+				 * 64bit vmap space is huge
+				 */
+#ifdef CONFIG_ARM64
+				sync_va = (unsigned long)
+					  ion_map_kernel(client, kernel_handle);
+				ion_need_unmap_flag = 1;
+#else
+				if (sync_size <= SZ_4M) {
+					sync_va = (unsigned long)
+					ion_map_kernel(client, kernel_handle);
+					ion_need_unmap_flag = 1;
+				} else {
+					ret =
+					ion_sys_cache_sync_buf(client,
+							       sync_type,
+							       kernel_handle);
+					goto out;
+				}
 #endif
-			if (IS_ERR_OR_NULL(ERR_PTR((long)sync_va))) {
-				IONMSG("%s #%d: map failed\n", __func__,
-				       __LINE__);
-				ret = -ENOMEM;
-				goto err;
 			}
 			ion_use_mapped_kva = 1;
 		}

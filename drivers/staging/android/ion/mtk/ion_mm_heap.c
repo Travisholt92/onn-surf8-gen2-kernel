@@ -564,6 +564,7 @@ void ion_mm_heap_free_buffer_info(struct ion_buffer *buffer)
 				buffer->size, free_mva);
 		}
 
+		/* stock has one line more up to here */
 		if (!ret) {
 			buffer_info->mva_cnt--;
 #if defined(CONFIG_MTK_IOMMU_PGTABLE_EXT) && \
@@ -1103,19 +1104,6 @@ static int __do_dump_share_fd(const void *data, struct file *file,
 	if (IS_ERR_OR_NULL(buffer))
 		return 0;
 
-	/*
-	 * secure heap buffer struct is different with mm_heap buffer,
-	 * and it isn't public, don't dump here.
-	 *
-	 * only dump supported heap type in ion_mm_heap.c
-	 */
-	if (buffer->heap->type != (unsigned int)ION_HEAP_TYPE_MULTIMEDIA &&
-	    buffer->heap->type != (unsigned int)ION_HEAP_TYPE_SYSTEM) {
-		ION_DUMP(s, "skip heap %d in mm dump.\n",
-			 (unsigned int)buffer->heap->type);
-		return 0;
-	}
-
 	bug_info = (struct ion_mm_buffer_info *)buffer->priv_virt;
 	if (bug_info) {
 		pid = bug_info->pid;
@@ -1360,8 +1348,9 @@ static int ion_mm_heap_debug_show(struct ion_heap *heap, struct seq_file *s,
 
 			client->dbg_hnd_cnt++;
 			ION_DUMP(s,
-				 "\thandle=0x%p (id: %d), buffer=0x%p, heap=%u, fd=%4d, ts: %lldms (%d)\n",
+				 "\thandle=0x%p (id: %d), buffer=0x%p/0x%lx, heap=%u, fd=%4d, ts: %lldms (%d)\n",
 				 handle, handle->id, handle->buffer,
+				 (unsigned long)handle->buffer,
 				 handle->buffer->heap->id,
 				 handle->dbg.fd,
 				 handle->dbg.user_ts,
@@ -2110,7 +2099,7 @@ long ion_mm_ioctl(struct ion_client *client, unsigned int cmd,
 			IONMSG
 			    (": Error. config buffer is not from %c heap.\n",
 			     buffer->heap->type);
-			ret = 0;
+			ret = -EINVAL;
 		}
 		ion_drv_put_kernel_handle(kernel_handle);
 		break;

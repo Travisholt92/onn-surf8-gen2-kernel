@@ -165,7 +165,7 @@ struct mmdvfs_adaptor {
 	int (*apply_vcore_hw_config)(struct mmdvfs_adaptor *self,
 		int mmdvfs_step);
 	int (*apply_clk_hw_config)(struct mmdvfs_adaptor *self,
-		int mmdvfs_step);
+		int mmdvfs_step, const bool to_high);
 	int (*get_cam_sys_clk)(struct mmdvfs_adaptor *self, int mmdvfs_step);
 	/* static members */
 	void (*single_profile_dump_func)(struct mmdvfs_profile *profile);

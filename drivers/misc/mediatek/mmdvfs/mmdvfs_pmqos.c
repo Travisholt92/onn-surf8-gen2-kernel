@@ -37,6 +37,7 @@
 #include "mmdvfs_plat.h"
 #include "mmdvfs_pmqos.h"
 #include "mmdvfs_scenario.h"
+#include "swpm_me.h"
 #include <mt-plat/aee.h>
 
 #ifdef APPLY_CLK_LOG
@@ -463,6 +464,9 @@ static void mm_apply_clk_for_all(u32 pm_qos_class, s32 src_mux_id,
 		freq[i] = set_freq_for_log(
 			freq[i], all_freqs[i]->current_step, i);
 	}
+	set_swpm_me_freq(all_freqs[2]->step_config[step].freq_step,
+			all_freqs[1]->step_config[step].freq_step,
+			all_freqs[0]->step_config[step].freq_step);
 	first_log = (pm_qos_class << 16) | step;
 
 #ifdef MMDVFS_MMP
@@ -597,7 +601,7 @@ static void update_step(u32 pm_qos_class, s32 src_mux_id)
 	s32 old_max_step;
 
 	if (!mmdvfs_enable || !mmdvfs_autok_enable) {
-		pr_notice("mmdvfs qos is disabled\n");
+		pr_notice("mmdvfs qos is disabled(%d)\n", pm_qos_class);
 		return;
 	}
 
@@ -2000,6 +2004,7 @@ static int __init mmdvfs_pmqos_late_init(void)
 	mmdvfs_qos_force_step(-1);
 	pr_notice("force flip step0 when late_init\n");
 #endif
+	init_me_swpm();
 	return 0;
 }
 
@@ -2093,25 +2098,26 @@ static int print_freq(char *buf, int length,
 	return length;
 }
 
+#define MAX_DUMP (PAGE_SIZE - 1)
 int dump_setting(char *buf, const struct kernel_param *kp)
 {
 	u32 i, l;
 	int length = 0;
 	struct mm_freq_config *mm_freq;
 
-	length += snprintf(buf + length, PAGE_SIZE - length,
+	length += snprintf(buf + length, MAX_DUMP - length,
 		"force_step: %d\n", force_step);
 	for (i = 0; i < ARRAY_SIZE(all_freqs); i++) {
 		mm_freq = all_freqs[i];
-		length += snprintf(buf + length, PAGE_SIZE - length,
+		length += snprintf(buf + length, MAX_DUMP - length,
 			"[%s] step_size: %u current_step:%d (%lluMhz)\n",
 			mm_freq->prop_name, step_size, mm_freq->current_step,
-			mmdvfs_qos_get_freq(mm_freq->pm_qos_class));
+			mmdvfs_qos_get_freq(PM_QOS_DISP_FREQ + i));
 		length = print_freq(buf, length,
 			mm_freq->step_config, mm_freq->current_step);
 		l = mm_freq->limit_config.limit_level;
 		if (l) {
-			length += snprintf(buf + length, PAGE_SIZE - length,
+			length += snprintf(buf + length, MAX_DUMP - length,
 				"-[limit] level=%u value=0x%x\n",
 				mm_freq->limit_config.limit_level,
 				mm_freq->limit_config.limit_value);
@@ -2119,10 +2125,11 @@ int dump_setting(char *buf, const struct kernel_param *kp)
 				mm_freq->limit_config.limit_steps[l-1],
 				mm_freq->current_step);
 		}
-		if (length >= PAGE_SIZE)
+		if (length >= MAX_DUMP)
 			break;
 	}
-	buf[length] = '\0';
+	if (length >= MAX_DUMP)
+		length = MAX_DUMP - 1;
 
 	return length;
 }
@@ -2165,7 +2172,15 @@ MODULE_PARM_DESC(force_step, "force mmdvfs to specified step, -1 for unset");
 
 void mmdvfs_autok_qos_enable(bool enable)
 {
+	pr_notice("%s: step_size=%d current_max_step=%d\n",
+		__func__, step_size, current_max_step);
+	if (!enable && step_size > 0
+		&& current_max_step == STEP_UNREQUEST)
+		mmdvfs_qos_force_step(step_size - 1);
+
 	mmdvfs_autok_enable = enable;
+	if (enable && step_size > 0)
+		mmdvfs_qos_force_step(-1);
 	pr_notice("mmdvfs_autok enabled? %d\n", enable);
 }
 EXPORT_SYMBOL_GPL(mmdvfs_autok_qos_enable);
