@@ -27,15 +27,14 @@
 #include "mdp_cmdq_helper_ext.h"
 #include "mdp_cmdq_record.h"
 #include "mdp_cmdq_device.h"
-#include "mdp_pmqos.h"
 #else
 #include "cmdq_def.h"
 #include "cmdq_mdp_common.h"
 #include "cmdq_driver.h"
 #include "cmdq_record.h"
+#include "cmdq_mdp_pmqos.h"
 #ifndef MDP_META_IN_LEGACY_V2
 #include "cmdq_helper_ext.h"
-#include "cmdq_mdp_pmqos.h"
 #else
 #include "cmdq_core.h"
 #endif
@@ -45,9 +44,6 @@
 #include "mdp_ioctl_ex.h"
 #include "cmdq_struct.h"
 #include "mdp_m4u.h"
-#include "ion_sec_heap.h"
-
-#define MDP_TASK_PAENDING_TIME_MAX	10000000
 
 /* compatible with cmdq legacy driver */
 #ifndef CMDQ_TRACE_FORCE_BEGIN
@@ -60,13 +56,13 @@
 #ifdef MDP_M4U_TEE_SUPPORT
 static atomic_t m4u_init = ATOMIC_INIT(0);
 #endif
-#if defined(MDP_M4U_MTEE_SEC_CAM_SUPPORT)
-static atomic_t m4u_gz_init_sec_cam = ATOMIC_INIT(0);
+#ifdef MDP_M4U_MTEE_SUPPORT
+static atomic_t m4u_gz_init = ATOMIC_INIT(0);
 #endif
 
 static int mdp_limit_open(struct inode *pInode, struct file *pFile)
 {
-	struct cmdqFileNodeStruct *pNode = NULL;
+	struct cmdqFileNodeStruct *pNode;
 
 	CMDQ_VERBOSE("mdp limit driver open fd=%p begin\n", pFile);
 
@@ -92,10 +88,10 @@ static int mdp_limit_open(struct inode *pInode, struct file *pFile)
 
 static int mdp_limit_release(struct inode *pInode, struct file *pFile)
 {
-	struct cmdqFileNodeStruct *pNode = NULL;
+	struct cmdqFileNodeStruct *pNode;
 	unsigned long flags;
 
-	CMDQ_LOG("mdp limit driver release fd=%p begin\n", pFile);
+	CMDQ_VERBOSE("mdp limit driver release fd=%p begin\n", pFile);
 
 	pNode = (struct cmdqFileNodeStruct *)pFile->private_data;
 
@@ -123,7 +119,7 @@ static int mdp_limit_release(struct inode *pInode, struct file *pFile)
 
 	cmdq_free_write_addr_by_node(CMDQ_CLT_MDP, pFile);
 
-	CMDQ_LOG("CMDQ driver release end\n");
+	CMDQ_VERBOSE("CMDQ driver release end\n");
 
 	return 0;
 }
@@ -140,7 +136,6 @@ struct mdp_job_mapping {
 	int fds[MAX_HANDLE_NUM];
 	u32 mvas[MAX_HANDLE_NUM];
 	u32 handle_count;
-	void *node;
 };
 static DEFINE_MUTEX(mdp_job_mapping_list_mutex);
 
@@ -195,8 +190,8 @@ static s32 mdp_process_read_request(struct mdp_read_readback *req_user)
 	u32 *ids = NULL;
 	u32 *addrs = NULL;
 	u32 *values = NULL;
-	void *ids_user = NULL;
-	void *values_user = NULL;
+	void *ids_user;
+	void *values_user;
 	s32 status = -EINVAL;
 	u32 count, i;
 
@@ -262,7 +257,7 @@ static s32 mdp_process_read_request(struct mdp_read_readback *req_user)
 		CMDQ_SYSTRACE_BEGIN("%s_copy_to_user_%u\n", __func__, count);
 
 		cmdqCoreReadWriteAddressBatch(addrs, count, values);
-		cmdq_driver_dump_readback(ids, addrs, count, values);
+		cmdq_driver_dump_readback(addrs, count, values);
 
 		/* copy value to user */
 		if (copy_to_user(values_user, values, count * sizeof(u32))) {
@@ -284,12 +279,15 @@ static s32 mdp_process_read_request(struct mdp_read_readback *req_user)
 static unsigned long translate_fd(struct op_meta *meta,
 				struct mdp_job_mapping *mapping_job)
 {
-	struct ion_handle *ion_h = NULL;
+	struct ion_handle *ion_h;
 	unsigned long mva = 0;
 	u32 i;
 	u32 port = cmdq_mdp_get_hw_port(meta->engine);
 
 	if (!port)
+		return 0;
+
+	if (meta->fd_offset >= U32_MAX)
 		return 0;
 
 	for (i = 0; i < mapping_job->handle_count; i++)
@@ -319,9 +317,6 @@ static unsigned long translate_fd(struct op_meta *meta,
 	} else {
 		mva = mapping_job->mvas[i];
 	}
-
-	if (meta->fd_offset >= U32_MAX)
-		return 0;
 
 	mva += meta->fd_offset;
 
@@ -453,7 +448,7 @@ static s32 translate_user_job(struct mdp_submit *user_job,
 {
 	struct op_meta *metas;
 	s32 status = 0;
-	u32 i, copy_size, copy_count, remain_count, slot_id, j;
+	u32 i, copy_size, copy_count, remain_count, slot_id = -1, j;
 	void *cur_src = CMDQ_U32_PTR(user_job->metas);
 	const u32 meta_count_in_page = PAGE_SIZE / sizeof(struct op_meta);
 
@@ -491,7 +486,7 @@ static s32 translate_user_job(struct mdp_submit *user_job,
 				break;
 			}
 			mutex_lock(&rb_slot_list_mutex);
-			if (metas[i].op == CMDQ_MOP_READ || metas[i].op == CMDQ_MOP_READBACK) {
+			if (metas[i].op == CMDQ_MOP_READ) {
 				slot_id = metas[i].readback_id >> SLOT_ID_SHIFT;
 				if (unlikely(slot_id >= MAX_RB_SLOT_NUM)) {
 					mutex_unlock(&rb_slot_list_mutex);
@@ -547,6 +542,10 @@ static s32 cmdq_mdp_handle_setup(struct mdp_submit *user_job,
 	if (user_job->prop_size && user_job->prop_addr &&
 		user_job->prop_size < CMDQ_MAX_USER_PROP_SIZE) {
 		handle->prop_addr = kzalloc(iprop_size, GFP_KERNEL);
+		if (!handle->prop_addr) {
+			CMDQ_ERR("Can't allocate memory for cmdq mdp handle\n");
+			return -ENOMEM;
+		}
 		handle->prop_size = iprop_size;
 		if (copy_from_user(handle->prop_addr,
 				CMDQ_U32_PTR(user_job->prop_addr),
@@ -563,47 +562,6 @@ static s32 cmdq_mdp_handle_setup(struct mdp_submit *user_job,
 	handle->priority = user_job->priority;
 #endif
 	return 0;
-}
-
-static s32 mdp_init_secure_id(struct cmdqRecStruct *handle)
-{
-#ifdef CMDQ_SECURE_PATH_SUPPORT
-	u32 i;
-	uint32_t trustmem_type = 0;
-	int sec = 0;
-	int iommu_sec_id = 0;
-	ion_phys_addr_t sec_handle;
-	struct cmdqSecAddrMetadataStruct *secMetadatas = NULL;
-
-	if (!handle->secData.is_secure)
-		return 0;
-	secMetadatas = (struct cmdqSecAddrMetadataStruct *)handle->secData.addrMetadatas;
-
-	for (i = 0; i < handle->secData.addrMetadataCount; i++) {
-		secMetadatas[i].useSecIdinMeta = 1;
-		if (secMetadatas[i].ionFd <= 0) {
-			secMetadatas[i].sec_id = 0;
-			continue;
-		}
-
-		trustmem_type = ion_fd2sec_type(secMetadatas[i].ionFd, &sec,
-			&iommu_sec_id, &sec_handle);
-		secMetadatas[i].baseHandle = (uint64_t)sec_handle;
-#ifdef CONFIG_MTK_CMDQ_MBOX_EXT
-		secMetadatas[i].sec_id = iommu_sec_id;
-#else
-		secMetadatas[i].sec_id = trustmem_type;
-#endif
-		CMDQ_MSG("%s,port:%d,ionFd:%d,sec_id:%d,sec_handle:0x%#llx",
-				__func__, secMetadatas[i].port,
-				secMetadatas[i].ionFd,
-				secMetadatas[i].sec_id,
-				secMetadatas[i].baseHandle);
-	}
-	return 1;
-#else
-	return 0;
-#endif
 }
 
 static int mdp_implement_read_v1(struct mdp_submit *user_job,
@@ -649,33 +607,18 @@ static int mdp_implement_read_v1(struct mdp_submit *user_job,
 	/* insert commands to read back regs into slot */
 	for (i = 0; i < count; i++) {
 		reg_addr = cmdq_mdp_get_hw_reg(hw_metas[i].engine,
-			hw_metas[i].offset);
-		if (unlikely(!reg_addr)) {
-			CMDQ_ERR("%s read:%d engine:%d offset:%#x addr:%#x\n",
-				__func__, i, hw_metas[i].engine,
-				hw_metas[i].offset, reg_addr);
-			continue;
-		}
-		CMDQ_MSG("%s read:%d engine:%d offset:%#x addr:%#x\n",
+						hw_metas[i].offset);
+		CMDQ_MSG("%s: read[%d] engine[%d], offset[%x], addr[%x]\n",
 			__func__, i, hw_metas[i].engine,
 			hw_metas[i].offset, reg_addr);
 		cmdq_op_read_reg_to_mem_ex(handle, cmd_buf,
-			handle->reg_values_pa, i, reg_addr);
+				handle->reg_values_pa, i, reg_addr);
 	}
 
 	kfree(hw_metas);
 	return status;
 }
 
-#ifdef MDP_CHECK_IN_TUI
-extern bool hal_in_tui(void);
-#else
-static bool hal_in_tui(void)
-{
-	return false;
-}
-#endif
- 
 #define CMDQ_MAX_META_COUNT 0x100000
 
 s32 mdp_ioctl_async_exec(struct file *pf, unsigned long param)
@@ -731,7 +674,6 @@ s32 mdp_ioctl_async_exec(struct file *pf, unsigned long param)
 		goto done;
 	}
 
-	desc_private.node_private_data = pf->private_data;
 	status = cmdq_mdp_handle_setup(&user_job, &desc_private, handle);
 	if (status < 0) {
 		CMDQ_ERR("%s setup fail:%d\n", __func__, status);
@@ -747,25 +689,13 @@ s32 mdp_ioctl_async_exec(struct file *pf, unsigned long param)
 		CMDQ_LOG("[SEC] m4u_sec_init is called\n");
 	}
 #endif
-#ifdef MDP_M4U_MTEE_SEC_CAM_SUPPORT
-	if (atomic_cmpxchg(&m4u_gz_init_sec_cam, 0, 1) == 0) {
+#ifdef MDP_M4U_MTEE_SUPPORT
+	if (atomic_cmpxchg(&m4u_gz_init, 0, 1) == 0) {
 		// 0: SEC_ID_SEC_CAM
 		m4u_gz_sec_init(0);
-		CMDQ_LOG("[SEC] m4u_gz_sec_init SEC_ID_SEC_CAM is called\n");
+		CMDQ_LOG("[SEC] m4u_gz_sec_init is called\n");
 	}
 #endif
-
-    /* Check if current is TUI session, if yes, return error directly */
-	if (!user_job.secData.is_secure && hal_in_tui()) {
-		CMDQ_ERR("%s normal task conflict with TUI", __func__);
-		cmdq_task_destroy(handle);
-		kfree(mapping_job);
-		kfree(cmd_buf.va_base);
-		status = -EFAULT;
-		goto done;
-	} else {
-		CMDQ_LOG("%s normal task", __func__);
-	}
 
 	/* setup secure data */
 	status = cmdq_mdp_handle_sec_setup(&user_job.secData, handle);
@@ -776,8 +706,6 @@ s32 mdp_ioctl_async_exec(struct file *pf, unsigned long param)
 		kfree(cmd_buf.va_base);
 		goto done;
 	}
-
-	mdp_init_secure_id(handle);
 
 	/* Make command from user job */
 	CMDQ_TRACE_FORCE_BEGIN("mdp_translate_user_job\n");
@@ -835,7 +763,6 @@ s32 mdp_ioctl_async_exec(struct file *pf, unsigned long param)
 	user_job.job_id = job_mapping_idx;
 	job_mapping_idx++;
 	mapping_job->job = handle;
-	mapping_job->node = pf->private_data;
 	list_add_tail(&mapping_job->list_entry, &job_mapping_list);
 	mutex_unlock(&mdp_job_mapping_list_mutex);
 
@@ -850,7 +777,7 @@ done:
 
 	exec_cost = div_u64(sched_clock() - exec_cost, 1000);
 	if (exec_cost > 3000)
-		CMDQ_LOG("[warn]%s job:%u cost translate:%lluus exec:%lluus\n",
+		CMDQ_ERR("%s job:%u cost translate:%lluus exec:%lluus\n",
 			__func__, user_job.meta_count, trans_cost, exec_cost);
 	else
 		CMDQ_MSG("%s job:%u cost translate:%lluus exec:%lluus\n",
@@ -858,32 +785,6 @@ done:
 
 	return status;
 }
-
-#ifdef CONFIG_MTK_CMDQ_MBOX_EXT
-void mdp_check_pending_task(struct mdp_job_mapping *mapping_job)
-{
-	struct cmdqRecStruct *handle = mapping_job->job;
-	u64 cost = div_u64(sched_clock() - handle->submit, 1000);
-	u32 i;
-
-	if (cost <= MDP_TASK_PAENDING_TIME_MAX)
-		return;
-
-	CMDQ_ERR(
-		"%s waiting task cost time:%lluus submit:%llu enging:%#llx caller:%llu-%s\n",
-		__func__,
-		cost, handle->submit, handle->engineFlag,
-		(u64)handle->caller_pid, handle->caller_name);
-
-	/* call core to wait and release task in work queue */
-	cmdq_pkt_auto_release_task(handle, true);
-
-	list_del(&mapping_job->list_entry);
-	for (i = 0; i < mapping_job->handle_count; i++)
-		mdp_ion_free_handle(mapping_job->handles[i]);
-	kfree(mapping_job);
-}
-#endif
 
 s32 mdp_ioctl_async_wait(unsigned long param)
 {
@@ -913,10 +814,6 @@ s32 mdp_ioctl_async_wait(unsigned long param)
 			list_del(&mapping_job->list_entry);
 			break;
 		}
-
-#ifdef CONFIG_MTK_CMDQ_MBOX_EXT
-		mdp_check_pending_task(mapping_job);
-#endif
 	}
 	mutex_unlock(&mdp_job_mapping_list_mutex);
 
@@ -1166,12 +1063,6 @@ s32 mdp_ioctl_simulate(unsigned long param)
 		goto done;
 	}
 
-	if (user_job.command_size > CMDQ_MAX_SIMULATE_COMMAND_SIZE) {
-		CMDQ_ERR("%s simulate command is too much\n", __func__);
-		status = -EFAULT;
-		goto done;
-	}
-
 	submit.metas = user_job.metas;
 	submit.meta_count = user_job.meta_count;
 
@@ -1185,6 +1076,13 @@ s32 mdp_ioctl_simulate(unsigned long param)
 	if (!result_buffer) {
 		CMDQ_ERR("%s unable to alloc necessary cmd buffer\n", __func__);
 		status = -ENOMEM;
+		goto done;
+	}
+
+	if (!submit.meta_count ||
+		submit.meta_count > CMDQ_MAX_META_COUNT) {
+		CMDQ_ERR("invalid meta count:%u \n", submit.meta_count);
+		status = -EINVAL;
 		goto done;
 	}
 
@@ -1233,8 +1131,7 @@ s32 mdp_ioctl_simulate(unsigned long param)
 	}
 	CMDQ_LOG("simulate instruction size:%u\n", result_size);
 
-	if (!user_job.commands ||
-		copy_to_user((void *)(unsigned long)user_job.commands,
+	if (copy_to_user((void *)(unsigned long)user_job.commands,
 		result_buffer, result_size)) {
 		CMDQ_ERR("%s fail to copy instructions to user\n", __func__);
 		status = -EINVAL;
@@ -1262,34 +1159,10 @@ done:
 }
 #endif
 
-void mdp_ioctl_free_job_by_node(void *node)
-{
-	uint32_t i;
-	struct mdp_job_mapping *mapping_job = NULL, *tmp = NULL;
-
-	/* verify job handle */
-	mutex_lock(&mdp_job_mapping_list_mutex);
-	list_for_each_entry_safe(mapping_job, tmp, &job_mapping_list,
-		list_entry) {
-		if (mapping_job->node != node)
-			continue;
-
-		CMDQ_LOG("[warn] %s job task handle %p\n",
-			__func__, mapping_job->job);
-
-		list_del(&mapping_job->list_entry);
-		for (i = 0; i < mapping_job->handle_count; i++)
-			mdp_ion_free_handle(mapping_job->handles[i]);
-		kfree(mapping_job);
-	}
-	mutex_unlock(&mdp_job_mapping_list_mutex);
-}
-
 void mdp_ioctl_free_readback_slots_by_node(void *fp)
 {
 	u32 i, free_slot_group, free_slot;
 	dma_addr_t paStart = 0;
-	u32 count = 0;
 
 	CMDQ_MSG("%s, node:%p\n", __func__, fp);
 
@@ -1307,15 +1180,13 @@ void mdp_ioctl_free_readback_slots_by_node(void *fp)
 		rb_slot[i].count = 0;
 		rb_slot[i].pa_start = 0;
 		rb_slot[i].fp = NULL;
-		CMDQ_MSG("%s free %pa in %u alloc slot[%d] %#llx, %#llx\n",
-			__func__, &paStart, i, free_slot_group,
+		CMDQ_MSG("%s free 0x%pa in %d\n", __func__, &paStart, i);
+		CMDQ_MSG("%s alloc slot[%d] %#llx, %#llx\n", __func__,
+			free_slot_group,
 			alloc_slot[free_slot_group], alloc_slot_group);
 		cmdq_free_write_addr(paStart, CMDQ_CLT_MDP);
-		count++;
 	}
 	mutex_unlock(&rb_slot_list_mutex);
-
-	CMDQ_LOG("%s free %u slot group by node %p\n", __func__, count, fp);
 }
 
 static long mdp_limit_ioctl(struct file *pf, unsigned int code,
