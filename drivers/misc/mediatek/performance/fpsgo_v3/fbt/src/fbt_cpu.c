@@ -1907,7 +1907,7 @@ static unsigned int fbt_get_max_userlimit_freq(void)
 
 			for (opp = 0; opp < NR_FREQ_CPU; opp++)
 				if (policy->max ==
-					mt_cpufreq_get_freq_by_idx(i, opp)) {
+					perfmgr_cpufreq_get_freq_by_idx(i, opp)) {
 					clus_max_idx[i] = opp;
 					break;
 				}
@@ -3081,7 +3081,7 @@ static void fbt_update_pwd_tbl(void)
 			unsigned int temp;
 
 			cpu_dvfs[cluster].power[opp] =
-				mt_cpufreq_get_freq_by_idx(cluster, opp);
+				perfmgr_cpufreq_get_freq_by_idx(cluster, opp);
 
 #ifdef CONFIG_NONLINEAR_FREQ_CTL
 			cap = core_energy->cap_states[

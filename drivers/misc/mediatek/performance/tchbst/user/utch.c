@@ -60,7 +60,7 @@ void switch_init_opp(int boost_opp)
 	touch_boost_opp = boost_opp;
 	for (i = 0; i < perfmgr_clusters; i++)
 		target_freq[i].min =
-			mt_cpufreq_get_freq_by_idx(i, touch_boost_opp);
+			perfmgr_cpufreq_get_freq_by_idx(i, touch_boost_opp);
 }
 
 void switch_cluster_opp(int id, int boost_opp)
@@ -73,9 +73,9 @@ void switch_cluster_opp(int id, int boost_opp)
 	if (boost_opp == -2) /* don't boost */
 		target_freq[id].min = -1;
 	else if (boost_opp == -1) /* use touch_boost_opp */
-		target_freq[id].min = mt_cpufreq_get_freq_by_idx(id, touch_boost_opp);
+		target_freq[id].min = perfmgr_cpufreq_get_freq_by_idx(id, touch_boost_opp);
 	else /* use boost_opp */
-		target_freq[id].min = mt_cpufreq_get_freq_by_idx(id, boost_opp);
+		target_freq[id].min = perfmgr_cpufreq_get_freq_by_idx(id, boost_opp);
 }
 
 void switch_init_duration(int duration)
@@ -369,7 +369,7 @@ int init_utch(struct proc_dir_entry *parent)
 
 	for (i = 0; i < perfmgr_clusters; i++) {
 		target_freq[i].min =
-			mt_cpufreq_get_freq_by_idx(i, touch_boost_opp);
+			perfmgr_cpufreq_get_freq_by_idx(i, touch_boost_opp);
 		target_freq[i].max = reset_freq[i].min = reset_freq[i].max = -1;
 		cluster_opp[i] = -1; /* depend on touch_boost_opp */
 	}

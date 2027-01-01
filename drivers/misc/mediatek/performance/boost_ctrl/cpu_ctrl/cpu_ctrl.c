@@ -43,7 +43,6 @@ static int log_enable;
 static unsigned long *policy_mask;
 static int num_cpu;
 static int *cpu_isolation[CPU_ISO_MAX_KIR];
-static int perfserv_isolation_cpu;
 
 #ifdef CONFIG_MTK_CPU_CTRL_CFP
 static int cfp_init_ret;
@@ -246,6 +245,9 @@ int perfmgr_common_userlimit_cpu_freq(unsigned int cluster_num, struct ppm_limit
 	struct cpufreq_policy **policy;
 	struct cpumask *cpus_mask;
 
+	if (!final_freq)
+		return -1;
+
 	policy = kcalloc(perfmgr_clusters,
 		sizeof(struct cpufreq_policy *), GFP_KERNEL);
 	cpus_mask = kcalloc(1, sizeof(struct cpumask), GFP_KERNEL);
@@ -259,6 +261,10 @@ int perfmgr_common_userlimit_cpu_freq(unsigned int cluster_num, struct ppm_limit
 		arch_get_cluster_cpus(cpus_mask, i);
 		policy[i] = cpufreq_cpu_get(
 			cpumask_first(cpus_mask));
+		if (!policy[i]) {
+			retval = -ENOMEM;
+			goto free;
+		}
 
 		if (final_freq[i].min == -1)
 			policy[i]->user_policy.min =
@@ -285,6 +291,18 @@ free:
 	return retval;
 }
 EXPORT_SYMBOL(perfmgr_common_userlimit_cpu_freq);
+
+#define MAX_NR_FREQ 16
+
+unsigned int perfmgr_cpufreq_get_freq_by_idx(int id, int idx)
+{
+	bool rev = (mt_cpufreq_get_freq_by_idx(id, MAX_NR_FREQ - 1) >
+		mt_cpufreq_get_freq_by_idx(id, 0)) ? true : false;
+
+	return mt_cpufreq_get_freq_by_idx(id,
+		rev ? MAX_NR_FREQ - 1 - idx : idx);
+}
+EXPORT_SYMBOL(perfmgr_cpufreq_get_freq_by_idx);
 
 int update_isolation_cpu(int kicker, int enable, int cpu)
 {
@@ -366,7 +384,6 @@ static int perfmgr_perfserv_freq_proc_show(struct seq_file *m, void *v)
 	return 0;
 }
 /***************************************/
-#define MAX_NR_FREQ 16
 static ssize_t perfmgr_boot_freq_proc_write(struct file *filp,
 		const char __user *ubuf, size_t cnt, loff_t *pos)
 {
@@ -470,41 +487,10 @@ static int perfmgr_perfmgr_log_proc_show(struct seq_file *m, void *v)
 }
 
 /*******************************************/
-static ssize_t perfmgr_perfserv_iso_cpu_proc_write(struct file *filp,
-		const char __user *ubuf, size_t cnt, loff_t *pos)
-{
-	int i, data = 0;
-
-	int rv = check_proc_write(&data, ubuf, cnt);
-
-	if (rv != 0)
-		return rv;
-
-	perfserv_isolation_cpu = data;
-
-	for (i = 0; i < num_cpu; i++) {
-		if ((perfserv_isolation_cpu & (1 << i)) > 0)
-			update_isolation_cpu(CPU_ISO_KIR_PERF, 1, i);
-		else
-			update_isolation_cpu(CPU_ISO_KIR_PERF, -1, i);
-	}
-
-	return cnt;
-}
-
-static int perfmgr_perfserv_iso_cpu_proc_show(struct seq_file *m, void *v)
-{
-	if (m)
-		seq_printf(m, "0x%x\n", perfserv_isolation_cpu);
-	return 0;
-}
-
-
 PROC_FOPS_RW(perfserv_freq);
 PROC_FOPS_RW(boot_freq);
 PROC_FOPS_RO(current_freq);
 PROC_FOPS_RW(perfmgr_log);
-PROC_FOPS_RW(perfserv_iso_cpu);
 
 /************************************************/
 int cpu_ctrl_init(struct proc_dir_entry *parent)
@@ -522,7 +508,6 @@ int cpu_ctrl_init(struct proc_dir_entry *parent)
 		PROC_ENTRY(boot_freq),
 		PROC_ENTRY(current_freq),
 		PROC_ENTRY(perfmgr_log),
-		PROC_ENTRY(perfserv_iso_cpu),
 	};
 	mutex_init(&boost_freq);
 
@@ -579,7 +564,6 @@ int cpu_ctrl_init(struct proc_dir_entry *parent)
 			cpu_isolation[i][j] = -1;
 	}
 
-	perfserv_isolation_cpu = 0;
 
 out:
 	return ret;

@@ -169,7 +169,7 @@ static void rsu_cpu_update_pwd_tbl(void)
 	for (cluster = 0; cluster < nr_cpuclusters; cluster++) {
 		for (opp = 0; opp < NR_FREQ_CPU; opp++) {
 			cpucluster_info[cluster].power[opp] =
-				mt_cpufreq_get_freq_by_idx(cluster, opp);
+				perfmgr_cpufreq_get_freq_by_idx(cluster, opp);
 
 			arch_get_cluster_cpus(&cluster_cpus, cluster);
 			for_each_cpu(cpu, &cluster_cpus) {
@@ -243,7 +243,7 @@ static int rsu_get_cpu_usage(__u32 pid)
 
 			for (opp = 0; opp < NR_FREQ_CPU; opp++)
 				if (policy->max ==
-					mt_cpufreq_get_freq_by_idx(i, opp)) {
+					perfmgr_cpufreq_get_freq_by_idx(i, opp)) {
 					clus_max_idx = opp;
 					break;
 				}

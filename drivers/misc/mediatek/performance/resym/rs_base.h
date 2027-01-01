@@ -20,6 +20,7 @@
 #include <linux/kobject.h>
 
 extern unsigned int mt_cpufreq_get_freq_by_idx(int id, int idx);
+extern unsigned int perfmgr_cpufreq_get_freq_by_idx(int id, int idx);
 
 #define RS_CONTAINER_OF(ptr, type, member) \
 	((type *)(((char *)ptr) - offsetof(type, member)))

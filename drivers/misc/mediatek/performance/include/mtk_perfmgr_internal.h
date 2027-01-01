@@ -74,5 +74,6 @@ extern void perfmgr_trace_printk(char *module, char *string);
 extern void perfmgr_trace_log(char *module, const char *fmt, ...);
 extern int perfmgr_common_userlimit_cpu_freq(unsigned int cluster_num,
 					struct ppm_limit_data *final_freq);
+extern unsigned int perfmgr_cpufreq_get_freq_by_idx(int id, int idx);
 
 #endif /* _MTK_PERFMGR_INTERNAL_H */
