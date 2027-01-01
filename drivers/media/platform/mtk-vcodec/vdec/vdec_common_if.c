@@ -69,9 +69,9 @@ static void get_crop_info(struct vdec_inst *inst, struct v4l2_crop *cr)
 	if (inst->vsi == NULL)
 		return;
 
-	cr->c.left      = inst->vsi->crop.left;
-	cr->c.top       = inst->vsi->crop.top;
-	cr->c.width     = inst->vsi->crop.width;
+	cr->c.left = inst->vsi->crop.left;
+	cr->c.top = inst->vsi->crop.top;
+	cr->c.width = inst->vsi->crop.width;
 	cr->c.height    = inst->vsi->crop.height;
 	mtk_vcodec_debug(inst, "l=%d, t=%d, w=%d, h=%d",
 		cr->c.left, cr->c.top, cr->c.width, cr->c.height);
@@ -297,7 +297,7 @@ static int vdec_decode(unsigned long h_vdec, struct mtk_vcodec_mem *bs,
 	/*ack timeout means vpud has crashed*/
 	if (ret == -EIO) {
 		mtk_vcodec_err(inst, "- IPI msg ack timeout  -");
-		*src_chg = VDEC_HW_NOT_SUPPORT;
+		*src_chg = *src_chg | VDEC_HW_NOT_SUPPORT;
 	}
 
 	if (bs->dmabuf != NULL)

@@ -378,7 +378,7 @@ void gpio_dump_regs_range(int start, int end)
 	int pull_val;
 
 	if (!pctl_alt) {
-		pr_debug("[gpio_dump_regs]error: pinctrl does not exist\n");
+		pr_err("[gpio_dump_regs]error: pinctrl does not exist\n");
 		return;
 	}
 
@@ -425,7 +425,6 @@ static ssize_t mtk_gpio_store_pin(struct device *dev,
 	int val_set;
 	struct mtk_pinctrl *pctl = dev_get_drvdata(dev);
 	struct pinctrl_dev *pctldev = pctl->pctl_dev;
-
 	if (!strncmp(buf, "mode", 4) &&
 		(sscanf(buf+4, "%d %d", &pin, &val) == 2)) {
 		val_set = mtk_pmx_set_mode(pctldev, pin, val);

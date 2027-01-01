@@ -39,10 +39,12 @@
 #include "../pinconf.h"
 #include "../pinctrl-utils.h"
 #include "pinctrl-mtk-common.h"
+
 #if defined(CONFIG_PINCTRL_MTK_ALTERNATIVE)
 #include "pinctrl-mtk-common_debug.h"
 struct mtk_pinctrl *pctl_alt;
 #endif
+
 #define MAX_GPIO_MODE_PER_REG 5
 #define GPIO_MODE_BITS        3
 #define GPIO_MODE_PREFIX "GPIO"
@@ -82,11 +84,7 @@ int mtk_pinctrl_set_gpio_value(struct mtk_pinctrl *pctl, int pin,
 		reg_set_addr = spec_pin_info->offset + port_align;
 		reg_rst_addr = spec_pin_info->offset + (port_align << 1);
 		reg_bit = BIT(spec_pin_info->bit);
-#ifndef CONFIG_ARCH_MEDIATEK/* For phone */
-		regmap = pctl->regmap[spec_pin_info->ip_num];
-#else/* For Tablet */
 		regmap = pctl->regmap1;
-#endif
 		reg_value = value << spec_pin_info->bit;
 		bit_width = spec_pin_info->width;
 		mask = (BIT(bit_width) - 1) << spec_pin_info->bit;
@@ -111,11 +109,7 @@ int mtk_pinctrl_update_gpio_value(struct mtk_pinctrl *pctl, int pin,
 
 	if (spec_update_pin != NULL) {
 		reg_update_addr = spec_update_pin->offset;
-#ifndef CONFIG_ARCH_MEDIATEK/* For phone */
-		regmap = pctl->regmap[spec_update_pin->ip_num];
-#else/* For Tablet */
 		regmap = pctl->regmap1;
-#endif
 		reg_value = value << spec_update_pin->bit;
 		bit_width = spec_update_pin->width;
 		mask = (BIT(bit_width) - 1) << spec_update_pin->bit;
@@ -131,7 +125,7 @@ int mtk_pinctrl_update_gpio_value(struct mtk_pinctrl *pctl, int pin,
 int mtk_pinctrl_get_gpio_value(struct mtk_pinctrl *pctl,
 	int pin, int size, const struct mtk_pin_info pin_info[])
 {
-	unsigned int reg_value, reg_get_addr;
+	unsigned int reg_value = 0, reg_get_addr;
 	const struct mtk_pin_info *spec_pin_info;
 	struct regmap *regmap;
 	unsigned char bit_width, reg_bit;
@@ -142,11 +136,7 @@ int mtk_pinctrl_get_gpio_value(struct mtk_pinctrl *pctl,
 		reg_get_addr = spec_pin_info->offset;
 		bit_width = spec_pin_info->width;
 		reg_bit = spec_pin_info->bit;
-#ifndef CONFIG_ARCH_MEDIATEK/* For phone */
-		regmap = pctl->regmap[spec_pin_info->ip_num];
-#else/* For Tablet */
 		regmap = pctl->regmap1;
-#endif
 		regmap_read(regmap, reg_get_addr, &reg_value);
 		return ((reg_value >> reg_bit) & (BIT(bit_width) - 1));
 	} else {
@@ -411,7 +401,7 @@ int mtk_pctrl_spec_pull_set_samereg(struct mtk_pinctrl *pctl,
 		reg_pupd = reg_set;
 
 	if (spec_pupd_pin->ip_num != 0)
-		regmap = pctl->regmap[spec_pupd_pin->ip_num];
+		regmap = pctl->regmap1;
 	bit_pupd = BIT(spec_pupd_pin->pupd_bit);
 	regmap_write(regmap, reg_pupd, bit_pupd);
 
@@ -511,6 +501,13 @@ static int mtk_pconf_set_pull_select(struct mtk_pinctrl *pctl,
 			pctl->devdata->n_pin_pullsel,
 			pctl->devdata->pin_pullsel_grps);
 		return 0;
+	}
+
+	/* For generic pull config, default arg value should be 0 or 1. */
+	if (arg != 0 && arg != 1) {
+		dev_err(pctl->dev, "invalid pull-up argument %d on pin %d .\n",
+			arg, pin);
+		return -EINVAL;
 	}
 
 	bit = BIT(pin & pctl->devdata->port_mask);
@@ -1933,11 +1930,11 @@ int mtk_pctrl_init(struct platform_device *pdev,
 
 #if defined(CONFIG_PINCTRL_MTK_ALTERNATIVE)
 	if (mtk_gpio_create_attr(&pdev->dev))
-		pr_debug("[pinctrl]mtk_gpio create attribute error\n");
+		pr_warn("[pinctrl]mtk_gpio create attribute error\n");
 #endif
 
 	if (!of_property_read_bool(np, "interrupt-controller")) {
-		pr_debug("[pinctrl]init:interrupt-controller node no found\n");
+		pr_warn("[pinctrl]init:interrupt-controller node no found\n");
 		return 0;
 	}
 

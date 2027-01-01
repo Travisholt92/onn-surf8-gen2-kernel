@@ -98,6 +98,7 @@
 #ifdef MTK_FB_MMDVFS_SUPPORT
 #include <linux/pm_qos.h>
 #endif
+#include <linux/fb.h>
 
 #define MMSYS_CLK_LOW (0)
 #define MMSYS_CLK_HIGH (1)
@@ -162,7 +163,11 @@ struct pm_qos_request primary_display_mm_freq_request;
 static int decouple_mirror_update_rdma_config_thread(void *data);
 static int decouple_trigger_worker_thread(void *data);
 
-unsigned int free_fb_buf;
+#ifdef FREE_FB_BUFFER
+bool is_fb_freed;
+struct rw_semaphore fb_free_lock;
+#endif
+
 struct task_struct *primary_display_frame_update_task;
 wait_queue_head_t primary_display_frame_update_wq;
 atomic_t primary_display_frame_update_event = ATOMIC_INIT(0);
@@ -180,6 +185,7 @@ DECLARE_WAIT_QUEUE_HEAD(decouple_update_rdma_wq);
 atomic_t decouple_trigger_event = ATOMIC_INIT(0);
 DECLARE_WAIT_QUEUE_HEAD(decouple_trigger_wq);
 wait_queue_head_t primary_display_present_fence_wq;
+static bool pf_thread_init;
 atomic_t primary_display_pt_fence_update_event = ATOMIC_INIT(0);
 static unsigned int _need_lfr_check(void);
 struct Layer_draw_info *draw;
@@ -251,9 +257,8 @@ void _primary_path_unlock(const char *caller)
 	mutex_time_end = sched_clock();
 	mutex_time_period = mutex_time_end - mutex_time_start;
 	if (mutex_time_period > 300000000) {
-		DISPCHECK("mutex_release_timeout1 <%lld ns>\n",
+		DISPWARN("mutex_release_timeout1 <%lld ns>\n",
 			mutex_time_period);
-		/*dump_stack();*/
 	}
 
 	disp_sw_mutex_unlock(&(pgc->lock));
@@ -262,9 +267,8 @@ void _primary_path_unlock(const char *caller)
 	mutex_time_period1 = mutex_time_end1 - mutex_time_start;
 	if ((mutex_time_period < 300000000 && mutex_time_period1 > 300000000) ||
 	   (mutex_time_period < 300000000 && mutex_time_period1 < 0)) {
-		DISPCHECK("mutex_release_timeout2 <%lld ns>,<%lld ns>\n",
+		DISPWARN("mutex_release_timeout2 <%lld ns>,<%lld ns>\n",
 			mutex_time_period1, mutex_time_period);
-		/*dump_stack();*/
 	}
 
 	dprec_logger_done(DPREC_LOGGER_PRIMARY_MUTEX, 0, 0);
@@ -2152,12 +2156,6 @@ static int _DL_switch_to_DC_fast(int block)
 
 	_cmdq_flush_config_handle_mira(pgc->cmdq_handle_ovl1to2_config, block);
 	cmdqRecReset(pgc->cmdq_handle_ovl1to2_config);
-
-	/*ALPS04696544 debug for cmdq can not access memory*/
-	DISP_REG_SET(pgc->cmdq_handle_ovl1to2_config,
-		ddp_get_module_va(DISP_MODULE_RSZ0) + DISP_REG_RSZ_OUTPUT_IMAGE,
-		DISP_GetScreenHeight() << 16 | DISP_GetScreenWidth());
-
 	cmdqRecWait(pgc->cmdq_handle_ovl1to2_config, CMDQ_EVENT_DISP_WDMA0_EOF);
 
 	mmprofile_log_ex(ddp_mmp_get_events()->primary_switch_mode,
@@ -2831,6 +2829,8 @@ int _trigger_display_interface(int blocking, void *callback,
 		if (g_to_nonsec == true) {
 			pr_info("[SVP]cmdq sync flush in trigger\n");
 			_cmdq_flush_config_handle(1, callback, userdata);
+			if (primary_display_is_video_mode())
+				primary_display_wakeup_pf_thread();
 			g_to_nonsec = false;
 		} else
 			_cmdq_flush_config_handle(blocking, callback, userdata);
@@ -3111,7 +3111,8 @@ int primary_display_change_lcm_resolution(unsigned int width,
 
 static int _wdma_fence_release_callback(unsigned long userdata)
 {
-	int fence_idx, layer;
+	int fence_idx = 0;
+	int layer = 0;
 
 	layer = disp_sync_get_output_timeline_id();
 
@@ -3130,7 +3131,7 @@ static int _Interface_fence_release_callback(unsigned long userdata)
 
 #ifdef _DEBUG_DITHER_HANG_
 	if (primary_display_is_video_mode()) {
-		unsigned int status;
+		unsigned int status = 0;
 
 		cmdqBackupReadSlot(pgc->dither_status_info, 0, &status);
 		if ((status) != 0x10001) {
@@ -3299,15 +3300,24 @@ static int _ovl_fence_release_callback(unsigned long userdata)
 	unsigned int out_fps = 60;
 	int stable = 0;
 #endif
+#ifdef FREE_FB_BUFFER
+	unsigned int is_config_fb = 0xff;
+#endif
 
 	mmprofile_log_ex(ddp_mmp_get_events()->session_release,
 		MMPROFILE_FLAG_START, 1, userdata);
 
 #ifdef FREE_FB_BUFFER
-	if (free_fb_buf) {
-		/*free the frame buffer after kernel init*/
-		primary_display_free_fb_buf();
-		free_fb_buf = 0;
+	if (down_write_trylock(&fb_free_lock)) {
+		if (!is_fb_freed) {
+			cmdqBackupReadSlot(pgc->ovl_config_fb_cnt, 0, &is_config_fb);
+			if (!is_config_fb) {
+				DISPWARN("free the frame buffer after kernel init");
+				primary_display_free_fb_buf();
+				is_fb_freed = true;
+			}
+		}
+		up_write(&fb_free_lock);
 	}
 #endif
 
@@ -3328,7 +3338,7 @@ static int _ovl_fence_release_callback(unsigned long userdata)
 	/* check last ovl status: should be idle when config */
 	if (primary_display_is_video_mode() &&
 		!primary_display_is_decouple_mode()) {
-		unsigned int status;
+		unsigned int status = 0;
 
 		cmdqBackupReadSlot(pgc->ovl_status_info, 0, &status);
 #ifdef DEBUG_OVL_CONFIG_TIME
@@ -3399,6 +3409,9 @@ static int _ovl_fence_release_callback(unsigned long userdata)
 			MMPROFILE_FLAG_END,
 			!primary_display_is_decouple_mode(), bandwidth);
 #endif
+
+	if (primary_display_is_video_mode())
+		primary_display_wakeup_pf_thread();
 
 	mmprofile_log_ex(ddp_mmp_get_events()->session_release,
 		MMPROFILE_FLAG_END, 1, userdata);
@@ -3606,57 +3619,24 @@ static int _present_fence_release_worker_thread(void *data)
 
 	sched_setscheduler(current, SCHED_RR, &param);
 
-	dpmgr_enable_event(pgc->dpmgr_handle, DISP_PATH_EVENT_IF_VSYNC);
-
 	while (1) {
-		int fence_increment = 0;
-		int timeline_id;
-		struct disp_sync_info *layer_info;
+		int ret = 0;
+		unsigned int pf_idx = 0;
 
 		wait_event_interruptible(primary_display_present_fence_wq,
 			atomic_read(&primary_display_pt_fence_update_event));
-		mmprofile_log_ex(ddp_mmp_get_events()->present_fence_release,
-			MMPROFILE_FLAG_PULSE, 0, 0);
+
 		atomic_set(&primary_display_pt_fence_update_event, 0);
 
-		if (!islcmconnected && !primary_display_is_video_mode()) {
-			DISPCHECK("LCM Not Connected && CMD Mode\n");
-			msleep(20);
-		} else if (disp_helper_get_option(DISP_OPT_ARR_PHASE_1)) {
-			dpmgr_wait_event_timeout(pgc->dpmgr_handle,
-				DISP_PATH_EVENT_FRAME_START, HZ/10);
-		} else {
-			dpmgr_wait_event_timeout(pgc->dpmgr_handle,
-				DISP_PATH_EVENT_IF_VSYNC, HZ/10);
-			mmprofile_log_ex(
-				ddp_mmp_get_events()->present_fence_release,
-				MMPROFILE_FLAG_PULSE, 1, 1);
-		}
-
-		timeline_id = disp_sync_get_present_timeline_id();
-		layer_info = _get_sync_info(primary_session_id, timeline_id);
-		if (layer_info == NULL) {
-			mmprofile_log_ex(
-				ddp_mmp_get_events()->present_fence_release,
-				MMPROFILE_FLAG_PULSE, -1, 0x5a5a5a5a);
-			continue;
-		}
-
 		_primary_path_lock(__func__);
-		fence_increment =
-			gPresentFenceIndex - layer_info->timeline->value;
-		if (fence_increment > 0) {
-			timeline_inc(layer_info->timeline, fence_increment);
-			DISPPR_FENCE("R+/%s%d/L%d/id%d\n",
-				disp_session_mode_spy(primary_session_id),
-				DISP_SESSION_DEV(primary_session_id),
-				timeline_id,
-				gPresentFenceIndex);
-		}
-		mmprofile_log_ex(ddp_mmp_get_events()->present_fence_release,
-				 MMPROFILE_FLAG_PULSE,
-				 gPresentFenceIndex, fence_increment);
+		cmdqBackupReadSlot(pgc->cur_config_fence,
+				disp_sync_get_present_timeline_id(),
+				&pf_idx);
+		ret = mtkfb_release_present_fence(primary_session_id,
+				pf_idx);
 		_primary_path_unlock(__func__);
+		if (ret == -1)
+			continue;
 
 		if (atomic_read(&od_trigger_kick)) {
 			atomic_set(&od_trigger_kick, 0);
@@ -3726,23 +3706,16 @@ unsigned long get_dim_layer_mva_addr(void)
 	static unsigned long dim_layer_mva;
 
 	if (dim_layer_mva == 0) {
-#ifdef FREE_FB_BUFFER
-		/*allocate a new buffer for dim layer*/
-		if (free_fb_buf || pgc->framebuffer_mva == 0) {
-			dim_layer_mva = (unsigned int)init_dim_buffer();
-		} else
-#endif
-		{
-			int frame_buffer_size =
-			ALIGN_TO(DISP_GetScreenWidth(), MTK_FB_ALIGNMENT) *
+#ifndef FREE_FB_BUFFER
+		int frame_buffer_size = ALIGN_TO(DISP_GetScreenWidth(), MTK_FB_ALIGNMENT) *
 			ALIGN_TO(DISP_GetScreenHeight(), MTK_FB_ALIGNMENT) * 4;
-
-			dim_layer_mva = pgc->framebuffer_mva +
-				(DISP_GetPages() - 1) * frame_buffer_size;
-			DISPMSG("init dim layer mva %lu, size %d",
-				dim_layer_mva, frame_buffer_size);
-		}
+		dim_layer_mva = pgc->framebuffer_mva + (DISP_GetPages() - 1) * frame_buffer_size;
+		DISPMSG("init dim layer mva %lu, size %d", dim_layer_mva, frame_buffer_size);
+#else
+		dim_layer_mva = (unsigned int)init_dim_buffer();
+#endif
 	}
+
 	return dim_layer_mva;
 }
 
@@ -3803,7 +3776,6 @@ int primary_display_init(char *lcm_name, unsigned int lcm_fps,
 	DISPCHECK("%s begin lcm=%s, inited=%d\n", __func__,
 		lcm_name, is_lcm_inited);
 
-	pr_err("STAGE: primary_display_init enter lcm=%s\n", lcm_name);
 	dprec_init();
 	dpmgr_init();
 
@@ -3818,7 +3790,10 @@ int primary_display_init(char *lcm_name, unsigned int lcm_fps,
 	init_cmdq_slots(&(pgc->dsi_vfp_line), 1, 0);
 	init_cmdq_slots(&(pgc->night_light_params), 17, 0);
 	init_cmdq_slots(&(pgc->ovl_dummy_info), OVL_NUM, 0);
-
+#ifdef FREE_FB_BUFFER
+	init_cmdq_slots(&(pgc->ovl_config_fb_cnt), 1, 1);
+	init_rwsem(&fb_free_lock);
+#endif
 	/* init night light related variable */
 	mem_config.m_ccorr_config.is_dirty = 1;
 
@@ -3852,17 +3827,14 @@ int primary_display_init(char *lcm_name, unsigned int lcm_fps,
 	_primary_path_lock(__func__);
 
 	/* Part1: LCM */
-	pr_err("STAGE: primary_display_init calling disp_lcm_probe\n");
 	pgc->plcm = disp_lcm_probe(lcm_name, LCM_INTERFACE_NOTDEFINED,
 		is_lcm_inited);
 	if (unlikely(pgc->plcm == NULL)) {
 		DISPDBG("disp_lcm_probe returns null\n");
-		pr_err("STAGE: disp_lcm_probe returned NULL -> display init error\n");
 		ret = DISP_STATUS_ERROR;
 		goto done;
 	} else {
 		DISPCHECK("disp_lcm_probe SUCCESS\n");
-		pr_err("STAGE: disp_lcm_probe SUCCESS\n");
 	}
 
 	lcm_param = disp_lcm_get_params(pgc->plcm);
@@ -4139,6 +4111,7 @@ int primary_display_init(char *lcm_name, unsigned int lcm_fps,
 			kthread_create(_present_fence_release_worker_thread,
 				NULL, "present_fence_worker");
 		wake_up_process(present_fence_release_worker_task);
+		pf_thread_init = true;
 	}
 #endif
 
@@ -4465,52 +4438,38 @@ int primary_display_deinit(void)
 	return 0;
 }
 
+extern void m4u_dma_unmap_region_nocheck(struct device *dev, dma_addr_t addr,
+		size_t size, enum dma_data_direction dir, unsigned long attrs);
 int primary_display_free_fb_buf(void)
 {
-	if (pgc->framebuffer_mva) {
-#ifdef CONFIG_BUILD_ARM_DTB_OVERLAY_IMAGE
-		phys_addr_t pa_start = pgc->framebuffer_mva;
+#ifdef FREE_FB_BUFFER
+	unsigned long va_start = 0;
+	unsigned long va_end = 0;
+	struct fb_info *fbi;
 
-		if (PageHighMem(pfn_to_page(pa_start >> PAGE_SHIFT))) {
-			int i = 0;
-			int npages = PAGE_ALIGN(vramsize)/PAGE_SIZE;
-			struct page **pages =
-				vmalloc(sizeof(struct page *) * npages);
-			phys_addr_t addr;
+	if (!is_fb_freed) {
+		va_start = (unsigned long)__va(pgc->framebuffer_pa);
+		va_end = (unsigned long)__va(pgc->framebuffer_pa +
+					     (unsigned long)vramsize);
 
-			pr_info("free high zone fb\n");
-			for (i = 0; i < npages; i++) {
-				addr = pa_start + (i * PAGE_SIZE);
-				pages[i] = pfn_to_page(addr >> PAGE_SHIFT);
-				/* free_highmem_page only for 32bit kernel */
-				free_highmem_page(pages[i]);
-			}
-			vfree(pages);
-			vunmap((void *)pgc->framebuffer_va);
-		} else
-#endif
-		{
-			unsigned long va_start = pgc->framebuffer_va;
-			unsigned long va_end =
-				pgc->framebuffer_va + (unsigned long)vramsize;
+		free_reserved_area((void *)va_start, (void *)va_end, 0xFF,
+				   "fbmem");
+		m4u_dma_unmap_region_nocheck(&drv_dev->dev,
+				pgc->framebuffer_pa, vramsize, 0, 0);
+		primary_display_set_frame_buffer_address(0, 0, 0);
+		fb_base  = 0x0;
+		vramsize = 0x0;
+		DISPCHECK("reserve_framebuffer_free framebuffer_mva = 0x%lx, size 0x%x\n",
+				pgc->framebuffer_pa, vramsize);
 
-			pr_info("free low zone fb\n");
-			/* it will cause nonzero mapcount page dumped
-			 * if use free_reserved_area to free high zone fb.
-			 */
-			free_reserved_area((void *)va_start, (void *)va_end, -1,
-					"framebuffer");
+		fbi = mtkfb_get_fb_info();
+		if (fbi) {
+			fbi->fix.smem_start = 0;
+			fbi->fix.smem_len = 0;
+			fbi->screen_base = 0;
 		}
-
-		DISPMSG(
-		"reserve_framebuffer_free framebuffer_mva = 0x%lx, size 0x%x\n",
-				pgc->framebuffer_mva, vramsize);
-		pgc->framebuffer_va = 0;
-		pgc->framebuffer_mva = 0;
-		pgc->framebuffer_pa = 0;
-		pr_info("%s done\n", __func__);
 	}
-
+#endif
 	return 0;
 }
 
@@ -4663,6 +4622,9 @@ int primary_suspend_release_fence(void)
 			session, i);
 		mtkfb_release_layer_fence(session, i);
 	}
+
+	/* release present fence */
+	mtkfb_release_present_fence(primary_session_id, gPresentFenceIndex);
 	return 0;
 }
 
@@ -4786,8 +4748,7 @@ int primary_display_suspend(void)
 			primary_display_diagnose();
 			ret = -1;
 		} else if (event_ret < 0) {
-			DISPERR("wait frame done was interrupted %d\n",
-				event_ret);
+			DISPERR("wait frame done was interrupted, event_ret=%d\n", event_ret);
 			ret = -1;
 		}
 	}
@@ -4850,6 +4811,8 @@ int primary_display_suspend(void)
 	if (disp_helper_get_option(DISP_OPT_MET_LOG))
 		set_enterulps(1);
 
+	disp_lcm_suspend_power(pgc->plcm);
+
 #ifdef MTK_FB_MMDVFS_SUPPORT
 	mmprofile_log_ex(ddp_mmp_get_events()->primary_pm_qos,
 			MMPROFILE_FLAG_START,
@@ -4910,6 +4873,17 @@ int primary_display_get_lcm_index(void)
 	index = pgc->plcm->index;
 	DISPDBG("lcm index = %d\n", index);
 	return index;
+}
+
+void primary_backlight_power_off(void)
+{
+	if (pgc->plcm == NULL) {
+		DISPERR("%s lcm handle is null\n", __func__);
+		return;
+	}
+
+	DISPDBG("primary_backlight_power_off enter\n");
+	disp_lcm_set_backlight_power_off(pgc->plcm);
 }
 
 static int check_switch_lcm_mode_for_debug(void)
@@ -4996,6 +4970,8 @@ int primary_display_resume(void)
 		if (dsi_force_config)
 			DSI_ForceConfig(1);
 	}
+
+	disp_lcm_resume_power(pgc->plcm);
 
 	DISPDBG("dpmanager path power on[begin]\n");
 	dpmgr_path_power_on(pgc->dpmgr_handle, CMDQ_DISABLE);
@@ -5402,11 +5378,22 @@ done:
 	return ret;
 }
 
-void primary_display_update_present_fence(unsigned int fence_idx)
+void primary_display_update_present_fence(struct cmdqRecStruct *cmdq_handle,
+	unsigned int fence_idx)
 {
+	cmdqRecBackupUpdateSlot(cmdq_handle,
+		pgc->cur_config_fence,
+		disp_sync_get_present_timeline_id(),
+		fence_idx);
+
 	gPresentFenceIndex = fence_idx;
-	mmprofile_log_ex(ddp_mmp_get_events()->present_fence_set,
-		MMPROFILE_FLAG_PULSE, fence_idx, 1);
+}
+
+void primary_display_wakeup_pf_thread(void)
+{
+	if (!pf_thread_init)
+		return;
+
 	atomic_set(&primary_display_pt_fence_update_event, 1);
 	if (disp_helper_get_option(DISP_OPT_PRESENT_FENCE))
 		wake_up_interruptible(&primary_display_present_fence_wq);
@@ -6355,8 +6342,12 @@ static int _config_ovl_input(struct disp_frame_cfg_t *cfg,
 	struct disp_rect total_dirty_roi = {0, 0, 0, 0};
 	static long long total_ori;
 	static long long total_partial;
-
 	int j, l_num;
+#ifdef FREE_FB_BUFFER
+	int ovl_is_config_fb = 0;
+	int layer_size;
+#endif
+
 #ifdef DEBUG_OVL_CONFIG_TIME
 	cmdqRecBackupRegisterToSlot(cmdq_handle, pgc->ovl_config_time,
 		0, 0x10008028);
@@ -6376,7 +6367,6 @@ static int _config_ovl_input(struct disp_frame_cfg_t *cfg,
 
 	if (disp_rsz_frame_has_rsz_layer(cfg))
 		assign_full_lcm_roi(&total_dirty_roi);
-
 	rsz_in_out_roi(cfg, data_config);
 
 	for (i = 0; i < cfg->input_layer_num; i++) {
@@ -6430,7 +6420,41 @@ static int _config_ovl_input(struct disp_frame_cfg_t *cfg,
 			max_layer_id_configed = layer;
 
 		data_config->ovl_layer_dirty |= (1 << i);
+#ifdef FREE_FB_BUFFER
+		down_read(&fb_free_lock);
+		if (!is_fb_freed && !ovl_is_config_fb) {
+			layer_size = ovl_cfg->src_pitch * ovl_cfg->src_h;
+			if ((unsigned long)pgc->framebuffer_mva < ovl_cfg->addr + layer_size
+					&& ovl_cfg->addr < (unsigned long)pgc->framebuffer_mva + vramsize) {
+				ovl_is_config_fb = 1;
+			}
+			DISPMSG("[%d/%d] ovl_is_config_fb=%d, id=%d/%d, 0x%p/%d, fb=0x%p/%d\n", i, cfg->input_layer_num,
+					ovl_is_config_fb, ovl_cfg->layer, ovl_cfg->layer_en, (void *)ovl_cfg->addr, layer_size,
+					(void *)pgc->framebuffer_mva, (int)vramsize);
+		}
+		up_read(&fb_free_lock);
+#endif
 	}
+#ifdef FREE_FB_BUFFER
+	down_read(&fb_free_lock);
+	if (!is_fb_freed && !ovl_is_config_fb) {
+		DISPWARN("%s trigger to release framebuffer 0x%p.\n", __func__, (void *)pgc->framebuffer_mva);
+		cmdqRecBackupUpdateSlot(cmdq_handle, pgc->ovl_config_fb_cnt, 0, ovl_is_config_fb);
+#if 0
+		{
+			struct OVL_BASIC_STRUCT ovlInfo[4+2/*DISP_HW_MAX_LAYER*/];
+			memset(ovlInfo, 0, sizeof(ovlInfo));
+			ovl_get_info(DISP_MODULE_OVL0, &ovlInfo);
+			ovl_get_info(DISP_MODULE_OVL0_2L, &ovlInfo[4]);
+			for (i = 0; i < 6; i++)
+				DISPMSG("Overlay layer[%d] en=%d, addr=0x%p, %dX%d\n",
+						ovlInfo[i].layer, ovlInfo[i].layer_en, (void *)ovlInfo[i].addr,
+						ovlInfo[i].src_w, ovlInfo[i].src_h);
+		}
+#endif
+	}
+	up_read(&fb_free_lock);
+#endif
 
 	hrt_level = HRT_GET_DVFS_LEVEL(cfg->overlap_layer_num);
 	data_config->overlap_layer_num = hrt_level;
@@ -6526,8 +6550,7 @@ static int _config_ovl_input(struct disp_frame_cfg_t *cfg,
 		cmdqBackupReadSlot(pgc->subtractor_when_free, layer, &last_sub);
 		cur_fence = input_cfg->next_buff_idx;
 
-		if (cur_fence != -1 &&
-			((cur_fence - last_fence) > (last_sub & 0xFFFF)))
+		if (cur_fence != -1 && ((cur_fence - last_fence) > (last_sub & 0xFFFF)))
 			data_config->sbch_enable = 0;
 	}
 
@@ -6907,9 +6930,9 @@ static int primary_frame_cfg_input(struct disp_frame_cfg_t *cfg)
 				&cfg->input_cfg[0]);
 		}
 
-		if (primary_display_get_power_mode_nolock() == FB_SUSPEND)
+		if (primary_display_get_power_mode_nolock() == FB_SUSPEND) {
 			primary_suspend_release_fence();
-
+		}
 		goto done;
 	}
 
@@ -6923,6 +6946,10 @@ static int primary_frame_cfg_input(struct disp_frame_cfg_t *cfg)
 		primary_show_basic_debug_info(cfg);
 
 	_config_ovl_input(cfg, disp_handle, cmdq_handle);
+
+	if (cfg->present_fence_idx != (unsigned int)-1)
+		primary_display_update_present_fence(cmdq_handle,
+			cfg->present_fence_idx);
 
 	/* handle night light in DL, DC separately */
 	if (m_ccorr_config.is_dirty) {
@@ -7072,9 +7099,6 @@ int primary_display_frame_cfg(struct disp_frame_cfg_t *cfg)
 	}
 
 	primary_display_trigger_nolock(0, NULL, 0);
-
-	if (cfg->present_fence_idx != (unsigned int)-1)
-		primary_display_update_present_fence(cfg->present_fence_idx);
 
 	dprec_done(trigger_event, 0, 0);
 
@@ -7471,11 +7495,6 @@ int primary_display_is_sleepd(void)
 	return temp;
 }
 
-/* ------------------------------------------------------------------
- * Stock MT8168 kernel line-alignment placeholder (block C, 5 lines).
- * The stock primary_display.c has 5 more lines before the DISPERR
- * sites below (they shift from 7477 to 7482 to match stock).
- */
 int primary_display_get_width(void)
 {
 	if (pgc->plcm == NULL) {
@@ -7691,8 +7710,7 @@ int primary_display_get_info(struct disp_session_info *info)
 			dispif_info->displayMode = DISP_IF_MODE_VIDEO;
 			dispif_info->isHwVsyncAvailable = 1;
 		}
-                if(lcm_param->dsi.vsync_disable == 1)
-                    dispif_info->isHwVsyncAvailable = 0;
+
 		break;
 	}
 	default:
@@ -7995,6 +8013,301 @@ int _set_backlight_by_cmdq(unsigned int level)
 	return ret;
 }
 
+int write_lcm_lp_by_cmdq(struct LCM_setting_table_V4 *para_tbl,
+		unsigned int size, unsigned char force_update)
+{
+	int ret = 0;
+	UINT32 index = 0;
+	struct cmdqRecStruct *cmdq_handle_backlight = NULL;
+
+	DISPFUNC();
+
+	/* Create backlight read cmdq */
+	ret = cmdqRecCreate(CMDQ_SCENARIO_DISP_ESD_CHECK,
+		&cmdq_handle_backlight);
+	if (ret) {
+		DISPERR("fail to create primary cmdq handle\n");
+		return -1;
+	}
+
+	/* 1.use cmdq to read from lcm */
+	if (primary_display_is_video_mode()) {
+		/* 1.reset */
+		cmdqRecReset(cmdq_handle_backlight);
+
+		/* wait stream eof first */
+		cmdqRecWait(cmdq_handle_backlight,
+			CMDQ_EVENT_MUTEX0_STREAM_EOF);
+
+		/* 2.stop dsi vdo mode */
+		dpmgr_path_build_cmdq(pgc->dpmgr_handle, cmdq_handle_backlight,
+				      CMDQ_STOP_VDO_MODE, 0);
+
+		/* set cabc cmd*/
+		do {
+			ddp_dsi_write_lcm_register_cmdq(DISP_MODULE_DSI0,
+				cmdq_handle_backlight, para_tbl,
+				index, force_update);
+		} while (++index < size);
+
+		/* 4.start dsi vdo mode */
+		dpmgr_path_build_cmdq(pgc->dpmgr_handle, cmdq_handle_backlight,
+				      CMDQ_START_VDO_MODE, 0);
+		cmdqRecClearEventToken(cmdq_handle_backlight,
+			CMDQ_EVENT_MUTEX0_STREAM_EOF);
+		/* 5.trigger path */
+		dpmgr_path_trigger(pgc->dpmgr_handle,
+			cmdq_handle_backlight, CMDQ_ENABLE);
+
+		/* mutex sof wait*/
+		ddp_mutex_set_sof_wait(dpmgr_path_get_mutex(pgc->dpmgr_handle),
+			cmdq_handle_backlight, 0);
+
+		/* 6.Async flush by cmdq */
+		ret = cmdqRecFlushAsync(cmdq_handle_backlight);
+		DISPMSG("[BL]_set_backlight_mode_by_cmdq ret=%d\n", ret);
+	} else {
+		DISPERR("Not support cmd mode\n");
+	}
+
+	cmdqRecDestroy(cmdq_handle_backlight);
+	cmdq_handle_backlight = NULL;
+
+	return ret;
+}
+
+unsigned char reg_value_buf[16] = {0};
+int read_lcm_lp_by_cmdq(struct LCM_setting_table_V4 *para_tbl,
+		unsigned int size,
+		unsigned int count,
+		unsigned char force_update)
+{
+	int ret = 0;
+	int i = 0;
+	UINT32 index = 0;
+	unsigned int flag;
+	int recv_data_cnt = 0;
+	int buffer_size = 10;
+	struct cmdqRecStruct *cmdq_handle_backlight = NULL;
+	disp_path_handle phandle = primary_get_dpmgr_handle();
+	struct ddp_lcm_read_cmd_table read_table;
+
+	static cmdqBackupSlotHandle read_Slot;
+	struct rx_data rx_data0 = {0x00};
+	struct rx_data rx_data1 = {0x00};
+	struct rx_data rx_data2 = {0x00};
+	struct rx_data rx_data3 = {0x00};
+	unsigned char packet_type = 0x00;
+
+	DISPFUNC();
+
+	if (pgc->state == DISP_SLEPT) {
+		DISPCHECK("primary display path is slept?? -- skip read\n");
+		return -1;
+	}
+
+	/* Create backlight read cmdq */
+	ret = cmdqRecCreate(CMDQ_SCENARIO_DISP_ESD_CHECK,
+		&cmdq_handle_backlight);
+	if (ret) {
+		DISPERR("fail to create cmdq handle for backlight\n");
+		return -1;
+	}
+	cmdqBackupAllocateSlot(&read_Slot, 4);
+	for (i = 0; i < 4; i++)
+		cmdqBackupWriteSlot(read_Slot, i, 0xff00ff00);
+
+	/* 1.use cmdq to read from lcm */
+	if (primary_display_is_video_mode()) {
+		/* 1.reset */
+		cmdqRecReset(cmdq_handle_backlight);
+
+		/* wait stream eof first */
+		cmdqRecWait(cmdq_handle_backlight,
+			CMDQ_EVENT_MUTEX0_STREAM_EOF);
+
+		/* 2.stop dsi vdo mode */
+		dpmgr_path_build_cmdq(phandle, cmdq_handle_backlight,
+			CMDQ_STOP_VDO_MODE, 0);
+
+		/* 3. set cabc command */
+		for (index = 0; index < size; index++) {
+			flag = para_tbl[index].flag;
+			if (flag) { /* Read */
+				ddp_dsi_read_lcm_register_cmdq(DISP_MODULE_DSI0,
+					&read_Slot,
+					cmdq_handle_backlight,
+					para_tbl,
+					index,
+					count);
+			} else { /* write */
+				ddp_dsi_write_lcm_register_cmdq(
+					DISP_MODULE_DSI0,
+					cmdq_handle_backlight,
+					para_tbl,
+					index,
+					force_update);
+			}
+		}
+
+		/* 4.start dsi vdo mode */
+		dpmgr_path_build_cmdq(phandle, cmdq_handle_backlight,
+			CMDQ_START_VDO_MODE, 0);
+		cmdqRecClearEventToken(cmdq_handle_backlight,
+			CMDQ_EVENT_MUTEX0_STREAM_EOF);
+
+		/* 5.trigger path */
+		dpmgr_path_trigger(phandle, cmdq_handle_backlight, CMDQ_ENABLE);
+
+		/* mutex sof wait*/
+		ddp_mutex_set_sof_wait(dpmgr_path_get_mutex(phandle),
+			cmdq_handle_backlight, 0);
+
+		/* 6.sync flush instruction */
+		cmdqRecFlush(cmdq_handle_backlight);
+	} else {
+		DISPERR("Not support cmd mode\n");
+	}
+
+	for (i = 0; i < 1; i++) {
+		cmdqBackupReadSlot(read_Slot, 2*i, (uint32_t *)&rx_data0);
+		cmdqBackupReadSlot(read_Slot, 2*i+1, (uint32_t *)&rx_data1);
+		cmdqBackupReadSlot(read_Slot, 2*i+2, (uint32_t *)&rx_data2);
+		cmdqBackupReadSlot(read_Slot, 2*i+3, (uint32_t *)&rx_data3);
+		packet_type = rx_data0.byte0;
+
+		DISPCHECK("packet_type = 0x%x\n", packet_type);
+		DISPCHECK("rx_data0: b0=0x%x, b1=0x%x, b2=0x%x, b3=0x%x\n",
+			rx_data0.byte0, rx_data0.byte1, rx_data0.byte2,
+			rx_data0.byte3);
+		DISPCHECK("rx_data1: b0=0x%x, b1=0x%x, b2=0x%x, b3=0x%x\n",
+			rx_data1.byte0, rx_data1.byte1, rx_data1.byte2,
+			rx_data1.byte3);
+		DISPCHECK("rx_data2: b0=0x%x, b1=0x%x, b2=0x%x, b3=0x%x\n",
+			rx_data2.byte0, rx_data2.byte1, rx_data2.byte2,
+			rx_data2.byte3);
+		DISPCHECK("rx_data3: b0=0x%x, b1=0x%x, b2=0x%x, b3=0x%x\n",
+			rx_data3.byte0, rx_data3.byte1, rx_data3.byte2,
+			rx_data3.byte3);
+
+		/*
+		 * 0x02: acknowledge & error report
+		 * 0x11: generic short read response(1 byte return)
+		 * 0x12: generic short read response(2 byte return)
+		 * 0x1a: generic long read response
+		 * 0x1c: dcs long read response
+		 * 0x21: dcs short read response(1 byte return)
+		 * 0x22: dcs short read response(2 byte return)
+		 */
+
+		if (packet_type == 0x1A || packet_type == 0x1C) {
+			read_table.data[i].byte0 = rx_data1.byte0;
+		} else if (packet_type == 0x11 || packet_type == 0x12 ||
+				packet_type == 0x21 || packet_type == 0x22) {
+			read_table.data[i].byte0 = rx_data0.byte1;
+		} else {
+			DISPERR("packet_type = 0x%x\n", packet_type);
+		}
+
+		if (packet_type == 0x1A || packet_type == 0x1C) {
+			recv_data_cnt = rx_data0.byte1 + rx_data0.byte2 * 16;
+			if (recv_data_cnt > 10) {
+				DISPCHECK(
+					"DSI read long packet data exceeds 10 bytes,size:%d\n",
+					recv_data_cnt);
+				recv_data_cnt = 10;
+			}
+
+			if (recv_data_cnt > buffer_size) {
+				DISPCHECK(
+					"DSI read long packet data exceeds buffer size,size:%d\n",
+					recv_data_cnt);
+				recv_data_cnt = buffer_size;
+			}
+			DISPCHECK("DSI read long packet size: %d\n",
+				recv_data_cnt);
+
+			if (recv_data_cnt <= 4) {
+				memcpy((void *)reg_value_buf, (void *)&rx_data1, recv_data_cnt);
+			} else if (recv_data_cnt <= 8) {
+				memcpy((void *)reg_value_buf, (void *)&rx_data1, 4);
+				memcpy((void *)reg_value_buf + 4, (void *)&rx_data2,
+					recv_data_cnt - 4);
+			} else {
+				memcpy((void *)reg_value_buf, (void *)&rx_data1, 4);
+				memcpy((void *)reg_value_buf + 4, (void *)&rx_data2, 4);
+				memcpy((void *)reg_value_buf + 8, (void *)&rx_data3,
+					recv_data_cnt - 8);
+			}
+		} else if (packet_type == 0x11 || packet_type == 0x12 ||
+			packet_type == 0x21 || packet_type == 0x22) {
+			if (packet_type == 0x11 || packet_type == 0x21) {
+				recv_data_cnt = 1;
+			} else {
+				recv_data_cnt = 2;
+			}
+
+			if (recv_data_cnt > buffer_size) {
+				DISPCHECK(
+					"DSI read short packet data exceeds buffer size:%d\n",
+					buffer_size);
+				recv_data_cnt = buffer_size;
+				memcpy((void *)reg_value_buf, (void *)&rx_data0.byte1,
+					recv_data_cnt);
+			} else {
+				memcpy((void *)reg_value_buf, (void *)&rx_data0.byte1,
+					recv_data_cnt);
+			}
+		} else {
+			DISPERR("Read return type is non-recognite: 0x%x\n",
+				  packet_type);
+		}
+	}
+
+	/* 7.destroy read_Slot and cmdq_handle_backlight thread */
+	cmdqBackupFreeSlot(read_Slot);
+	cmdqRecDestroy(cmdq_handle_backlight);
+
+	return rx_data0.byte1;
+}
+
+void primary_display_write_lcm_cmdq(
+		struct LCM_setting_table_V4 *para_tbl,
+		unsigned int size,
+		unsigned char force_update)
+{
+	DISPFUNC();
+
+	if (pgc->state == DISP_SLEPT) {
+		DISPERR("Sleep State set backlight invald\n");
+	} else {
+		primary_display_idlemgr_kick(__func__, 0);
+		if (primary_display_cmdq_enabled())
+			write_lcm_lp_by_cmdq(para_tbl, size, force_update);
+	}
+}
+
+int primary_display_read_lcm_cmdq(
+		struct LCM_setting_table_V4 *para_tbl,
+		unsigned int size,
+		unsigned int count,
+		unsigned char force_update)
+{
+	int ret = 0;
+
+	DISPFUNC();
+
+	if (pgc->state == DISP_SLEPT) {
+		DISPERR("Sleep State set backlight invald\n");
+	} else {
+		primary_display_idlemgr_kick(__func__, 0);
+		if (primary_display_cmdq_enabled())
+			ret = read_lcm_lp_by_cmdq(para_tbl, size,
+				count, force_update);
+	}
+	return ret;
+}
+
 int _set_backlight_by_cpu(unsigned int level)
 {
 	int ret = 0;
@@ -8259,6 +8572,25 @@ int primary_display_mipi_clk_change(unsigned int clk_value)
 	return 0;
 }
 
+int primary_display_setbacklight_mode(unsigned int mode)
+{
+	int ret = 0;
+
+	DISPFUNC();
+	DISPMSG("primary mode=%d\n", pgc->state);
+	_primary_path_lock(__func__);
+
+	if (pgc->state == DISP_SLEPT) {
+		DISPCHECK("Slept State set backlight mdoe invald\n");
+		ret = -1;
+	} else {
+		DISPMSG("primary backlight_mode by I2C\n");
+		ret = disp_lcm_set_backlight_mode(pgc->plcm, mode);
+	}
+	_primary_path_unlock(__func__);
+
+	return ret;
+}
 /********************** Legacy DISP API ****************************/
 UINT32 DISP_GetScreenWidth(void)
 {
@@ -8365,295 +8697,6 @@ struct LCM_DRIVER *DISP_GetLcmDrv(void)
 
 	return NULL;
 }
-
-static int _screen_cap_by_cmdq(unsigned int mva, enum UNIFIED_COLOR_FMT ufmt,
-			       enum DISP_MODULE_ENUM after_eng)
-{
-	int ret = 0;
-	struct cmdqRecStruct *cmdq_handle = NULL;
-	struct cmdqRecStruct *cmdq_wait_handle = NULL;
-	struct disp_ddp_path_config *pconfig = NULL;
-	unsigned int w_xres = primary_display_get_width();
-	unsigned int h_yres = primary_display_get_height();
-
-	/* create config thread */
-	ret = cmdqRecCreate(CMDQ_SCENARIO_PRIMARY_DISP, &cmdq_handle);
-	if (ret) {
-		DISPCHECK(
-			"primary capture:Fail to create primary cmdq handle for capture\n");
-		ret = -1;
-		goto out;
-	}
-	cmdqRecReset(cmdq_handle);
-
-	/* create wait thread */
-	ret = cmdqRecCreate(CMDQ_SCENARIO_DISP_SCREEN_CAPTURE,
-		&cmdq_wait_handle);
-	if (ret) {
-		DISPCHECK(
-			"primary capture:Fail to create primary cmdq wait handle for capture\n");
-		ret = -1;
-		goto out;
-	}
-	cmdqRecReset(cmdq_wait_handle);
-
-	dpmgr_path_memout_clock(pgc->dpmgr_handle, 1);
-
-	_cmdq_handle_clear_dirty(cmdq_handle);
-	_cmdq_insert_wait_frame_done_token_mira(cmdq_handle);
-
-	_primary_path_lock(__func__);
-
-	primary_display_idlemgr_kick(__func__, 0);
-	dpmgr_path_add_memout(pgc->dpmgr_handle, after_eng, cmdq_handle);
-	cmdqRecClearEventToken(cmdq_handle, CMDQ_EVENT_DISP_WDMA0_EOF);
-
-	pconfig = dpmgr_path_get_last_config(pgc->dpmgr_handle);
-	pconfig->wdma_dirty = 1;
-	pconfig->ovl_dirty = 1;
-	pconfig->dst_dirty = 1;
-	pconfig->rdma_dirty = 1;
-	pconfig->wdma_config.dstAddress = mva;
-	pconfig->wdma_config.srcHeight = h_yres;
-	pconfig->wdma_config.srcWidth = w_xres;
-	pconfig->wdma_config.clipX = 0;
-	pconfig->wdma_config.clipY = 0;
-	pconfig->wdma_config.clipHeight = h_yres;
-	pconfig->wdma_config.clipWidth = w_xres;
-	pconfig->wdma_config.outputFormat = ufmt;
-	pconfig->wdma_config.useSpecifiedAlpha = 1;
-	pconfig->wdma_config.alpha = 0xFF;
-	pconfig->wdma_config.dstPitch = w_xres * UFMT_GET_bpp(ufmt) / 8;
-	ret = dpmgr_path_config(pgc->dpmgr_handle, pconfig, cmdq_handle);
-	pconfig->wdma_dirty = 0;
-
-	_cmdq_set_config_handle_dirty_mira(cmdq_handle);
-	_cmdq_flush_config_handle_mira(cmdq_handle, 0);
-	DISPMSG("primary capture:Flush add memout mva(0x%x)\n", mva);
-	/* wait wdma0 sof */
-	cmdqRecWait(cmdq_wait_handle, CMDQ_EVENT_DISP_WDMA0_SOF);
-	cmdqRecWait(cmdq_wait_handle, CMDQ_EVENT_DISP_WDMA0_EOF);
-	cmdqRecFlush(cmdq_wait_handle);
-	DISPMSG("primary capture:Flush wait wdma sof\n");
-	cmdqRecReset(cmdq_handle);
-	_cmdq_handle_clear_dirty(cmdq_handle);
-	_cmdq_insert_wait_frame_done_token_mira(cmdq_handle);
-
-	dpmgr_path_remove_memout(pgc->dpmgr_handle, cmdq_handle);
-
-	cmdqRecClearEventToken(cmdq_handle, CMDQ_EVENT_DISP_WDMA0_SOF);
-	_cmdq_set_config_handle_dirty_mira(cmdq_handle);
-	/* flush remove memory to cmdq */
-	cmdqRecFlushAsyncCallback(cmdq_handle, _remove_memout_callback, 0);
-	DISPMSG("primary capture: Flush remove memout\n");
-
-	dpmgr_path_memout_clock(pgc->dpmgr_handle, 0);
-	_primary_path_unlock(__func__);
-
-out:
-	cmdqRecDestroy(cmdq_handle);
-	cmdqRecDestroy(cmdq_wait_handle);
-	return 0;
-}
-
-static int _screen_cap_by_cpu(unsigned int mva, enum UNIFIED_COLOR_FMT ufmt,
-	enum DISP_MODULE_ENUM after_eng)
-{
-	int ret = 0;
-	struct disp_ddp_path_config *pconfig = NULL;
-	unsigned int w_xres = primary_display_get_width();
-	unsigned int h_yres = primary_display_get_height();
-
-	dpmgr_path_memout_clock(pgc->dpmgr_handle, 1);
-
-	if (_should_wait_path_idle()) {
-		ret = dpmgr_wait_event_timeout(pgc->dpmgr_handle,
-			DISP_PATH_EVENT_FRAME_DONE, HZ * 1);
-		if (ret <= 0)
-			primary_display_diagnose();
-	}
-
-	_primary_path_lock(__func__);
-	primary_display_idlemgr_kick(__func__, 1);
-
-	dpmgr_path_add_memout(pgc->dpmgr_handle, after_eng, NULL);
-
-	pconfig = dpmgr_path_get_last_config(pgc->dpmgr_handle);
-	pconfig->wdma_dirty = 1;
-	pconfig->wdma_config.dstAddress = mva;
-	pconfig->wdma_config.srcHeight = h_yres;
-	pconfig->wdma_config.srcWidth = w_xres;
-	pconfig->wdma_config.clipX = 0;
-	pconfig->wdma_config.clipY = 0;
-	pconfig->wdma_config.clipHeight = h_yres;
-	pconfig->wdma_config.clipWidth = w_xres;
-	pconfig->wdma_config.outputFormat = ufmt;
-	pconfig->wdma_config.useSpecifiedAlpha = 1;
-	pconfig->wdma_config.alpha = 0xFF;
-	pconfig->wdma_config.dstPitch = w_xres * UFMT_GET_bpp(ufmt) / 8;
-	ret = dpmgr_path_config(pgc->dpmgr_handle, pconfig, NULL);
-	pconfig->wdma_dirty = 0;
-
-	_trigger_display_interface(1, NULL, 0);
-	msleep(20);
-	if (_should_wait_path_idle()) {
-		ret = dpmgr_wait_event_timeout(pgc->dpmgr_handle,
-			DISP_PATH_EVENT_FRAME_DONE, HZ * 1);
-		if (ret <= 0)
-			primary_display_diagnose();
-	}
-
-	dpmgr_path_remove_memout(pgc->dpmgr_handle, NULL);
-
-	dpmgr_path_memout_clock(pgc->dpmgr_handle, 0);
-	_primary_path_unlock(__func__);
-	return 0;
-}
-
-#ifdef CONFIG_MTK_IOMMU
-int primary_display_capture_framebuffer_ovl(unsigned long pbuf,
-	enum UNIFIED_COLOR_FMT ufmt)
-{
-	int ret = 0;
-	struct ion_client *ion_display_client = NULL;
-	struct ion_handle *ion_display_handle = NULL;
-	unsigned long mva = 0;
-	unsigned int w_xres = primary_display_get_width();
-	unsigned int h_yres = primary_display_get_height();
-	unsigned int pixel_byte = primary_display_get_bpp() / 8;
-	int buffer_size = h_yres * w_xres * pixel_byte;
-	enum DISP_MODULE_ENUM after_eng = DISP_MODULE_OVL0;
-	int tmp;
-
-	DISPMSG("primary capture: begin\n");
-
-	disp_sw_mutex_lock(&(pgc->capture_lock));
-
-	if (primary_display_is_sleepd()) {
-		memset((void *)pbuf, 0, buffer_size);
-		DISPMSG("primary capture: Fail black End\n");
-		goto out;
-	}
-
-	ion_display_client = disp_ion_create("disp_cap_ovl");
-	if (ion_display_client == NULL) {
-		DISPMSG("primary capture:Fail to create ion\n");
-		ret = -1;
-		goto out;
-	}
-
-	ion_display_handle = disp_ion_alloc(ion_display_client,
-					    ION_HEAP_MULTIMEDIA_MAP_MVA_MASK,
-					    pbuf, buffer_size);
-	if (!ion_display_handle) {
-		DISPMSG("primary capture:Fail to allocate buffer\n");
-		ret = -1;
-		goto out;
-	}
-
-	disp_ion_get_mva(ion_display_client, ion_display_handle,
-		&mva, DISP_M4U_PORT_DISP_WDMA0);
-	disp_ion_cache_flush(ion_display_client, ion_display_handle,
-		ION_CACHE_INVALID_BY_RANGE);
-
-	tmp = disp_helper_get_option(DISP_OPT_SCREEN_CAP_FROM_DITHER);
-	if (tmp == 0)
-		after_eng = DISP_MODULE_OVL0;
-
-	if (primary_display_cmdq_enabled())
-		_screen_cap_by_cmdq((unsigned int)mva, ufmt, after_eng);
-	else
-		_screen_cap_by_cpu((unsigned int)mva, ufmt, after_eng);
-
-	disp_ion_cache_flush(ion_display_client, ion_display_handle,
-		ION_CACHE_INVALID_BY_RANGE);
-
-out:
-	if (ion_display_client)
-		disp_ion_free_handle(ion_display_client, ion_display_handle);
-
-	if (ion_display_client)
-		disp_ion_destroy(ion_display_client);
-
-	disp_sw_mutex_unlock(&(pgc->capture_lock));
-	DISPMSG("primary capture: end\n");
-	return ret;
-}
-
-#else
-
-int primary_display_capture_framebuffer_ovl(unsigned long pbuf,
-	enum UNIFIED_COLOR_FMT ufmt)
-{
-	int ret = 0;
-#ifdef CONFIG_MTK_M4U
-	unsigned int w_xres = primary_display_get_width();
-	unsigned int h_yres = primary_display_get_height();
-	unsigned int pixel_byte = primary_display_get_bpp() / 8;
-	int buffer_size = h_yres * w_xres * pixel_byte;
-	enum DISP_MODULE_ENUM after_eng = DISP_MODULE_OVL0;
-	int tmp;
-	struct m4u_client_t *m4uClient = NULL;
-	unsigned int mva = 0;
-#endif
-	DISPMSG("primary capture: begin\n");
-
-	disp_sw_mutex_lock(&(pgc->capture_lock));
-
-#ifdef CONFIG_MTK_M4U
-	if (primary_display_is_sleepd()) {
-		memset((void *)pbuf, 0, buffer_size);
-		DISPMSG("primary capture: Fail black End\n");
-		goto out;
-	}
-
-	m4uClient = m4u_create_client();
-	if (m4uClient == NULL) {
-		DISPMSG("primary capture:Fail to alloc  m4uClient\n");
-		ret = -1;
-		goto out;
-	}
-
-	ret = m4u_alloc_mva(m4uClient, DISP_M4U_PORT_DISP_WDMA0, pbuf, NULL,
-		buffer_size, M4U_PROT_READ | M4U_PROT_WRITE, 0, &mva);
-	if (ret) {
-		DISPMSG("primary capture:Fail to allocate mva\n");
-		ret = -1;
-		goto out;
-	}
-
-	ret = m4u_cache_sync(m4uClient, DISP_M4U_PORT_DISP_WDMA0, pbuf,
-			     buffer_size, mva, M4U_CACHE_FLUSH_ALL);
-	if (ret) {
-		DISPMSG("primary capture:Fail to cach sync\n");
-		ret = -1;
-		goto out;
-	}
-
-	tmp = disp_helper_get_option(DISP_OPT_SCREEN_CAP_FROM_DITHER);
-	if (tmp == 0)
-		after_eng = DISP_MODULE_OVL0;
-
-	if (primary_display_cmdq_enabled())
-		_screen_cap_by_cmdq(mva, ufmt, after_eng);
-	else
-		_screen_cap_by_cpu(mva, ufmt, after_eng);
-
-	ret = m4u_cache_sync(m4uClient, DISP_M4U_PORT_DISP_WDMA0, pbuf,
-			     buffer_size, mva, M4U_CACHE_INVALID_BY_RANGE);
-
-out:
-	if (mva > 0)
-		m4u_dealloc_mva(m4uClient, DISP_M4U_PORT_DISP_WDMA0, mva);
-
-	if (m4uClient != 0)
-		m4u_destroy_client(m4uClient);
-#endif
-	disp_sw_mutex_unlock(&(pgc->capture_lock));
-	DISPMSG("primary capture: end\n");
-	return ret;
-}
-#endif
 
 int primary_display_capture_framebuffer(unsigned long pbuf)
 {
