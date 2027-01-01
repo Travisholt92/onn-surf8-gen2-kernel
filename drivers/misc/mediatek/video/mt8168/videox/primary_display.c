@@ -4453,6 +4453,7 @@ int primary_display_deinit(void)
 int primary_display_free_fb_buf(void)
 {
 	if (pgc->framebuffer_mva) {
+		unsigned int fb_size = vramsize;
 #ifdef CONFIG_BUILD_ARM_DTB_OVERLAY_IMAGE
 		phys_addr_t pa_start = pgc->framebuffer_mva;
 
@@ -4477,8 +4478,7 @@ int primary_display_free_fb_buf(void)
 		{
 			unsigned long va_start = pgc->framebuffer_va;
 			unsigned long va_end =
-				pgc->framebuffer_va + (unsigned long)vramsize;
-
+				pgc->framebuffer_va + (unsigned long)fb_size;
 			pr_info("free low zone fb\n");
 			/* it will cause nonzero mapcount page dumped
 			 * if use free_reserved_area to free high zone fb.
@@ -4488,8 +4488,8 @@ int primary_display_free_fb_buf(void)
 		}
 
 		DISPMSG(
-		"reserve_framebuffer_free framebuffer_mva = 0x%lx, size 0x%x\n",
-				pgc->framebuffer_mva, vramsize);
+		"reserve_framebuffer_free framebuffer_mva = 0x%lx, size 0x%x vramsize 0x%x\n",
+				pgc->framebuffer_mva, fb_size, vramsize);
 		pgc->framebuffer_va = 0;
 		pgc->framebuffer_mva = 0;
 		pgc->framebuffer_pa = 0;

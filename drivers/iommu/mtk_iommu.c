@@ -364,7 +364,7 @@ static int mtk_iommu_domain_finalise(struct mtk_iommu_domain *dom)
 	struct mtk_iommu_data *data = mtk_iommu_get_m4u_data();
 
 	if (!data)
-		return -EINVAL;
+		return 0;
 
 	spin_lock_init(&dom->pgtlock);
 
