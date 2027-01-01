@@ -41,9 +41,9 @@ ccflags-$(CONFIG_MTK_GPU_SPM_DVFS_SUPPORT) += -DMTK_GPU_SPM
 ccflags-$(CONFIG_MTK_FREQ_HOPPING) += -DFHCTL_READY
 #$(info *CONFIG_MTK_FREQ_HOPPING enable = $(CONFIG_MTK_FREQ_HOPPING))
 
-obj-y += mtk_svs.o
 obj-$(CONFIG_MACH_MT8168) += mt8168-cpufreq.o
 obj-$(CONFIG_MACH_MT8168) += mtk_cpufreq_api.o
+obj-y += mtk_svs.o
 obj-$(CONFIG_MACH_MT8168) += mtk_picachu.o
 obj-y += mtk_sloa_fs.o
 #obj-$(CONFIG_MACH_MT8168) += mtk_static_power.o

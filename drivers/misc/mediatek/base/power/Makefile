@@ -23,9 +23,9 @@ obj-$(CONFIG_MACH_MT6771) += pbm_v3/
 obj-$(CONFIG_MACH_MT6771) += spm_v4/
 obj-$(CONFIG_MACH_MT6771) += vcorefs_v3/
 obj-$(CONFIG_MACH_MT6771) += $(subst ",,$(CONFIG_MTK_PLATFORM))/
+obj-$(CONFIG_MACH_MT8168) += clkbuf_v1/
 obj-$(CONFIG_MACH_MT8168) += $(subst ",,$(CONFIG_MTK_PLATFORM))/
 obj-$(CONFIG_MACH_MT6771) += clkbuf_v1/
-obj-$(CONFIG_MACH_MT8168) += clkbuf_v1/
 ifeq ($(CONFIG_MACH_MT8168), y)
 obj-$(CONFIG_MTK_PMIC_CHIP_MT6357) += clkbuf_v1/
 endif
