@@ -4723,6 +4723,11 @@ int primary_display_suspend(void)
 		DISPWARN("primary display path is already sleep, skip\n");
 		goto done;
 	}
+	/*
+	 * The code of the stock kernel is 5 lines longer up to here.
+	 *
+	 * This comment only keeps its line numbers.
+	 */
 	primary_display_idlemgr_kick(__func__, 0);
 
 	if (pgc->session_mode == DISP_SESSION_RDMA_MODE) {
@@ -4884,11 +4889,6 @@ done:
 	return ret;
 }
 
-/*
- * The code of the stock kernel is 5 lines longer up to here.
- *
- * This comment only keeps its line numbers.
- */
 int primary_display_get_lcm_index(void)
 {
 	int index = 0;

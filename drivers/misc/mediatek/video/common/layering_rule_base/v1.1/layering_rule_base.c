@@ -764,6 +764,9 @@ static int ext_id_tuning(struct disp_layer_info *info, int disp)
 	int ovl_num;
 #endif
 
+	if (disp < 0)
+		return -EFAULT;
+
 	if (info->layer_num[disp] <= 0)
 		return 0;
 
@@ -1475,9 +1478,31 @@ static int _dispatch_ovl_id(struct disp_layer_info *disp_info, int layer_map,
 	struct layer_config *layer_info;
 	int i, j, ghead, gtail;
 	int layer_idx = 0, ext_cnt = 0;
+	int clear_idx = -1;
 
 	ghead = disp_info->gles_head[disp_idx];
 	gtail = disp_info->gles_tail[disp_idx];
+
+	for (i = 0 ; i < disp_info->layer_num[disp_idx] ; i++) {
+		layer_info = &disp_info->input_config[disp_idx][i];
+		if (has_layer_cap(layer_info, DISP_CLIENT_CLEAR_LAYER)) {
+			clear_idx = i;
+			break;
+		}
+	}
+
+	/* the clear layer is below the GLES target */
+	if (clear_idx >= 0) {
+		for (j = ghead ; j <= gtail ; j++) {
+			layer_info = &disp_info->input_config[disp_idx][j];
+			if (j == clear_idx)
+				layer_info->ovl_id = 0;
+			else
+				layer_info->ovl_id = 1;
+		}
+		return 0;
+	}
+
 	for (i = 0 ; i < TOTAL_OVL_LAYER_NUM ; i++) {
 		if ((layer_map & 0x1) == 0) {
 			layer_map >>= 1;
@@ -1527,6 +1552,62 @@ static int _dispatch_ovl_id(struct disp_layer_info *disp_info, int layer_map,
 	return 0;
 }
 
+/*
+ * A clear layer lies under the GLES layers and shows through them.
+ * All other layers of this display go to the GPU.
+ */
+static void clear_layer(struct disp_layer_info *disp_info)
+{
+	int di = 0;
+	int i = 0;
+	struct layer_config *c;
+
+	if (!get_layering_opt(LYE_OPT_CLEAR_LAYER))
+		return;
+
+	for (di = 0; di < 2; di++) {
+		int g_head = disp_info->gles_head[di];
+		int top = -1;
+
+		if (g_head == -1)
+			continue;
+		if (disp_info->layer_num[di] <= 0)
+			continue;
+
+		for (i = disp_info->layer_num[di] - 1; i >= g_head; i--) {
+			c = &disp_info->input_config[di][i];
+			if (has_layer_cap(c, LAYERING_OVL_ONLY) &&
+			    has_layer_cap(c, CLIENT_CLEAR_LAYER)) {
+				top = i;
+				break;
+			}
+		}
+		if (top == -1)
+			continue;
+		if (!is_gles_layer(disp_info, di, top))
+			continue;
+
+		DISPMSG("%s:D%d:L%d gles(%d~%d)\n", __func__, di, top,
+			disp_info->gles_head[di], disp_info->gles_tail[di]);
+
+		disp_info->gles_head[di] = 0;
+		disp_info->gles_tail[di] = disp_info->layer_num[di] - 1;
+
+		c = &disp_info->input_config[di][top];
+		if (top == disp_info->gles_head[di])
+			disp_info->gles_head[di]++;
+		else if (top == disp_info->gles_tail[di])
+			disp_info->gles_tail[di]--;
+		else
+			c->layer_caps |= DISP_CLIENT_CLEAR_LAYER;
+
+		for (i = 0; i < disp_info->layer_num[di]; i++) {
+			c = &disp_info->input_config[di][i];
+			c->ext_sel_layer = -1;
+		}
+	}
+}
+
 static int dispatch_ovl_id(struct disp_layer_info *disp_info)
 {
 	int disp_idx;
@@ -1564,15 +1645,35 @@ static int dispatch_ovl_id(struct disp_layer_info *disp_info)
 		disp_info->hrt_num = get_hrt_level(
 			l_rule_ops->get_hrt_bound(0, HRT_LEVEL_NUM - 1) *
 				HRT_UINT_BOUND_BPP, 0);
+
+		if (l_rule_ops->adjust_hrt_scen)
+			l_rule_ops->adjust_hrt_scen(disp_info);
 	}
+
+	clear_layer(disp_info);
 
 	/* Dispatch OVL id */
 	for (disp_idx = 0 ; disp_idx < 2 ; disp_idx++) {
 		int ovl_cnt, layer_map, layer_idx, ext_cnt, gles_cnt;
+		struct layer_config *c;
+		bool clear = false;
+		int i;
 
 		if (disp_info->layer_num[disp_idx] <= 0)
 			continue;
+
+		for (i = 0 ; i < disp_info->layer_num[disp_idx] ; i++) {
+			c = &disp_info->input_config[disp_idx][i];
+			if (has_layer_cap(c, DISP_CLIENT_CLEAR_LAYER)) {
+				clear = true;
+				break;
+			}
+		}
+
 		ovl_cnt = get_phy_ovl_layer_cnt(disp_info, disp_idx);
+		if (clear)
+			ovl_cnt++;
+
 		layer_map = l_rule_ops->get_mapping_table(
 			DISP_HW_LAYER_TB, ovl_cnt - 1);
 		if (l_rule_info->dal_enable) {
@@ -1918,6 +2019,12 @@ static void debug_set_layer_data(struct disp_layer_info *disp_info,
 	if (data_type != HRT_LAYER_DATA_ID && layer_id == -1)
 		return;
 
+	if (unlikely((unsigned int)disp_id >= 2)) {
+		DISPWARN("%s #%d disp_id error:%d\n",
+			 __func__, __LINE__, disp_id);
+		return;
+	}
+
 	layer_info = &disp_info->input_config[disp_id][layer_id];
 	switch (data_type) {
 	case HRT_LAYER_DATA_ID:
@@ -1955,6 +2062,8 @@ static char *parse_hrt_data_value(char *start, long int *value)
 	int ret;
 
 	tok_start = strchr(start + 1, ']');
+	if (!tok_start)
+		return tok_end;
 	tok_end = strchr(tok_start + 1, '[');
 	if (tok_end)
 		*tok_end = 0;
@@ -2022,7 +2131,7 @@ static int load_hrt_test_data(struct disp_layer_info *disp_info)
 			tok = parse_hrt_data_value(tok, &disp_id);
 			if (!tok)
 				DISPWARN("can not parse disp_id\n");
-			if (disp_id > HRT_SECONDARY)
+			if (disp_id > HRT_SECONDARY || disp_id < 0)
 				goto end;
 
 			if (layer_num != 0) {

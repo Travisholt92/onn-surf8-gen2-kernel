@@ -335,7 +335,6 @@ static void disp_clk_init(struct platform_device *pdev)
 	struct clk *pclk = NULL;
 
 	DDPMSG("DT disp clk parse beign\n");
-
 	for (i = 0; i < MAX_DISP_CLK_CNT; i++) {
 		DDPMSG("DISPSYS get clock %s\n", ddp_get_clk_name(i));
 		pclk = devm_clk_get(&pdev->dev, ddp_get_clk_name(i));
@@ -345,6 +344,7 @@ static void disp_clk_init(struct platform_device *pdev)
 			continue;
 		}
 		ddp_set_clk_handle(pclk, i);
+
 	}
 
 	DDPMSG("DT disp clk parse end\n");

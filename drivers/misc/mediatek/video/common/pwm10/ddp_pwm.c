@@ -233,6 +233,7 @@ static void disp_pwm_query_backlight(char *debug_output)
 	const unsigned long reg_base = pwm_get_reg_base(DISP_PWM0);
 	int index = index_of_pwm(DISP_PWM0);
 	unsigned int high_width;
+	int error = 0;
 
 	if (atomic_read(&g_pwm_is_power_on[index]) == 1) {
 		if (g_pwm_led_mode == MT65XX_LED_MODE_CUST_BLS_PWM) {
@@ -254,16 +255,19 @@ static void disp_pwm_query_backlight(char *debug_output)
 
 	if (high_width > 0) {
 		/* print backlight status */
-		snprintf(temp_buf, buf_max_len,
+		error = snprintf(temp_buf, buf_max_len,
 			"backlight is on (%d), ddp_pwm power:(%d)",
 			high_width, atomic_read(&g_pwm_is_power_on[index]));
 	} else {
-		snprintf(temp_buf, buf_max_len,
+		error = snprintf(temp_buf, buf_max_len,
 			"backlight is off, ddp_pwm power:(%d)",
 			atomic_read(&g_pwm_is_power_on[index]));
 	}
 
-	PWM_NOTICE("%s", temp_buf);
+	if (error < 0)
+		PWM_NOTICE("snprintf fail");
+	else
+		PWM_NOTICE("%s", temp_buf);
 #endif
 }
 
@@ -611,6 +615,9 @@ int disp_pwm_set_backlight_cmdq(enum disp_pwm_id_t id,
 		reg_base = pwm_get_reg_base(id);
 
 		if (level_1024 > 0) {
+			/* light goes on: wait for the first picture */
+			if (old_pwm == 0)
+				mdelay(80);
 			DISP_REG_MASK(cmdq, reg_base + DISP_PWM_CON_1_OFF,
 				level_1024 << 16, 0x1fff << 16);
 

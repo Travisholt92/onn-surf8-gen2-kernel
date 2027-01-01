@@ -470,18 +470,24 @@ static void _hdmi_config_rdma_irq_handler(enum DISP_MODULE_ENUM module,
 static int _hdmi_config_rdma_kthread(void *data)
 {
 	struct sched_param param = {.sched_priority = 94 };
+	int ret = 0;
 
 	sched_setscheduler(current, SCHED_RR, &param);
 
 	while (1) {
-		wait_event_interruptible(hdmi_config_rdma_wq,
+		ret = wait_event_interruptible(hdmi_config_rdma_wq,
 					 atomic_read(&hdmi_config_rdma_event));
-		atomic_set(&hdmi_config_rdma_event, 0);
+		if (ret < 0) {
+			EXTDINFO("%s wait hdmi rdma event ret=%d\n",
+				 __func__, ret);
+		} else {
+			atomic_set(&hdmi_config_rdma_event, 0);
 
-		/* hdmi config rdma indepenent, instead of config wdma and rdma
-		 * in the same cmdq task
-		 */
-		hdmi_config_rdma();
+			/* hdmi config rdma indepenent, instead of config wdma
+			 * and rdma in the same cmdq task
+			 */
+			hdmi_config_rdma();
+		}
 
 		if (kthread_should_stop())
 			break;
@@ -1910,6 +1916,7 @@ deinit_exit:
 	return 0;
 }
 
+/* stock has one line more up to here */
 int ext_disp_wait_for_vsync(void *config, unsigned int session)
 {
 	int ret = 0;
@@ -2269,6 +2276,7 @@ int ext_fence_release_callback(unsigned long userdata)
 	return ret;
 }
 
+/* stock has one line more up to here */
 int ext_disp_trigger(int blocking, void *callback, unsigned int userdata,
 		     unsigned int session)
 {
