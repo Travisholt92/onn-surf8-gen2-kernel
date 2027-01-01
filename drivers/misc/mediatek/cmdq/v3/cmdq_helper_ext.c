@@ -35,9 +35,6 @@
 #include "cmdq_mmp.h"
 #endif
 
-#include <linux/of_platform.h>
-#include "cmdq-bdg.h"
-
 #define CMDQ_GET_COOKIE_CNT(thread) \
 	(CMDQ_REG_GET32(CMDQ_THR_EXEC_CNT(thread)) & CMDQ_MAX_COOKIE_VALUE)
 #define CMDQ_SYNC_TOKEN_APPEND_THR(id)     (CMDQ_SYNC_TOKEN_APPEND_THR0 + id)
@@ -64,10 +61,6 @@ static DEFINE_MUTEX(cmdq_inst_check_mutex);
 static DEFINE_SPINLOCK(cmdq_write_addr_lock);
 static DEFINE_SPINLOCK(cmdq_record_lock);
 static DEFINE_SPINLOCK(cmdq_first_err_lock);
-
-static struct dma_pool *mdp_rb_pool;
-static atomic_t mdp_rb_pool_cnt;
-static u32 mdp_rb_pool_limit = 256;
 
 /* callbacks */
 static BLOCKING_NOTIFIER_HEAD(cmdq_status_dump_notifier);
@@ -259,7 +252,8 @@ bool cmdq_core_check_user_valid(void *src, u32 size)
 
 	mutex_unlock(&cmdq_inst_check_mutex);
 
-	cost = div_u64(sched_clock() - cost, 1000);
+	cost = sched_clock() - cost;
+	do_div(cost, 1000);
 
 	CMDQ_MSG("%s size:%u cost:%lluus ret:%s\n", __func__, size, (u64)cost,
 		ret ? "true" : "false");
@@ -1415,14 +1409,7 @@ int cmdq_core_print_status_seq(struct seq_file *m, void *v)
 			handle->sram_base);
 
 		client = cmdq_clients[(u32)handle->thread];
-#if defined(CONFIG_MTK_MT6382_BDG)
-		if (CMDQ_BDG_TASK(handle->thread))
-			cmdq_bdg_client_get_irq(client, &irq);
-		else
-			cmdq_task_get_thread_irq(client->chan, &irq);
-#else
 		cmdq_task_get_thread_irq(client->chan, &irq);
-#endif
 
 		seq_printf(m,
 			"Scenario:%d Priority:%d Flag:0x%llx va end:0x%p IRQ:0x%x\n",
@@ -1720,65 +1707,14 @@ static void cmdq_core_save_hex_first_dump(const char *prefix_str,
 	}
 }
 
-static void *mdp_pool_alloc_impl(struct dma_pool *pool,
-	dma_addr_t *pa_out, atomic_t *cnt, u32 limit)
-{
-	void *va;
-	dma_addr_t pa;
-
-	if (atomic_inc_return(cnt) > limit) {
-		/* not use pool, decrease to value before call */
-		atomic_dec(cnt);
-		return NULL;
-	}
-
-	va = dma_pool_alloc(pool, GFP_KERNEL, &pa);
-	if (!va) {
-		atomic_dec(cnt);
-		cmdq_err(
-			"alloc buffer from pool fail va:0x%p pa:%pa pool:0x%p count:%d",
-			va, &pa, pool,
-			(s32)atomic_read(cnt));
-		return NULL;
-	}
-
-	*pa_out = pa;
-
-	return va;
-}
-
-static void mdp_pool_free_impl(struct dma_pool *pool, void *va,
-	dma_addr_t pa, atomic_t *cnt)
-{
-	if (unlikely(atomic_read(cnt) <= 0 || !pool)) {
-		cmdq_err("free pool cnt:%d pool:0x%p",
-			(s32)atomic_read(cnt), pool);
-		return;
-	}
-
-	dma_pool_free(pool, va, pa);
-	atomic_dec(cnt);
-}
-
 void *cmdq_core_alloc_hw_buffer_clt(struct device *dev, size_t size,
-	dma_addr_t *dma_handle, const gfp_t flag, enum CMDQ_CLT_ENUM clt,
-	bool *pool)
+	dma_addr_t *dma_handle, const gfp_t flag, enum CMDQ_CLT_ENUM clt)
 {
 	s32 alloc_cnt, alloc_max = 1 << 10;
-	void *va = NULL;
+	void *ret = cmdq_core_alloc_hw_buffer(dev, size, dma_handle, flag);
 
-	va = mdp_pool_alloc_impl(mdp_rb_pool, dma_handle,
-		&mdp_rb_pool_cnt, mdp_rb_pool_limit);
-
-	if (!va) {
-		*pool = false;
-		va = cmdq_core_alloc_hw_buffer(dev, size, dma_handle, flag);
-		if (!va)
-			return NULL;
-	} else {
-		*pool = true;
-	}
-
+	if (!ret)
+		return NULL;
 
 	alloc_cnt = atomic_inc_return(&cmdq_alloc_cnt[CMDQ_CLT_MAX]);
 	alloc_cnt = atomic_inc_return(&cmdq_alloc_cnt[clt]);
@@ -1790,7 +1726,7 @@ void *cmdq_core_alloc_hw_buffer_clt(struct device *dev, size_t size,
 			atomic_read(&cmdq_alloc_cnt[3]),
 			atomic_read(&cmdq_alloc_cnt[4]),
 			atomic_read(&cmdq_alloc_cnt[5]));
-	return va;
+	return ret;
 }
 EXPORT_SYMBOL(cmdq_core_alloc_hw_buffer_clt);
 
@@ -1843,16 +1779,11 @@ void *cmdq_core_alloc_hw_buffer(struct device *dev, size_t size,
 EXPORT_SYMBOL(cmdq_core_alloc_hw_buffer);
 
 void cmdq_core_free_hw_buffer_clt(struct device *dev, size_t size,
-	void *cpu_addr, dma_addr_t dma_handle, enum CMDQ_CLT_ENUM clt,
-	bool pool)
+	void *cpu_addr, dma_addr_t dma_handle, enum CMDQ_CLT_ENUM clt)
 {
 	atomic_dec(&cmdq_alloc_cnt[CMDQ_CLT_MAX]);
 	atomic_dec(&cmdq_alloc_cnt[clt]);
-	if (pool)
-		mdp_pool_free_impl(mdp_rb_pool, cpu_addr, dma_handle,
-			&mdp_rb_pool_cnt);
-	else
-		cmdq_core_free_hw_buffer(dev, size, cpu_addr, dma_handle);
+	cmdq_core_free_hw_buffer(dev, size, cpu_addr, dma_handle);
 }
 EXPORT_SYMBOL(cmdq_core_free_hw_buffer_clt);
 
@@ -2025,7 +1956,7 @@ int cmdqCoreAllocWriteAddress(u32 count, dma_addr_t *paStart,
 		pWriteAddr->count = count;
 		pWriteAddr->va = cmdq_core_alloc_hw_buffer_clt(cmdq_dev_get(),
 			count * sizeof(u32), &(pWriteAddr->pa), GFP_KERNEL,
-			clt, &pWriteAddr->pool);
+			clt);
 		if (current)
 			pWriteAddr->user = current->pid;
 
@@ -2034,6 +1965,20 @@ int cmdqCoreAllocWriteAddress(u32 count, dma_addr_t *paStart,
 			status = -ENOMEM;
 			break;
 		}
+
+		/* clear buffer content */
+		do {
+			u32 *pInt = (u32 *) pWriteAddr->va;
+			int i = 0;
+
+			for (i = 0; i < count; ++i) {
+				*(pInt + i) = 0xcdcdabab;
+				/* make sure instructions are really in DRAM */
+				mb();
+				/* make sure instructions are really in DRAM */
+				smp_mb();
+			}
+		} while (0);
 
 		/* assign output pa */
 		*paStart = pWriteAddr->pa;
@@ -2054,8 +1999,7 @@ int cmdqCoreAllocWriteAddress(u32 count, dma_addr_t *paStart,
 		if (pWriteAddr && pWriteAddr->va) {
 			cmdq_core_free_hw_buffer_clt(cmdq_dev_get(),
 				sizeof(u32) * pWriteAddr->count,
-				pWriteAddr->va, pWriteAddr->pa, clt,
-				pWriteAddr->pool);
+				pWriteAddr->va, pWriteAddr->pa, clt);
 			memset(pWriteAddr, 0, sizeof(struct WriteAddrStruct));
 		}
 
@@ -2241,7 +2185,7 @@ int cmdqCoreFreeWriteAddress(dma_addr_t paStart, enum CMDQ_CLT_ENUM clt)
 	if (pWriteAddr->va) {
 		cmdq_core_free_hw_buffer_clt(cmdq_dev_get(),
 			sizeof(u32) * pWriteAddr->count,
-			pWriteAddr->va, pWriteAddr->pa, clt, pWriteAddr->pool);
+			pWriteAddr->va, pWriteAddr->pa, clt);
 		memset(pWriteAddr, 0xda, sizeof(struct WriteAddrStruct));
 	}
 
@@ -2541,7 +2485,7 @@ ssize_t cmdq_core_print_error(struct device *dev,
 		i++) {
 		struct ErrorStruct *pError = &cmdq_ctx.error[i];
 		u64 ts = pError->ts_nsec;
-		unsigned long rem_nsec = (unsigned long)div_u64(ts, 1000000000);
+		unsigned long rem_nsec = do_div(ts, 1000000000);
 
 		length += snprintf(buf + length,
 			PAGE_SIZE - length, "[%5lu.%06lu] ",
@@ -2956,14 +2900,7 @@ static void cmdq_core_parse_handle_error(const struct cmdqRecStruct *handle,
 
 	/* fill output parameter */
 	*moduleName = module ? module : "CMDQ";
-#if defined(CONFIG_MTK_MT6382_BDG)
-	if (CMDQ_BDG_TASK(handle->thread))
-		cmdq_bdg_client_get_irq(client, flag);
-	else
-		cmdq_task_get_thread_irq(client->chan, flag);
-#else
 	cmdq_task_get_thread_irq(client->chan, flag);
-#endif
 	if (pc_va)
 		*pc_va = cmdq_core_get_pc_va(curr_pc, handle);
 }
@@ -3326,18 +3263,9 @@ static void cmdq_core_attach_cmdq_error(
 	CMDQ_ERR("============== [CMDQ] Begin of Error %d =============\n",
 		cmdq_ctx.errNum);
 
-#if defined(CONFIG_MTK_MT6382_BDG)
-	if (CMDQ_BDG_TASK(handle->thread))
-		cmdq_bdg_dump_handle((void *)handle, "ERR");
-	else {
-		cmdq_core_dump_handle_summary(
-			handle, thread, &nghandle, nginfo_out);
-		cmdq_core_dump_error_handle(handle, thread, pc_out);
-	}
-#else
 	cmdq_core_dump_handle_summary(handle, thread, &nghandle, nginfo_out);
 	cmdq_core_dump_error_handle(handle, thread, pc_out);
-#endif
+
 
 	CMDQ_ERR("============== [CMDQ] End of Error %d =============\n",
 		 cmdq_ctx.errNum);
@@ -4957,6 +4885,9 @@ s32 cmdq_pkt_wait_flush_ex_result(struct cmdqRecStruct *handle)
 			break;
 		}
 
+		/* tick mailbox see to make pending task run */
+		mbox_client_txdone(cmdq_clients[(u32)handle->thread]->chan, 0);
+
 		if (waitq)
 			break;
 
@@ -4965,15 +4896,6 @@ s32 cmdq_pkt_wait_flush_ex_result(struct cmdqRecStruct *handle)
 			"===== SW timeout Pre-dump %d handle:0x%p pkt:0x%p thread:%d state:%d =====\n",
 			count, handle, handle->pkt, handle->thread,
 			handle->state);
-
-#if defined(CONFIG_MTK_MT6382_BDG)
-		if (CMDQ_BDG_TASK(handle->thread)) {
-			cmdq_bdg_dump_handle((void *)handle, "INFO");
-			count += 1;
-			continue;
-		}
-#endif
-
 		cmdq_core_dump_status("INFO");
 		cmdq_core_dump_pc(handle, handle->thread, "INFO");
 		cmdq_core_dump_thread(handle, handle->thread, true, "INFO");
@@ -5198,7 +5120,7 @@ static s32 cmdq_pkt_flush_async_ex_impl(struct cmdqRecStruct *handle,
 	CMDQ_SYSTRACE_BEGIN("%s\n", __func__);
 	cmdq_core_replace_v3_instr(handle, handle->thread);
 	if (handle->pkt->cl != client) {
-		CMDQ_LOG("cl:%p not same client:%p\n", handle->pkt->cl, client);
+		CMDQ_MSG("cl:%p not same client:%p\n", handle->pkt->cl, client);
 		handle->pkt->cl = client;
 	}
 	err = cmdq_pkt_flush_async(handle->pkt, cmdq_pkt_flush_handler,
@@ -5319,10 +5241,7 @@ s32 cmdq_helper_mbox_register(struct device *dev)
 	u32 i;
 	s32 chan_id;
 	struct cmdq_client *clt;
-#if defined(CONFIG_MTK_MT6382_BDG)
-	struct device_node *node;
-	struct platform_device *pdev;
-#endif
+	int thread_cnt;
 
 #ifdef CMDQ_SECURE_PATH_SUPPORT
 	u32 sec_thread[2] = {0};
@@ -5338,12 +5257,18 @@ s32 cmdq_helper_mbox_register(struct device *dev)
 	CMDQ_LOG("sec thread index %u to %u\n", sec_thread[0], sec_thread[1]);
 #endif
 
+	thread_cnt = of_count_phandle_with_args(
+		dev->of_node, "mboxes", "#mbox-cells");
+	CMDQ_MSG("thread count:%d\n", thread_cnt);
+	if (thread_cnt <= 0)
+		thread_cnt = CMDQ_MAX_THREAD_COUNT;
+
 	/* for display we start from thread 0 */
-	for (i = 0; i < CMDQ_MAX_THREAD_COUNT; i++) {
+	for (i = 0; i < thread_cnt; i++) {
 		clt = cmdq_mbox_create(dev, i);
 		if (!clt || IS_ERR(clt)) {
 			CMDQ_LOG("register mbox stop:0x%p idx:%u\n", clt, i);
-			break;
+			continue;
 		}
 
 #ifdef CMDQ_SECURE_PATH_SUPPORT
@@ -5376,28 +5301,6 @@ s32 cmdq_helper_mbox_register(struct device *dev)
 				cmdq_clients[chan_id]->chan->mbox->dev);
 	}
 
-#if defined(CONFIG_MTK_MT6382_BDG)
-	node = of_parse_phandle(dev->of_node, "gce_mbox_bdg", 0);
-	pdev = of_find_device_by_node(node);
-	of_node_put(node);
-
-	CMDQ_LOG("%s: node:%p pdev:%p dev:%p MAX_THREAD_COUNT:%d\n",
-		__func__, node, pdev, &pdev->dev, CMDQ_MAX_THREAD_COUNT);
-
-	for (i = 0; i < CMDQ_MAX_THREAD_COUNT; i++) {
-		clt = cmdq_mbox_create(&pdev->dev, i);
-		if (!clt || IS_ERR(clt)) {
-			CMDQ_LOG("%s:cmdq_mbox_create clt:%p err:%d",
-				__func__, clt, PTR_ERR(clt));
-			break;
-		}
-
-		chan_id = cmdq_mbox_chan_id(clt->chan);
-		cmdq_clients[BIT(5) | chan_id] = clt;
-		CMDQ_LOG("%s: i:%d chan_id:%d clt:%p",
-			__func__, i, BIT(5) | chan_id, cmdq_clients[chan_id]);
-	}
-#endif
 	cmdq_client_base = cmdq_register_device(dev);
 
 	/* for mm like mdp set large pool count */
@@ -5547,9 +5450,6 @@ void cmdq_core_initialize(void)
 	/* Initialize secure path context */
 	cmdqSecInitialize();
 #endif
-	mdp_rb_pool = dma_pool_create("mdp_rb", cmdq_dev_get(),
-		CMDQ_BUF_ALLOC_SIZE, 0, 0);
-	atomic_set(&mdp_rb_pool_cnt, 0);
 }
 EXPORT_SYMBOL(cmdq_core_initialize);
 
