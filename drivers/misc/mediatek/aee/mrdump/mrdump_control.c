@@ -17,6 +17,7 @@
 #include <linux/memblock.h>
 #include <linux/module.h>
 #include <linux/io.h>
+#include <linux/mm.h>
 #include <asm/memory.h>
 #include <asm/sections.h>
 #include <mt-plat/mrdump.h>
@@ -24,104 +25,6 @@
 
 struct mrdump_control_block *mrdump_cblock;
 struct mrdump_rsvmem_block mrdump_sram_cb;
-
-int mrdump_rsv_conflict;
-struct mrdump_rsvmem_block __initdata rsvmem_block[4];
-
-static __init char *find_next_mrdump_rsvmem(char *p, int len)
-{
-	char *tmp_p;
-
-	tmp_p = memchr(p, ',', len);
-	if (!tmp_p)
-		return NULL;
-	if (*(tmp_p+1) != 0) {
-		tmp_p = memchr(tmp_p+1, ',', strlen(tmp_p));
-		if (!tmp_p)
-			return NULL;
-	} else{
-		return NULL;
-	}
-	return tmp_p + 1;
-}
-static int __init early_mrdump_rsvmem(char *p)
-{
-	unsigned long start_addr, size;
-	int ret;
-	char *tmp_p = p;
-	int i;
-
-	for (i = 0; i < 4; i++) {
-		ret = sscanf(tmp_p, "0x%lx,0x%lx", &start_addr, &size);
-		if (ret != 2) {
-			pr_notice("%s:%s reserve failed ret=%d\n", __func__,
-					p, ret);
-			return 0;
-		}
-		rsvmem_block[i].start_addr = start_addr;
-		rsvmem_block[i].size = size;
-		tmp_p = find_next_mrdump_rsvmem(tmp_p, strlen(tmp_p));
-		if (!tmp_p)
-			break;
-	}
-
-	return 0;
-}
-
-__init void mrdump_rsvmem(void)
-{
-	int i;
-
-	for (i = 0; i < 4; i++) {
-		if (rsvmem_block[i].start_addr) {
-			if (!memblock_is_region_reserved(
-					rsvmem_block[i].start_addr,
-					rsvmem_block[i].size))
-				memblock_reserve(rsvmem_block[i].start_addr,
-					rsvmem_block[i].size);
-			else {
-				/*
-				 * even conflict , we still enable MRDUMP for
-				 * temp because MINI DUMP will reserve the
-				 * memory in DTSI now
-				 */
-#if 0
-				mrdump_rsv_conflict = 1;
-				mrdump_enable = 0;
-#endif
-				pr_notice(" mrdump region start = %pa size =%pa is reserved already\n",
-						&rsvmem_block[i].start_addr,
-						&rsvmem_block[i].size);
-			}
-		}
-	}
-}
-
-early_param("mrdump_rsvmem", early_mrdump_rsvmem);
-
-/* mrdump_cb info from lk */
-static int __init mrdump_get_cb(char *p)
-{
-	unsigned long cbaddr, cbsize;
-	int ret;
-
-	ret = sscanf(p, "0x%lx,0x%lx", &cbaddr, &cbsize);
-	if (ret != 2) {
-		pr_notice("%s: no mrdump_sram_cb. (ret=%d, p=%s)\n",
-			 __func__, ret, p);
-	} else {
-		mrdump_sram_cb.start_addr = cbaddr;
-		mrdump_sram_cb.size = cbsize;
-		pr_notice("%s: mrdump_cbaddr=%pa, mrdump_cbsize=%pa\n",
-			 __func__,
-			 &mrdump_sram_cb.start_addr,
-			 &mrdump_sram_cb.size
-			 );
-	}
-
-	return 0;
-}
-early_param("mrdump_cb", mrdump_get_cb);
 
 #if defined(CONFIG_KALLSYMS) && !defined(CONFIG_KALLSYMS_BASE_RELATIVE)
 static void mrdump_cblock_kallsyms_init(struct mrdump_ksyms_param *kparam)
@@ -143,7 +46,7 @@ static void mrdump_cblock_kallsyms_init(struct mrdump_ksyms_param *kparam)
 	default:
 		BUILD_BUG();
 	}
-	kparam->start_addr = __pa(start_addr);
+	kparam->start_addr = __pa_symbol(start_addr);
 	kparam->size = (unsigned long)&kallsyms_token_index - start_addr + 512;
 	kparam->crc = crc32(0, (unsigned char *)start_addr, kparam->size);
 	kparam->addresses_off = (unsigned long)&kallsyms_addresses - start_addr;
@@ -166,11 +69,11 @@ __init void mrdump_cblock_init(void)
 {
 	struct mrdump_machdesc *machdesc_p;
 
-	if ((mrdump_sram_cb.start_addr == 0) || (mrdump_sram_cb.size == 0)) {
-		pr_notice("%s: no mrdump_cb\n", __func__);
+	if (mrdump_sram_cb.start_addr == 0) {
+		pr_notice("%s: mrdump control address cannot be 0\n",
+			  __func__);
 		goto end;
 	}
-
 	if (mrdump_sram_cb.size < sizeof(struct mrdump_control_block)) {
 		pr_notice("%s: not enough space for mrdump control block\n",
 			  __func__);
@@ -216,11 +119,23 @@ __init void mrdump_cblock_init(void)
 	machdesc_p->modules_end = (uint64_t)MODULES_END;
 
 	machdesc_p->phys_offset = (uint64_t)(phys_addr_t)PHYS_OFFSET;
-	machdesc_p->master_page_table = (uintptr_t)__pa(&swapper_pg_dir);
+	if (virt_addr_valid(&swapper_pg_dir)) {
+		machdesc_p->master_page_table =
+			(uintptr_t)__pa(&swapper_pg_dir);
+	} else {
+		machdesc_p->master_page_table =
+			(uintptr_t)__pa_symbol(&swapper_pg_dir);
+	}
 
 #if defined(CONFIG_SPARSEMEM_VMEMMAP)
 	machdesc_p->memmap = (uintptr_t)vmemmap;
 #endif
+
+	machdesc_p->pageflags = (1UL << PG_uptodate) + (1UL << PG_dirty) +
+				(1UL << PG_lru) + (1UL << PG_writeback) + (1UL << PG_iommu);
+
+	machdesc_p->struct_page_size = (uint32_t)sizeof(struct page);
+
 	mrdump_cblock_kallsyms_init(&machdesc_p->kallsyms);
 	mrdump_cblock->machdesc_crc = crc32(0, machdesc_p,
 			sizeof(struct mrdump_machdesc));

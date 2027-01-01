@@ -607,15 +607,11 @@ static int mtk_warp_querycap(struct file *file, void *priv,
 			     struct v4l2_capability *cap)
 {
 	struct mtk_warp_dev *warp = video_drvdata(file);
-	int ret = 0;
 
 	strncpy(cap->driver, MTK_WARP_NAME, sizeof(cap->driver) - 1);
 	strncpy(cap->card, MTK_WARP_NAME, sizeof(cap->card) - 1);
-	ret = snprintf(cap->bus_info, sizeof(cap->bus_info), "platform:%s",
+	snprintf(cap->bus_info, sizeof(cap->bus_info), "platform:%s",
 		 dev_name(warp->dev));
-	if (ret < 0)
-		return -EINVAL;
-
 	cap->device_caps = V4L2_CAP_VIDEO_M2M | V4L2_CAP_STREAMING;
 	cap->capabilities = cap->device_caps | V4L2_CAP_DEVICE_CAPS;
 	return 0;

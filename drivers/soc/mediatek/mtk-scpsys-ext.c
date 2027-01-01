@@ -16,7 +16,7 @@ static int set_way_en(struct regmap *map, struct regmap *ack, u32 mask,
 				u32 ack_mask, u32 reg_set, u32 reg_sta,
 				u32 reg_en)
 {
-	u32 val = 0;
+	u32 val;
 
 	if (reg_set)
 		regmap_write(map, reg_set, mask);
@@ -32,7 +32,7 @@ static int clear_way_en(struct regmap *map, struct regmap *ack, u32 mask,
 				u32 ack_mask, u32 reg_clr, u32 reg_sta,
 				u32 reg_en)
 {
-	u32 val = 0;
+	u32 val;
 
 	if (reg_clr)
 		regmap_write(map, reg_clr, mask);
@@ -47,7 +47,7 @@ static int clear_way_en(struct regmap *map, struct regmap *ack, u32 mask,
 static int set_bus_protection(struct regmap *map, u32 mask, u32 ack_mask,
 				u32 reg_set, u32 reg_sta, u32 reg_en)
 {
-	u32 val = 0;
+	u32 val;
 
 	if (reg_set)
 		regmap_write(map, reg_set, mask);
@@ -62,7 +62,7 @@ static int set_bus_protection(struct regmap *map, u32 mask, u32 ack_mask,
 static int clear_bus_protection(struct regmap *map, u32 mask, u32 ack_mask,
 				u32 reg_clr, u32 reg_sta, u32 reg_en)
 {
-	u32 val = 0;
+	u32 val;
 
 	if (reg_clr)
 		regmap_write(map, reg_clr, mask);
@@ -108,11 +108,8 @@ int mtk_scpsys_ext_set_bus_protection(const struct bus_prot *bp_table,
 			return -EINVAL;
 		}
 
-		if (ret) {
-			pr_err("scpsys set_bus_protection failed %d\n",
-			       bp_table[i].type);
+		if (ret)
 			return ret;
-		}
 	}
 
 	return 0;

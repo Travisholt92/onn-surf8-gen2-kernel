@@ -31,9 +31,6 @@
 #include <linux/workqueue.h>
 #include <linux/kthread.h>
 #include <mt-plat/aee.h>
-#include <linux/of.h>
-#include <linux/of_address.h>
-#include <linux/platform_device.h>
 
 #ifdef GED_DEBUG_FS
 #include "ged_debugFS.h"

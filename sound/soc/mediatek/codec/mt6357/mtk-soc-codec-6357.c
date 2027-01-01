@@ -328,7 +328,7 @@ static void ClsqEnable(bool enable)
 	} else {
 		ClsqCount--;
 		if (ClsqCount < 0) {
-			pr_debug("%s count <0\n", __func__);
+			pr_debug("%s(), count <0\n", __func__);
 			ClsqCount = 0;
 		}
 		if (ClsqCount == 0) {
@@ -386,7 +386,7 @@ static void NvregEnable(bool enable)
 			/* Disable AUDGLB */
 		}
 		if (NvRegCount < 0) {
-			pr_debug("NvRegCount <0 =%d\n ", NvRegCount);
+			pr_debug("%s(), <0 =%d\n ", __func__, NvRegCount);
 			NvRegCount = 0;
 		}
 	}
@@ -449,7 +449,7 @@ int set_codec_ops(struct mtk_codec_ops *ops)
 }
 static int audio_get_auxadc_value(void)
 {
-#if defined(CONFIG_MTK_AUXADC_INTF) && defined(_GIT318_PMIC_READY)
+#if defined(CONFIG_MTK_AUXADC_INTF)
 	return pmic_get_auxadc_value(AUXADC_LIST_HPOFS_CAL);
 #else
 	return 0;
@@ -457,7 +457,7 @@ static int audio_get_auxadc_value(void)
 }
 static int get_accdet_auxadc(void)
 {
-#if defined(CONFIG_MTK_AUXADC_INTF) && defined(_GIT318_PMIC_READY)
+#if defined(CONFIG_MTK_AUXADC_INTF)
 	return pmic_get_auxadc_value(AUXADC_LIST_ACCDET);
 #else
 	return 0;
@@ -473,7 +473,7 @@ void Auddrv_Read_Efuse_HPOffset(void)
 	int i = 0, j = 0;
 	U32 efusevalue[3];
 
-	pr_debug("%s (+)\n", __func__);
+	pr_debug("%s()", __func__);
 	/* 1. enable efuse ctrl engine clock */
 	ret = pmic_config_interface(0x026C, 0x0040, 0xFFFF, 0);
 	ret = pmic_config_interface(0x024E, 0x0004, 0xFFFF, 0);
@@ -493,7 +493,7 @@ void Auddrv_Read_Efuse_HPOffset(void)
 		while (reg_val == 1) {
 			ret = pmic_read_interface(0xC1A, &reg_val, 0x1, 0);
 			pr_debug(
-				 "%s polling 0xC1A=0x%x\n", __func__,
+				 "%s() polling 0xC1A=0x%x\n", __func__,
 				 reg_val);
 		}
 		udelay(1000);
@@ -530,7 +530,6 @@ void Auddrv_Read_Efuse_HPOffset(void)
 		 RG_AUDHPRFINETRIM_VAUDP15_SPKHP);
 #endif
 #endif
-	pr_debug("%s(-)\n", __func__);
 }
 EXPORT_SYMBOL(Auddrv_Read_Efuse_HPOffset);
 #ifndef BYPASS_HPIMP
@@ -1084,6 +1083,7 @@ static void mtk_read_hp_detection_parameter(struct mtk_hpdet_param *hpdet_param)
 	hpdet_param->resistance_second_threshold = 1000;
 	/* Resistance Threshold of phase 1 and phase 0 */
 }
+
 static int mtk_calculate_impedance_formula(int pcm_offset, int aux_diff)
 {
 	/* The formula is from DE programming guide */
@@ -1091,8 +1091,11 @@ static int mtk_calculate_impedance_formula(int pcm_offset, int aux_diff)
 	/* R = V /I */
 	/* V = auxDiff * (1800mv /auxResolution)  /TrimBufGain */
 	/* I =  pcmOffset * DAC_constant * Gsdm * Gibuf */
-	return DIV_ROUND_CLOSEST(3600000 / pcm_offset * aux_diff, 7832);
+	long val = 3600000 / pcm_offset * aux_diff;
+
+	return (int)DIV_ROUND_CLOSEST(val, 7832);
 }
+
 static int mtk_calculate_hp_impedance(int dc_init, int dc_input,
 				      short pcm_offset,
 				      const unsigned int detect_times)
@@ -1802,12 +1805,51 @@ unsigned int get_anaoffset_value(struct ana_trim_offset *offset)
 	return ret;
 }
 
+static int pick_hp_finetrim(int offset_base,
+			    int offset_finetrim_1,
+			    int offset_finetrim_3)
+{
+	if (abs(offset_base) < abs(offset_finetrim_1)) {
+		if (abs(offset_base) < abs(offset_finetrim_3))
+			return 0x0;
+		else
+			return 0x3;
+	} else {
+		if (abs(offset_finetrim_1) < abs(offset_finetrim_3))
+			return 0x1;
+		else
+			return 0x3;
+	}
+}
+
+static int pick_spk_finetrim(int offset_base,
+			     int offset_finetrim_2,
+			     int offset_finetrim_3)
+{
+	if (abs(offset_base) < abs(offset_finetrim_2)) {
+		if (abs(offset_base) < abs(offset_finetrim_3))
+			return 0x0;
+		else
+			return 0x3;
+	} else {
+		if (abs(offset_finetrim_2) < abs(offset_finetrim_3))
+			return 0x2;
+		else
+			return 0x3;
+	}
+}
+
 static void set_lr_trim_code(void)
 {
 	int hpl_base = 0, hpr_base = 0;
 	int hpl_min = 0, hpr_min = 0;
+	int hpl_ceiling = 0, hpr_ceiling = 0;
+	int hpl_floor = 0, hpr_floor = 0;
+	int hpl_finetrim_3 = 0, hpr_finetrim_3 = 0;
 	int trimcode[2] = { 0, 0 };
 	int finetrim[2] = { 0, 0 };
+	int trimcodel_ceiling = 0, trimcoder_ceiling = 0;
+	int trimcodel_floor = 0, trimcoder_floor = 0;
 	int tmp = 0;
 	bool code_change = false;
 
@@ -1847,66 +1889,100 @@ static void set_lr_trim_code(void)
 		code_change  = false;
 		hpl_min = hpl_dc_offset;
 		hpr_min = hpr_dc_offset;
-		if (hpl_base > 0)
-			trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] =
-				(((abs(hpl_base) * 3) /
-				    abs(hpl_base - hpl_min)) + 1) / 2;
-		else if (hpl_base < 0)
-			trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] =
-				(((abs(hpl_base) * 3) /
-				    abs(hpl_base - hpl_min)) + 1) / 2 + 8;
 
-		if (hpr_base > 0)
-			trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] =
-				(((abs(hpr_base) * 3) /
-				    abs(hpr_base - hpr_min)) + 1) / 2;
-		else if (hpr_base < 0)
-			trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] =
-				(((abs(hpr_base) * 3) /
-				    abs(hpr_base - hpr_min)) + 1) / 2 + 8;
+		/* Check floor & ceiling to avoid rounding error */
+		if (hpl_base > 0) {
+			trimcodel_floor = (abs(hpl_base) * 3) /
+				(abs(hpl_base - hpl_min));
+			trimcodel_ceiling = trimcodel_floor + 1;
+		} else if (hpl_base < 0) {
+			trimcodel_floor = (abs(hpl_base) * 3) /
+				(abs(hpl_base - hpl_min)) + 8;
+			trimcodel_ceiling = trimcodel_floor + 1;
+		}
+
+		if (hpr_base > 0) {
+			trimcoder_floor = (abs(hpr_base) * 3) /
+				(abs(hpr_base - hpr_min));
+			trimcoder_ceiling = trimcoder_floor + 1;
+		} else if (hpr_base < 0) {
+			trimcoder_floor = (abs(hpr_base) * 3) /
+				(abs(hpr_base - hpr_min)) + 8;
+			trimcoder_ceiling = trimcoder_floor + 1;
+		}
 	}
 
-	/* channel L */
-	Ana_Set_Reg(AUDDEC_ELR_0,
-		    trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] << HPTRIM_L_SHIFT,
+	/* Get the best trim code from floor and ceiling value */
+	/* Get floor trim code */
+	Ana_Set_Reg(AUDDEC_ELR_0, trimcodel_floor << HPTRIM_L_SHIFT,
 		    HPTRIM_L_MASK);
-	/* channel R */
-	Ana_Set_Reg(AUDDEC_ELR_0,
-		    trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] << HPTRIM_R_SHIFT,
+	Ana_Set_Reg(AUDDEC_ELR_0, trimcoder_floor << HPTRIM_R_SHIFT,
 		    HPTRIM_R_MASK);
+	get_hp_trim_offset();
+	hpl_floor = hpl_dc_offset;
+	hpr_floor = hpr_dc_offset;
+
+	/* Get ceiling trim code */
+	Ana_Set_Reg(AUDDEC_ELR_0, trimcodel_ceiling << HPTRIM_L_SHIFT,
+		    HPTRIM_L_MASK);
+	Ana_Set_Reg(AUDDEC_ELR_0, trimcoder_ceiling << HPTRIM_R_SHIFT,
+		    HPTRIM_R_MASK);
+	get_hp_trim_offset();
+	hpl_ceiling = hpl_dc_offset;
+	hpr_ceiling = hpr_dc_offset;
+
+	/* Choose the best & update DC offset */
+	if (abs(hpl_ceiling) < abs(hpl_floor)) {
+		hpl_base = hpl_ceiling;
+		trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] = trimcodel_ceiling;
+	} else {
+		hpl_base = hpl_floor;
+		trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] = trimcodel_floor;
+	}
+	if (abs(hpr_ceiling) < abs(hpr_floor)) {
+		hpr_base = hpr_ceiling;
+		trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] = trimcoder_ceiling;
+	} else {
+		hpr_base = hpr_floor;
+		trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] = trimcoder_floor;
+	}
+
 	/* Step2: Trim code refine +1/0/-1 */
 	usleep_range(10*1000, 15*1000);
-	get_hp_trim_offset();
-	hpl_base = hpl_dc_offset;
-	hpr_base = hpr_dc_offset;
 	if (hpl_base == 0 && hpr_base == 0)
 		goto EXIT;
-	if (hpl_base > 0) {
+	if ((hpl_base > 0) &&
+		(trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] != 0x7) &&
+		(trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] != 0x8)) {
 		tmp = trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] +
-		      ((trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] > 7) ? -1 : 1);
+			((trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] > 7) ? -1 : 1);
 		Ana_Set_Reg(AUDDEC_ELR_0,
-			    tmp << HPTRIM_L_SHIFT, HPTRIM_L_MASK);
+			tmp << HPTRIM_L_SHIFT, HPTRIM_L_MASK);
 		code_change = true;
-	} else if (hpl_base < 0 &&
-		   trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] != 0) {
+	} else if ((hpl_base < 0) &&
+		   (trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] != 0) &&
+		   (trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] != 0xf)) {
 		tmp = trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] -
-		      ((trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] > 7) ? -1 : 1);
+			((trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] > 7) ? -1 : 1);
 		Ana_Set_Reg(AUDDEC_ELR_0,
-			    tmp << HPTRIM_L_SHIFT, HPTRIM_L_MASK);
+			tmp << HPTRIM_L_SHIFT, HPTRIM_L_MASK);
 		code_change = true;
 	}
-	if (hpr_base > 0) {
+	if ((hpr_base > 0) &&
+		(trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] != 0x7) &&
+		(trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] != 0x8)) {
 		tmp = trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] +
-		      ((trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] > 7) ? -1 : 1);
+			((trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] > 7) ? -1 : 1);
 		Ana_Set_Reg(AUDDEC_ELR_0,
-			    tmp << HPTRIM_R_SHIFT, HPTRIM_R_MASK);
+			tmp << HPTRIM_R_SHIFT, HPTRIM_R_MASK);
 		code_change = true;
-	} else if (hpr_base < 0 &&
-		   trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] != 0) {
+	} else if ((hpr_base < 0) &&
+		(trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] != 0) &&
+		(trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] != 0xf)) {
 		tmp = trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] -
-		      ((trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] > 7) ? -1 : 1);
+			((trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] > 7) ? -1 : 1);
 		Ana_Set_Reg(AUDDEC_ELR_0,
-			    tmp << HPTRIM_R_SHIFT, HPTRIM_R_MASK);
+			tmp << HPTRIM_R_SHIFT, HPTRIM_R_MASK);
 		code_change = true;
 	}
 	if (code_change) {
@@ -1916,30 +1992,59 @@ static void set_lr_trim_code(void)
 		hpl_min = hpl_dc_offset;
 		hpr_min = hpr_dc_offset;
 		if (hpl_base > 0 &&
-		    (hpl_min >= 0 || abs(hpl_min) < abs(hpl_base)))
-			trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] =
+		    (hpl_min >= 0 || abs(hpl_min) < abs(hpl_base))) {
+			if ((trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] != 0x7) &&
+			(trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] != 0x8)) {
+				trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] =
 				trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] +
 				((trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] > 7) ?
-				 -1 : 1);
-		else if (hpl_base < 0 &&
-			 (hpl_min <= 0 || abs(hpl_min) < abs(hpl_base)))
-			trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] =
+				-1 : 1);
+			} else
+				pr_debug("%s(), [Step2][L>0, bit-overflow!!], don't refine, trimcodel = %d\n",
+					 __func__,
+					 trimcode[AUDIO_ANALOG_CHANNELS_LEFT1]);
+		} else if (hpl_base < 0 &&
+			(hpl_min <= 0 || abs(hpl_min) < abs(hpl_base))) {
+			if ((trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] != 0) &&
+			(trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] != 0xf)) {
+				trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] =
 				trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] -
 				((trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] > 7) ?
-				 -1 : 1);
+				-1 : 1);
+			} else {
+				pr_debug("%s(), [Step2][L<0, bit-overflow!!], don't refine, trimcodel = %d\n",
+					 __func__,
+					 trimcode[AUDIO_ANALOG_CHANNELS_LEFT1]);
+			}
+		}
 
 		if (hpr_base > 0 &&
-		    (hpr_min >= 0 || abs(hpr_min) < abs(hpr_base)))
-			trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] =
+		    (hpr_min >= 0 || abs(hpr_min) < abs(hpr_base))) {
+			if ((trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] != 0x7) &&
+			(trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] != 0x8)) {
+				trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] =
 				trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] +
 				((trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] > 7) ?
-				 -1 : 1);
-		else if (hpr_base < 0 &&
-			 (hpr_min <= 0 || abs(hpr_min) < abs(hpr_base)))
-			trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] =
+				-1 : 1);
+			} else {
+				pr_debug("%s(), [Step2][R>0, bit-overflow!!], don't refine, trimcoder = %d\n",
+					__func__,
+					trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1]);
+			}
+		} else if (hpr_base < 0 &&
+			(hpr_min <= 0 || abs(hpr_min) < abs(hpr_base))) {
+			if ((trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] != 0) &&
+			(trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] != 0xf)) {
+				trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] =
 				trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] -
 				((trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] > 7) ?
-				 -1 : 1);
+				-1 : 1);
+			} else {
+				pr_debug("%s(), [Step2][R<0, bit-overflow!!], don't refine, trimcoder = %d\n",
+					__func__,
+					trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1]);
+			}
+		}
 	}
 	/* channel L */
 	Ana_Set_Reg(AUDDEC_ELR_0,
@@ -1949,6 +2054,7 @@ static void set_lr_trim_code(void)
 	Ana_Set_Reg(AUDDEC_ELR_0,
 		    trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] << HPTRIM_R_SHIFT,
 		    HPTRIM_R_MASK);
+
 	/* Step3: Trim code fine tune */
 	usleep_range(10*1000, 15*1000);
 	get_hp_trim_offset();
@@ -1984,20 +2090,44 @@ static void set_lr_trim_code(void)
 		code_change = false;
 		hpl_min = hpl_dc_offset;
 		hpr_min = hpr_dc_offset;
+		if (hpl_base > 0 || hpr_base > 0) {
+			Ana_Set_Reg(AUDDEC_ELR_0, 0x3 << HPFINETRIM_L_SHIFT,
+				    HPFINETRIM_L_MASK);
+			Ana_Set_Reg(AUDDEC_ELR_0, 0x3 << HPFINETRIM_R_SHIFT,
+				    HPFINETRIM_R_MASK);
+			usleep_range(10*1000, 15*1000);
+			get_hp_trim_offset();
+			code_change = false;
+			hpl_finetrim_3 = hpl_dc_offset;
+			hpr_finetrim_3 = hpr_dc_offset;
+		}
 		/* channel L */
 		Ana_Set_Reg(AUDDEC_ELR_0, 0x0 << HPFINETRIM_L_SHIFT,
 			    HPFINETRIM_L_MASK);
 		/* channel R*/
 		Ana_Set_Reg(AUDDEC_ELR_0, 0x0 << HPFINETRIM_R_SHIFT,
 			    HPFINETRIM_R_MASK);
-		if (hpl_base > 0 &&
-		    (hpl_min >= 0 || abs(hpl_min) < abs(hpl_base)))
-			finetrim[AUDIO_ANALOG_CHANNELS_LEFT1] = 0x1;
+		if (hpl_base > 0) {
+			/* Choose base, finetrim=1, and finetrim=3 */
+			finetrim[AUDIO_ANALOG_CHANNELS_LEFT1] =
+				pick_hp_finetrim(hpl_base,
+						 hpl_min,
+						 hpl_finetrim_3);
+			pr_debug("%s(), [Step3] refine finetriml = %d\n",
+				__func__,
+				finetrim[AUDIO_ANALOG_CHANNELS_LEFT1]);
+		}
+		if (hpr_base > 0) {
+			/* Choose base, finetrim=1, and finetrim=3 */
+			finetrim[AUDIO_ANALOG_CHANNELS_RIGHT1] =
+				pick_hp_finetrim(hpr_base,
+						 hpr_min,
+						 hpr_finetrim_3);
+			pr_debug("%s(), [Step3] refine finetrimr = %d\n",
+				__func__,
+				finetrim[AUDIO_ANALOG_CHANNELS_RIGHT1]);
 
-		if (hpr_base > 0 &&
-		    (hpr_min >= 0 || abs(hpr_min) < abs(hpr_base)))
-			finetrim[AUDIO_ANALOG_CHANNELS_RIGHT1] = 0x1;
-
+		}
 		if (hpl_base < 0 && hpl_min >= 0 &&
 		    (abs(hpl_min) < abs(hpl_base)))
 			finetrim[AUDIO_ANALOG_CHANNELS_LEFT1] = 0x2;
@@ -2005,70 +2135,15 @@ static void set_lr_trim_code(void)
 		if (hpr_base < 0 && hpr_min >= 0 &&
 		    (abs(hpr_min) < abs(hpr_base)))
 			finetrim[AUDIO_ANALOG_CHANNELS_RIGHT1] = 0x2;
-
-		if (hpl_min < 0 || hpr_min < 0) {
-			if (hpl_min < 0 && hpl_base > 0) {
-				/* channel L */
-				Ana_Set_Reg(AUDDEC_ELR_0,
-					    0x3 << HPFINETRIM_L_SHIFT,
-					    HPFINETRIM_L_MASK);
-				code_change = true;
-			}
-			if (hpr_min < 0  && hpr_base > 0) {
-				/* channel R */
-				Ana_Set_Reg(AUDDEC_ELR_0,
-					    0x3 << HPFINETRIM_R_SHIFT,
-					    HPFINETRIM_R_MASK);
-				code_change = true;
-			}
-			pr_debug("%s(), step3_2 > 0 AUDDEC_ELR_0 = 0x%x\n ",
-				 __func__, Ana_Get_Reg(AUDDEC_ELR_0));
-			if (code_change) {
-				usleep_range(10*1000, 15*1000);
-				get_hp_trim_offset();
-				code_change = false;
-				hpl_min = hpl_dc_offset;
-				hpr_min = hpr_dc_offset;
-
-				/* channel L */
-				Ana_Set_Reg(AUDDEC_ELR_0,
-					    0x0 << HPFINETRIM_L_SHIFT,
-					    HPFINETRIM_L_MASK);
-				/* channel R*/
-				Ana_Set_Reg(AUDDEC_ELR_0,
-					    0x0 << HPFINETRIM_R_SHIFT,
-					    HPFINETRIM_R_MASK);
-
-				if (hpl_base > 0 && (hpl_min >= 0 ||
-				    abs(hpl_min) < abs(hpl_base)))
-					finetrim[AUDIO_ANALOG_CHANNELS_LEFT1] =
-						0x3;
-				else if (hpl_base < 0 &&
-					 (hpl_min <= 0 ||
-					  abs(hpl_min) < abs(hpl_base)))
-					finetrim[AUDIO_ANALOG_CHANNELS_LEFT1] =
-						0x2;
-				if (hpr_base > 0 &&
-				    (hpr_min >= 0 ||
-				     abs(hpr_min) < abs(hpr_base)))
-					finetrim[AUDIO_ANALOG_CHANNELS_RIGHT1] =
-						0x3;
-				else if (hpr_base < 0 &&
-					 (hpr_min <= 0 ||
-					  abs(hpr_min) < abs(hpr_base)))
-					finetrim[AUDIO_ANALOG_CHANNELS_RIGHT1] =
-						0x2;
-			}
-		}
 	}
 
 	/* channel L */
 	Ana_Set_Reg(AUDDEC_ELR_0,
 		    finetrim[AUDIO_ANALOG_CHANNELS_LEFT1] <<
-			HPFINETRIM_L_SHIFT, HPFINETRIM_L_MASK);
+		    HPFINETRIM_L_SHIFT, HPFINETRIM_L_MASK);
 	Ana_Set_Reg(AUDDEC_ELR_0,
 		    finetrim[AUDIO_ANALOG_CHANNELS_RIGHT1] <<
-			HPFINETRIM_R_SHIFT, HPFINETRIM_R_MASK);
+		    HPFINETRIM_R_SHIFT, HPFINETRIM_R_MASK);
 
 	/* 4 pole fine trim */
 	usleep_range(10*1000, 15*1000);
@@ -2076,6 +2151,18 @@ static void set_lr_trim_code(void)
 	hpl_base = hpl_dc_offset;
 	hpr_base = hpr_dc_offset;
 EXIT:
+	/* check trimcode is valid */
+	if ((trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] < 0 ||
+	    trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] > 0xf) ||
+	    (finetrim[AUDIO_ANALOG_CHANNELS_LEFT1] < 0 ||
+	    finetrim[AUDIO_ANALOG_CHANNELS_LEFT1] > 0x3) ||
+	    (trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] < 0 ||
+	    trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] > 0xf) ||
+	    (finetrim[AUDIO_ANALOG_CHANNELS_RIGHT1] < 0 ||
+	    finetrim[AUDIO_ANALOG_CHANNELS_RIGHT1] > 0x3))
+		pr_info("%s(), [Warning], invalid trimcode/finetrime (3pole)\n",
+			__func__);
+
 	set_anaoffset_value(&hp_3pole_anaoffset,
 			    trimcode[AUDIO_ANALOG_CHANNELS_LEFT1],
 			    trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1],
@@ -2086,7 +2173,7 @@ EXIT:
 	    (finetrim[AUDIO_ANALOG_CHANNELS_LEFT1] == 0x0)) {
 		finetrim[AUDIO_ANALOG_CHANNELS_LEFT1] = 0x2;
 	} else if ((hpl_base < 0) &&
-		   (finetrim[AUDIO_ANALOG_CHANNELS_LEFT1] == 0x2)) {
+		(finetrim[AUDIO_ANALOG_CHANNELS_LEFT1] == 0x2)) {
 		finetrim[AUDIO_ANALOG_CHANNELS_LEFT1] = 0x0;
 		trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] =
 			trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] -
@@ -2096,13 +2183,26 @@ EXIT:
 	    (finetrim[AUDIO_ANALOG_CHANNELS_RIGHT1] == 0x0)) {
 		finetrim[AUDIO_ANALOG_CHANNELS_RIGHT1] = 0x2;
 	} else if ((hpr_base  < 0) &&
-		   (finetrim[AUDIO_ANALOG_CHANNELS_RIGHT1] == 0x2)) {
+		(finetrim[AUDIO_ANALOG_CHANNELS_RIGHT1] == 0x2)) {
 		finetrim[AUDIO_ANALOG_CHANNELS_RIGHT1] = 0x0;
 		trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] =
 			trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] -
 			((trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] > 7) ?
 			 -1 : 1);
 	}
+
+	/* check trimcode is valid */
+	if ((trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] < 0 ||
+	    trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] > 0xf) ||
+	    (finetrim[AUDIO_ANALOG_CHANNELS_LEFT1] < 0 ||
+	    finetrim[AUDIO_ANALOG_CHANNELS_LEFT1] > 0x3) ||
+	    (trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] < 0 ||
+	    trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1] > 0xf) ||
+	    (finetrim[AUDIO_ANALOG_CHANNELS_RIGHT1] < 0 ||
+	    finetrim[AUDIO_ANALOG_CHANNELS_RIGHT1] > 0x3))
+		pr_info("%s(), [Warning], invalid trimcode/finetrime (4pole)\n",
+			__func__);
+
 	set_anaoffset_value(&hp_4pole_anaoffset,
 			    trimcode[AUDIO_ANALOG_CHANNELS_LEFT1],
 			    trimcode[AUDIO_ANALOG_CHANNELS_RIGHT1],
@@ -2122,14 +2222,20 @@ static void set_l_trim_code_spk(void)
 {
 	int hpl_base = 0;
 	int hpl_min = 0;
+	int hpl_ceiling = 0;
+	int hpl_floor = 0;
+	int hpl_finetrim_2 = 0;
+	int hpl_finetrim_3 = 0;
 	int trimcode[2] = { 0, 0 };
 	int finetrim[2] = { 0, 0 };
+	int trimcode_ceiling = 0;
+	int trimcode_floor = 0;
 	int trimcode_tmp = 0;
 
 	pr_debug("%s(), Start SPK DCtrim Calibrating\n", __func__);
 	Ana_Set_Reg(AUDDEC_ELR_0, 0x0, 0xffff);
-	Ana_Set_Reg(AUDDEC_ELR_0,
-		    0x0 << HPFINETRIM_L_SHIFT, HPFINETRIM_L_MASK);
+	Ana_Set_Reg(AUDDEC_ELR_0, 0x0 << HPFINETRIM_L_SHIFT,
+		    HPFINETRIM_L_MASK);
 	Ana_Set_Reg(AUDDEC_ELR_0,
 		    hp_3pole_anaoffset.hpr_trimecode << HPTRIM_R_SHIFT,
 		    HPTRIM_R_MASK);
@@ -2148,17 +2254,49 @@ static void set_l_trim_code_spk(void)
 			    0x2 << HPTRIM_L_SHIFT, HPTRIM_L_MASK);
 		usleep_range(10*1000, 15*1000);
 		hpl_min = get_spk_trim_offset(AUDIO_OFFSET_TRIM_MUX_HPL);
-		trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] =
-			(((abs(hpl_base) * 3) /
-			abs(hpl_base - hpl_min)) + 1) / 2;
+		/* Check floor and ceiling value to avoid rounding error */
+		trimcode_floor = (abs(hpl_base) * 3) /
+			(abs(hpl_base - hpl_min));
+		trimcode_ceiling = trimcode_floor + 1;
+		pr_debug("%s(), step1 > 0, get trim level trimcode_floor = %d, trimcode_ceiling = %d\n",
+			__func__, trimcode_floor, trimcode_ceiling);
 	} else {
 		Ana_Set_Reg(AUDDEC_ELR_0,
 			    0xa << HPTRIM_L_SHIFT, HPTRIM_L_MASK);
 		usleep_range(10*1000, 15*1000);
 		hpl_min = get_spk_trim_offset(AUDIO_OFFSET_TRIM_MUX_HPL);
-		trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] =
-			(((abs(hpl_base) * 3) /
-			abs(hpl_base - hpl_min)) + 1) / 2 + 8;
+		/* Check floor and ceiling value to avoid rounding error */
+		trimcode_floor = (abs(hpl_base) * 3) /
+			(abs(hpl_base - hpl_min)) + 8;
+		trimcode_ceiling = trimcode_floor + 1;
+		pr_debug("%s(), step1 < 0, get trim level trimcode_floor = %d, trimcode_ceiling = %d\n",
+			 __func__, trimcode_floor, trimcode_ceiling);
+	}
+
+	/* Get the best trim code from floor and ceiling value */
+	/* Get floor trim code */
+	Ana_Set_Reg(AUDDEC_ELR_0,
+		    trimcode_floor << HPTRIM_L_SHIFT, HPTRIM_L_MASK);
+	pr_debug("%s(), step1 floor AUDDEC_ELR_0 = 0x%x  trimcode_floor = %d\n",
+		 __func__, Ana_Get_Reg(AUDDEC_ELR_0), trimcode_floor);
+	hpl_floor = get_spk_trim_offset(AUDIO_OFFSET_TRIM_MUX_HPL);
+	mdelay(10);
+
+	/* Get ceiling trim code */
+	Ana_Set_Reg(AUDDEC_ELR_0,
+		    trimcode_ceiling << HPTRIM_L_SHIFT, HPTRIM_L_MASK);
+	pr_debug("%s(), step1 floor AUDDEC_ELR_0 = 0x%x  trimcode_ceiling = %d\n",
+		 __func__, Ana_Get_Reg(AUDDEC_ELR_0), trimcode_ceiling);
+	hpl_ceiling = get_spk_trim_offset(AUDIO_OFFSET_TRIM_MUX_HPL);
+	mdelay(10);
+
+	/* Choose the best */
+	if (abs(hpl_ceiling) < abs(hpl_floor)) {
+		hpl_base = hpl_ceiling;
+		trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] = trimcode_ceiling;
+	} else {
+		hpl_base = hpl_floor;
+		trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] = trimcode_floor;
 	}
 
 	Ana_Set_Reg(AUDDEC_ELR_0,
@@ -2170,19 +2308,26 @@ static void set_l_trim_code_spk(void)
 	if (hpl_base == 0)
 		goto EXIT;
 	if (hpl_base > 0) {
-		trimcode_tmp =
+		if ((trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] != 0x7) &&
+			(trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] != 0x8)) {
+			trimcode_tmp =
 			trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] +
 			((trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] > 7) ? -1 : 1);
-		Ana_Set_Reg(AUDDEC_ELR_0,
-			    trimcode_tmp << HPTRIM_L_SHIFT, HPTRIM_L_MASK);
-		usleep_range(10*1000, 15*1000);
-		hpl_min = get_spk_trim_offset(AUDIO_OFFSET_TRIM_MUX_HPL);
-		if (hpl_min >= 0 ||  abs(hpl_min) < abs(hpl_base)) {
-			trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] = trimcode_tmp;
-			hpl_base = hpl_min;
+			Ana_Set_Reg(AUDDEC_ELR_0,
+				    trimcode_tmp << HPTRIM_L_SHIFT,
+				    HPTRIM_L_MASK);
+			usleep_range(10*1000, 15*1000);
+			hpl_min =
+				get_spk_trim_offset(AUDIO_OFFSET_TRIM_MUX_HPL);
+			if (hpl_min >= 0 ||  abs(hpl_min) < abs(hpl_base)) {
+				trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] =
+					trimcode_tmp;
+				hpl_base = hpl_min;
+			}
 		}
 	} else {
-		if (trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] != 0) {
+		if ((trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] != 0) &&
+			(trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] != 0xf)) {
 			trimcode_tmp =
 				trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] -
 				((trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] > 7) ?
@@ -2203,6 +2348,7 @@ static void set_l_trim_code_spk(void)
 	Ana_Set_Reg(AUDDEC_ELR_0,
 		    trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] << HPTRIM_L_SHIFT,
 		    HPTRIM_L_MASK);
+
 	/* Step3: Trim code fine tune */
 	if (hpl_base == 0)
 		goto EXIT;
@@ -2227,34 +2373,52 @@ static void set_l_trim_code_spk(void)
 			}
 		}
 	} else {
+		/* SPK+HP finetrim=3 compensates positive DC value */
+		/* choose the best fine trim */
 		Ana_Set_Reg(AUDDEC_ELR_0,
 			    0x2 << HPFINETRIM_L_SHIFT, HPFINETRIM_L_MASK);
 		usleep_range(10*1000, 15*1000);
-		hpl_min = get_spk_trim_offset(AUDIO_OFFSET_TRIM_MUX_HPL);
-		if (hpl_min <= 0 || abs(hpl_min) < abs(hpl_base)) {
+		hpl_finetrim_2 = get_spk_trim_offset(AUDIO_OFFSET_TRIM_MUX_HPL);
+		if (hpl_finetrim_2 <= 0 ||
+			abs(hpl_finetrim_2) < abs(hpl_base)) {
 			finetrim[AUDIO_ANALOG_CHANNELS_LEFT1] = 0x2;
-			hpl_base = hpl_min;
+			hpl_base = hpl_finetrim_2;
 		} else {
+			/* base and finetrim=2 across zero */
+			/* Choose best from base, finetrim=2, and finetrim=3 */
 			Ana_Set_Reg(AUDDEC_ELR_0,
 				    0x3 << HPFINETRIM_L_SHIFT,
 				    HPFINETRIM_L_MASK);
 			usleep_range(10*1000, 15*1000);
-			hpl_min =
+			hpl_finetrim_3 =
 				get_spk_trim_offset(AUDIO_OFFSET_TRIM_MUX_HPL);
-			if (hpl_min <= 0 && abs(hpl_min) < abs(hpl_base)) {
-				finetrim[AUDIO_ANALOG_CHANNELS_LEFT1] = 0x3;
-				hpl_base = hpl_min;
-			}
+			finetrim[AUDIO_ANALOG_CHANNELS_LEFT1] =
+				pick_spk_finetrim(hpl_base,
+						  hpl_finetrim_2,
+						  hpl_finetrim_3);
+			if (finetrim[AUDIO_ANALOG_CHANNELS_LEFT1] == 0x2)
+				hpl_base = hpl_finetrim_2;
+			else if (finetrim[AUDIO_ANALOG_CHANNELS_LEFT1] == 0x3)
+				hpl_base = hpl_finetrim_3;
 		}
 	}
 	Ana_Set_Reg(AUDDEC_ELR_0,
 		    finetrim[AUDIO_ANALOG_CHANNELS_LEFT1] << HPFINETRIM_L_SHIFT,
 		    HPFINETRIM_L_MASK);
+
 	/* 4 pole fine trim */
 	usleep_range(10*1000, 15*1000);
 	hpl_base = get_spk_trim_offset(AUDIO_OFFSET_TRIM_MUX_HPL);
 	spkl_dc_offset = hpl_base;
 EXIT:
+	/* check trimcode is valid */
+	if ((trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] < 0 ||
+	    trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] > 0xf) ||
+	    (finetrim[AUDIO_ANALOG_CHANNELS_LEFT1] < 0 ||
+	    finetrim[AUDIO_ANALOG_CHANNELS_LEFT1] > 0x3))
+		pr_info("%s(), [Warning], invalid trimcode/finetrime (3pole)\n",
+			__func__);
+
 	set_anaoffset_value(&hp_3pole_anaoffset,
 			    trimcode[AUDIO_ANALOG_CHANNELS_LEFT1],
 			    hp_3pole_anaoffset.hpr_trimecode,
@@ -2272,6 +2436,14 @@ EXIT:
 			((trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] > 7) ? -1 : 1);
 	}
 
+	/* check trimcode is valid */
+	if ((trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] < 0 ||
+	    trimcode[AUDIO_ANALOG_CHANNELS_LEFT1] > 0xf) ||
+	    (finetrim[AUDIO_ANALOG_CHANNELS_LEFT1] < 0 ||
+	    finetrim[AUDIO_ANALOG_CHANNELS_LEFT1] > 0x3))
+		pr_info("%s(), [Warning], invalid trimcode/finetrime (4pole)\n",
+			__func__);
+
 	set_anaoffset_value(&spk_4pole_anaoffset,
 			    trimcode[AUDIO_ANALOG_CHANNELS_LEFT1],
 			    hp_4pole_anaoffset.hpr_trimecode,
@@ -2281,7 +2453,7 @@ EXIT:
 		 __func__, Ana_Get_Reg(AUDDEC_ELR_0),
 		 get_anaoffset_value(&spk_3pole_anaoffset),
 		 get_anaoffset_value(&spk_4pole_anaoffset),
-		spkl_dc_offset, hpr_dc_offset);
+		 spkl_dc_offset, hpr_dc_offset);
 	/* clear AUDDEC_ELR_0 setting */
 	Ana_Set_Reg(AUDDEC_ELR_0, 0x0, 0xffff);
 }
@@ -2666,6 +2838,7 @@ static struct snd_soc_dai_driver mtk_6357_dai_codecs[] = {
 };
 static void TurnOnDacPower(int device)
 {
+	pr_debug("%s()\n", __func__);
 	audckbufEnable(true);
 	/* gpio mosi mode */
 	set_playback_gpio(true);
@@ -2728,7 +2901,7 @@ static void TurnOnDacPower(int device)
 }
 static void TurnOffDacPower(void)
 {
-	pr_debug("%s\n", __func__);
+	pr_debug("%s()\n", __func__);
 	setDlMtkifSrc(false);
 	/* DL scrambler disabling sequence */
 	Ana_Set_Reg(AFUNC_AUD_CON2, 0x0000, 0xffff);
@@ -4103,7 +4276,7 @@ static int hp_impedance_get(struct snd_kcontrol *kcontrol,
 			    struct snd_ctl_elem_value *ucontrol)
 {
 #ifdef BYPASS_HPIMP
-	pr_debug("%s(), calculate hp_impedance\n", __func__);
+	pr_debug("%s(), bypass hp_impedance\n", __func__);
 	ucontrol->value.integer.value[0] = 32;
 	return 0;
 #else
@@ -4750,27 +4923,6 @@ static const char *const Audio_AnalogMic_Mode[] = {
 /* here start uplink power function */
 static const char * const Pmic_Test_function[] = { "Off", "On" };
 static const char * const Pmic_LPBK_function[] = { "Off", "LPBK3" };
-
-static const char * const Pmic_Loopback_UL_Mode[] = {
-	"OFF", "AMIC", "HEADSET_MIC"};
-static const char * const Pmic_Loopback_DL_Mode[] = {
-	"OFF", "SPEAKER", "HEADSET_HP"};
-
-static int Codec_Loopback_UL_Mode;
-static int Codec_Loopback_DL_Mode;
-
-enum codec_loopback_ul_type {
-	AUDIO_ANALOG_UL_OFF = 0,
-	AUDIO_ANALOG_LOOP_AMIC,
-	AUDIO_ANALOG_LOOP_HEADSET_MIC,
-};
-
-enum codec_loopback_dl_type {
-	AUDIO_ANALOG_DL_OFF = 0,
-	AUDIO_ANALOG_LOOP_SPEAKER,
-	AUDIO_ANALOG_LOOP_HEADSET_HP,
-};
-
 static const struct soc_enum Audio_UL_Enum[] = {
 	SOC_ENUM_SINGLE_EXT(ARRAY_SIZE(ADC_function), ADC_function),
 	SOC_ENUM_SINGLE_EXT(ARRAY_SIZE(ADC_function), ADC_function),
@@ -5560,7 +5712,7 @@ static int Audio_MICBIAS0_Set(struct snd_kcontrol *kcontrol,
 	mutex_lock(&Ana_Power_Mutex);
 	if (ucontrol->value.integer.value[0]) {
 		if (audio_micbias0_on) {
-			pr_debug("%s MICBIAS0 has already been enabled\n", __func__);
+			pr_debug("%s MICBIAS0 already enabled\n", __func__);
 		} else {
 			audckbufEnable(true);
 			NvregEnable(true);
@@ -5590,297 +5742,7 @@ static const struct soc_enum Pmic_Test_Enum[] = {
 			    Pmic_Test_function),
 	SOC_ENUM_SINGLE_EXT(ARRAY_SIZE(Pmic_LPBK_function),
 			    Pmic_LPBK_function),
-	SOC_ENUM_SINGLE_EXT(ARRAY_SIZE(Pmic_Loopback_UL_Mode),
-				Pmic_Loopback_UL_Mode),
-	SOC_ENUM_SINGLE_EXT(ARRAY_SIZE(Pmic_Loopback_DL_Mode),
-				Pmic_Loopback_DL_Mode),
 };
-
-static void Set_Mic_Source(int source) /* 1: headset mic 0: analog mic */
-{
-	pr_debug("%s source = %s\n", __func__, source?"Headset Mic":"AMIC");
-
-	if (source)
-		mCodec_data->mAudio_Ana_Mux[AUDIO_MICSOURCE_MUX_IN_1] = 1;
-	else
-		mCodec_data->mAudio_Ana_Mux[AUDIO_MICSOURCE_MUX_IN_1] = 0;
-}
-
-static void Enable_ADC_In(bool enable)
-{
-	int adc1, adc2;
-
-	adc1 = AUDIO_ANALOG_DEVICE_IN_ADC1;
-	adc2 = AUDIO_ANALOG_DEVICE_IN_ADC2;
-
-	pr_debug("%s enable = %d\n", __func__, enable);
-
-	if (enable) {
-		if (mCodec_data->mAudio_Ana_DevicePower[adc1] == false) {
-			if (mAudio_Analog_Mic1_mode ==
-					AUDIO_ANALOGUL_MODE_ACC)
-				TurnOnADcPowerACC(adc1,	true);
-			else if (mAudio_Analog_Mic1_mode ==
-					 AUDIO_ANALOGUL_MODE_DCC)
-				TurnOnADcPowerDCC(adc1, true, 0);
-			else if (mAudio_Analog_Mic1_mode ==
-					 AUDIO_ANALOGUL_MODE_DMIC)
-				TurnOnADcPowerDmic(adc1, true);
-			else if (mAudio_Analog_Mic1_mode ==
-					 AUDIO_ANALOGUL_MODE_DCCECMDIFF)
-				TurnOnADcPowerDCC(adc1, true, 1);
-			else if (mAudio_Analog_Mic1_mode ==
-					 AUDIO_ANALOGUL_MODE_DCCECMSINGLE)
-				TurnOnADcPowerDCC(adc1, true, 2);
-			mCodec_data->mAudio_Ana_DevicePower[adc1] = true;
-		}
-
-		if (mCodec_data->mAudio_Ana_DevicePower[adc2] == false) {
-			if (mAudio_Analog_Mic2_mode ==
-					AUDIO_ANALOGUL_MODE_ACC)
-				TurnOnADcPowerACC(adc2,	true);
-			else if (mAudio_Analog_Mic2_mode ==
-					 AUDIO_ANALOGUL_MODE_DCC)
-				TurnOnADcPowerDCC(adc2, true, 0);
-			else if (mAudio_Analog_Mic2_mode ==
-					 AUDIO_ANALOGUL_MODE_DMIC)
-				TurnOnADcPowerDmic(adc2, true);
-			else if (mAudio_Analog_Mic2_mode ==
-					 AUDIO_ANALOGUL_MODE_DCCECMDIFF)
-				TurnOnADcPowerDCC(adc2,	true, 1);
-			else if (mAudio_Analog_Mic2_mode ==
-					 AUDIO_ANALOGUL_MODE_DCCECMSINGLE)
-				TurnOnADcPowerDCC(adc2,	true, 2);
-		}
-	} else {
-		if (mCodec_data->mAudio_Ana_DevicePower[adc1]) {
-			mCodec_data->mAudio_Ana_DevicePower[adc1] = false;
-			if (mAudio_Analog_Mic1_mode ==
-					AUDIO_ANALOGUL_MODE_ACC)
-				TurnOnADcPowerACC(adc1, false);
-			else if (mAudio_Analog_Mic1_mode ==
-					 AUDIO_ANALOGUL_MODE_DCC)
-				TurnOnADcPowerDCC(adc1,	false, 0);
-			else if (mAudio_Analog_Mic1_mode ==
-					 AUDIO_ANALOGUL_MODE_DMIC)
-				TurnOnADcPowerDmic(adc1, false);
-			else if (mAudio_Analog_Mic1_mode ==
-					 AUDIO_ANALOGUL_MODE_DCCECMDIFF)
-				TurnOnADcPowerDCC(adc1,	false, 1);
-			else if (mAudio_Analog_Mic1_mode ==
-					 AUDIO_ANALOGUL_MODE_DCCECMSINGLE)
-				TurnOnADcPowerDCC(adc1,	false, 2);
-		}
-
-		if (mCodec_data->mAudio_Ana_DevicePower[adc2]) {
-			mCodec_data->mAudio_Ana_DevicePower[adc2] = false;
-			if (mAudio_Analog_Mic2_mode == AUDIO_ANALOGUL_MODE_ACC)
-				TurnOnADcPowerACC(adc2,
-							false);
-			else if (mAudio_Analog_Mic2_mode ==
-					 AUDIO_ANALOGUL_MODE_DCC)
-				TurnOnADcPowerDCC(adc2,	false, 0);
-			else if (mAudio_Analog_Mic2_mode ==
-					 AUDIO_ANALOGUL_MODE_DMIC)
-				TurnOnADcPowerDmic(adc2, false);
-			else if (mAudio_Analog_Mic2_mode ==
-					 AUDIO_ANALOGUL_MODE_DCCECMDIFF)
-				TurnOnADcPowerDCC(adc2, false, 1);
-			else if (mAudio_Analog_Mic2_mode ==
-					 AUDIO_ANALOGUL_MODE_DCCECMSINGLE)
-				TurnOnADcPowerDCC(adc2,	false, 2);
-		}
-	}
-}
-
-static void Codec_Loopback_UL_Func_Off(void)
-{
-	pr_debug("%s\n", __func__);
-
-	Enable_ADC_In(false);
-}
-
-static void Codec_Loopback_UL_Func_On(int mode)
-{
-	pr_debug("%s value = %d\n", __func__, mode);
-
-	mBlockSampleRate[AUDIO_ANALOG_DEVICE_IN_ADC] = 48000;
-
-	mCodec_data->mAudio_Ana_Volume[AUDIO_ANALOG_VOLUME_MICAMP1] = 5;
-	mCodec_data->mAudio_Ana_Volume[AUDIO_ANALOG_VOLUME_MICAMP2] = 5;
-
-	mAudio_Analog_Mic1_mode  = AUDIO_ANALOGUL_MODE_ACC;
-	mAudio_Analog_Mic2_mode  = AUDIO_ANALOGUL_MODE_ACC;
-
-	switch (mode) {
-	case AUDIO_ANALOG_LOOP_HEADSET_MIC:
-		Set_Mic_Source(1); /* 1 for headset mic */
-		break;
-	case AUDIO_ANALOG_LOOP_AMIC:
-		Set_Mic_Source(0); /* 0 for analog mic */
-		break;
-	default:
-		pr_debug("unsupported codec loopback mode!!!\n");
-	}
-
-	Enable_ADC_In(true);
-}
-
-static void Codec_Loopback_DL_Func_Off(void)
-{
-	int spkL, headsetL, headsetR;
-
-	pr_debug("%s\n", __func__);
-	spkL = AUDIO_ANALOG_DEVICE_OUT_SPEAKERL;
-	headsetL = AUDIO_ANALOG_DEVICE_OUT_HEADSETL;
-	headsetR = AUDIO_ANALOG_DEVICE_OUT_HEADSETR;
-
-	if (mCodec_data->mAudio_Ana_DevicePower[spkL] == true) {
-		mCodec_data->mAudio_Ana_DevicePower[spkL] = false;
-		Speaker_Amp_Change(false);
-	}
-
-	if (mCodec_data->mAudio_Ana_DevicePower[headsetL] == true) {
-		mCodec_data->mAudio_Ana_DevicePower[headsetL] = false;
-		Audio_Amp_Change(AUDIO_ANALOG_CHANNELS_LEFT1, false);
-	}
-	if (mCodec_data->mAudio_Ana_DevicePower[headsetR] == true) {
-		mCodec_data->mAudio_Ana_DevicePower[headsetR] = false;
-		Audio_Amp_Change(AUDIO_ANALOG_CHANNELS_RIGHT1, false);
-	}
-}
-
-static void Codec_Loopback_DL_Func_On(int mode)
-{
-	int spkL, headsetL, headsetR;
-
-	spkL = AUDIO_ANALOG_DEVICE_OUT_SPEAKERL;
-	headsetL = AUDIO_ANALOG_DEVICE_OUT_HEADSETL;
-	headsetR = AUDIO_ANALOG_DEVICE_OUT_HEADSETR;
-
-	pr_debug("%s value = %d\n", __func__, mode);
-
-	mBlockSampleRate[AUDIO_ANALOG_DEVICE_OUT_DAC] = 48000;
-
-	switch (mode) {
-	case AUDIO_ANALOG_LOOP_SPEAKER:
-#ifdef USING_LOL_SPEAKER
-		/* Spk connect on LOL */
-		if (mCodec_data->mAudio_Ana_DevicePower[spkL] == false) {
-			Speaker_Amp_Change(true);
-			mCodec_data->mAudio_Ana_DevicePower[spkL] = true;
-		}
-#else
-		/*Spk connect to HPL/HPR*/
-		if (mCodec_data->mAudio_Ana_DevicePower[headsetL] == false) {
-			Audio_Amp_Change(AUDIO_ANALOG_CHANNELS_LEFT1, true);
-			mCodec_data->mAudio_Ana_DevicePower[headsetL] = true;
-		}
-		if (mCodec_data->mAudio_Ana_DevicePower[headsetR] == false) {
-			Audio_Amp_Change(AUDIO_ANALOG_CHANNELS_RIGHT1, true);
-			mCodec_data->mAudio_Ana_DevicePower[headsetR] = true;
-		}
-#endif
-		break;
-	case AUDIO_ANALOG_LOOP_HEADSET_HP:
-		mCodec_data->mAudio_Ana_Volume[AUDIO_ANALOG_VOLUME_HPOUTL] = 0;
-		mCodec_data->mAudio_Ana_Volume[AUDIO_ANALOG_VOLUME_HPOUTR] = 0;
-
-		if (mCodec_data->mAudio_Ana_DevicePower[headsetL] == false) {
-			Audio_Amp_Change(AUDIO_ANALOG_CHANNELS_LEFT1, true);
-			mCodec_data->mAudio_Ana_DevicePower[headsetL] = true;
-		}
-		if (mCodec_data->mAudio_Ana_DevicePower[headsetR] == false) {
-			Audio_Amp_Change(AUDIO_ANALOG_CHANNELS_RIGHT1, true);
-			mCodec_data->mAudio_Ana_DevicePower[headsetR] = true;
-		}
-		break;
-	default:
-		pr_debug("unsupported codec loopback mode!!!\n");
-	}
-}
-
-static int Codec_Loopback_UL_Mode_Get(struct snd_kcontrol *kcontrol,
-	struct snd_ctl_elem_value *ucontrol)
-{
-	pr_debug("%s()\n", __func__);
-	ucontrol->value.integer.value[0] = Codec_Loopback_UL_Mode;
-	return 0;
-}
-
-static int Codec_Loopback_UL_Mode_Set(struct snd_kcontrol *kcontrol,
-	struct snd_ctl_elem_value *ucontrol)
-{
-	uint32_t prev_lpbk_type, next_lpbk_type;
-
-	if (ucontrol->value.enumerated.item[0] >
-			ARRAY_SIZE(Pmic_Loopback_UL_Mode)) {
-		pr_debug("%s return -EINVAL\n", __func__);
-		return -EINVAL;
-	}
-
-	prev_lpbk_type = Codec_Loopback_UL_Mode;
-	next_lpbk_type = ucontrol->value.integer.value[0];
-
-	if (next_lpbk_type == prev_lpbk_type) {
-		pr_debug("%s same codec loopback mode %d %d\n",
-			__func__, prev_lpbk_type, next_lpbk_type);
-		return 0;
-	}
-
-	if (prev_lpbk_type != AUDIO_ANALOG_UL_OFF)
-		Codec_Loopback_UL_Func_Off();
-	if (next_lpbk_type != AUDIO_ANALOG_UL_OFF)
-		Codec_Loopback_UL_Func_On(next_lpbk_type);
-
-	Codec_Loopback_UL_Mode = ucontrol->value.integer.value[0];
-	pr_debug("%s() Codec_Loopback_UL_Mode = %d\n",
-		__func__, Codec_Loopback_UL_Mode);
-
-	return 0;
-}
-
-static int Codec_Loopback_DL_Mode_Get(struct snd_kcontrol *kcontrol,
-	struct snd_ctl_elem_value *ucontrol)
-{
-	pr_debug("%s()\n", __func__);
-	ucontrol->value.integer.value[0] = Codec_Loopback_DL_Mode;
-	return 0;
-}
-
-static int Codec_Loopback_DL_Mode_Set(struct snd_kcontrol *kcontrol,
-	struct snd_ctl_elem_value *ucontrol)
-{
-	uint32_t prev_lpbk_type, next_lpbk_type;
-
-	if (ucontrol->value.enumerated.item[0] >
-			ARRAY_SIZE(Pmic_Loopback_DL_Mode)) {
-		pr_debug("%s return -EINVAL\n", __func__);
-		return -EINVAL;
-	}
-
-	prev_lpbk_type = Codec_Loopback_DL_Mode;
-	next_lpbk_type = ucontrol->value.integer.value[0];
-
-	if (next_lpbk_type == prev_lpbk_type) {
-		pr_debug("%s same codec loopback mode %d %d\n",
-			__func__, prev_lpbk_type, next_lpbk_type);
-		return 0;
-	}
-
-	if (prev_lpbk_type != AUDIO_ANALOG_DL_OFF)
-		Codec_Loopback_DL_Func_Off();
-	if (next_lpbk_type != AUDIO_ANALOG_DL_OFF)
-		Codec_Loopback_DL_Func_On(next_lpbk_type);
-
-	Codec_Loopback_DL_Mode = ucontrol->value.integer.value[0];
-	pr_debug("%s() Codec_Loopback_DL_Mode = %d\n",
-		__func__, Codec_Loopback_DL_Mode);
-
-	return 0;
-}
-
-
 static const struct snd_kcontrol_new mt6357_pmic_Test_controls[] = {
 	SOC_ENUM_EXT("SineTable_DAC_HP", Pmic_Test_Enum[0],
 		     SineTable_DAC_HP_Get, SineTable_DAC_HP_Set),
@@ -5897,12 +5759,6 @@ static const struct snd_kcontrol_new mt6357_pmic_Test_controls[] = {
 	SOC_SINGLE_EXT("Codec_Debug_Enable", SND_SOC_NOPM, 0, 0xffffffff, 0,
 		       codec_debug_get,
 		       codec_debug_set),
-	SOC_ENUM_EXT("Codec_Loopback_UL_Setting", Pmic_Test_Enum[6],
-			   Codec_Loopback_UL_Mode_Get,
-			   Codec_Loopback_UL_Mode_Set),
-	SOC_ENUM_EXT("Codec_Loopback_DL_Setting", Pmic_Test_Enum[7],
-			   Codec_Loopback_DL_Mode_Get,
-			   Codec_Loopback_DL_Mode_Set),
 };
 static const struct snd_kcontrol_new mt6357_UL_Codec_controls[] = {
 	SOC_ENUM_EXT("Audio_ADC_1_Switch", Audio_UL_Enum[0], Audio_ADC1_Get,
@@ -6044,7 +5900,7 @@ void InitCodecDefault(void)
 	mCodec_data->mAudio_Ana_Volume[AUDIO_ANALOG_VOLUME_MICAMP2] = 3;
 	mCodec_data->mAudio_Ana_Volume[AUDIO_ANALOG_VOLUME_MICAMP3] = 3;
 	mCodec_data->mAudio_Ana_Volume[AUDIO_ANALOG_VOLUME_MICAMP4] = 3;
-	mCodec_data->mAudio_Ana_Volume[AUDIO_ANALOG_VOLUME_HPOUTL] = 8;
+	mCodec_data->mAudio_Ana_Volume[AUDIO_ANALOG_VOLUME_HPOUTR] = 8;
 	mCodec_data->mAudio_Ana_Volume[AUDIO_ANALOG_VOLUME_HPOUTR] = 8;
 	mCodec_data->mAudio_Ana_Volume[AUDIO_ANALOG_VOLUME_HSOUTL] = 8;
 	mCodec_data->mAudio_Ana_Volume[AUDIO_ANALOG_VOLUME_HSOUTR] = 8;
@@ -6255,7 +6111,7 @@ static int mt6357_codec_probe(struct snd_soc_codec *codec)
 
 	/* create analog debug file */
 	mt_sco_audio_debugfs = debugfs_create_file(
-		DEBUG_ANA_FS_NAME, S_IFREG | 0644, NULL,
+		DEBUG_ANA_FS_NAME, S_IFREG | 0777, NULL,
 		(void *)DEBUG_ANA_FS_NAME, &mtaudio_ana_debug_ops);
 
 	return 0;
@@ -6291,6 +6147,7 @@ static int mtk_mt6357_codec_dev_probe(struct platform_device *pdev)
 		pdev->dev.dma_mask = &pdev->dev.coherent_dma_mask;
 	if (pdev->dev.of_node) {
 		dev_set_name(&pdev->dev, "%s", MT_SOC_CODEC_NAME);
+		pdev->name = pdev->dev.kobj.name;
 		/* check if use hp depop flow */
 		of_property_read_u32(pdev->dev.of_node,
 				     "use_hp_depop_flow",
@@ -6334,7 +6191,6 @@ static int __init mtk_mt6357_codec_init(void)
 {
 	pr_debug("%s:\n", __func__);
 #ifndef CONFIG_OF
-
 	int ret = 0;
 
 	soc_mtk_codec6357_dev = platform_device_alloc(MT_SOC_CODEC_NAME, -1);

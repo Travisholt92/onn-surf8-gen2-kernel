@@ -31,8 +31,7 @@ int KREE_ServEnableClock(u32 op, u8 uparam[REE_SERVICE_BUFFER_SIZE])
 		return TZ_RESULT_ERROR_GENERIC;
 	}
 
-	if (clk_prepare_enable(clk) < 0)
-		return TZ_RESULT_ERROR_GENERIC;
+	clk_prepare_enable(clk);
 
 	return TZ_RESULT_SUCCESS;
 }

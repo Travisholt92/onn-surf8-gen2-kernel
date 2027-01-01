@@ -125,6 +125,34 @@ static int mtk_disp_mgr_flush(struct file *a_pstFile, fl_owner_t a_id)
 	return 0;
 }
 
+static int mtk_disp_mgr_mmap(struct file *file, struct vm_area_struct *vma)
+{
+	static const unsigned long addr_min = 0x14000000;
+	static const unsigned long addr_max = 0x14025000;
+	static const unsigned long size = addr_max - addr_min;
+	const unsigned long require_size = vma->vm_end - vma->vm_start;
+	unsigned long pa_start = vma->vm_pgoff << PAGE_SHIFT;
+	unsigned long pa_end = pa_start + require_size;
+
+	DISPDBG("mmap size %ld, vmpg0ff 0x%lx, pastart 0x%lx, paend 0x%lx\n",
+		require_size, vma->vm_pgoff, pa_start, pa_end);
+
+	vma->vm_page_prot = pgprot_noncached(vma->vm_page_prot);
+
+	if (require_size > size || (pa_start < addr_min ||
+		pa_end > addr_max)) {
+		DISPERR("mmap size range over flow!!\n");
+		return -EAGAIN;
+	}
+	if (remap_pfn_range(vma, vma->vm_start, vma->vm_pgoff,
+		(vma->vm_end - vma->vm_start), vma->vm_page_prot)) {
+		DISPERR("display mmap failed!!\n");
+		return -EAGAIN;
+	}
+
+	return 0;
+}
+
 int _session_inited(struct disp_session_config config)
 {
 	return 0;
@@ -1068,9 +1096,6 @@ static int _ioctl_wait_all_jobs_done(unsigned long arg)
 	struct frame_queue_head_t *head;
 	int ret = 0;
 
-	if (session_id > MAX_SESSION_COUNT - 1)
-		return -EINVAL;
-
 	head = get_frame_queue_head(session_id);
 	if (!head) {
 		disp_aee_print("%s:error to get frame queue!!\n", __func__);
@@ -1838,6 +1863,7 @@ static long mtk_disp_mgr_compat_ioctl(struct file *file, unsigned int cmd,
 
 static const struct file_operations mtk_disp_mgr_fops = {
 	.owner = THIS_MODULE,
+	.mmap = mtk_disp_mgr_mmap,
 	.unlocked_ioctl = mtk_disp_mgr_ioctl,
 #ifdef CONFIG_COMPAT
 	.compat_ioctl = mtk_disp_mgr_compat_ioctl,
@@ -1855,11 +1881,19 @@ static int mtk_disp_mgr_probe(struct platform_device *pdev)
 	struct class_device *class_dev = NULL;
 	int ret;
 
-	pr_debug("%s called!\n", __func__);
-
+	pr_info("%s called!\n", __func__);
+#if defined(CONFIG_MTK_DUAL_DISPLAY_SUPPORT) &&	\
+	(CONFIG_MTK_DUAL_DISPLAY_SUPPORT == 2)
+	if (ddp_get_module_va(DISP_MODULE_MUTEX) == 0) {
+		pr_info("dispsys not start probe\n");
+		return -EPROBE_DEFER;
+	}
+#endif
 	if (alloc_chrdev_region(&mtk_disp_mgr_devno, 0, 1,
-		DISP_SESSION_DEVICE))
+		DISP_SESSION_DEVICE)) {
+		pr_info("%s alloc_chrdev_region failed\n", __func__);
 		return -EFAULT;
+	}
 
 	mtk_disp_mgr_cdev = cdev_alloc();
 	mtk_disp_mgr_cdev->owner = THIS_MODULE;
@@ -1867,16 +1901,29 @@ static int mtk_disp_mgr_probe(struct platform_device *pdev)
 
 	ret = cdev_add(mtk_disp_mgr_cdev, mtk_disp_mgr_devno, 1);
 	if (ret) {
-		DISPERR("cdev_add failed!\n");
+		DISPERR("%s cdev_add failed!\n", __func__);
 		unregister_chrdev_region(mtk_disp_mgr_devno, 1);
 		return ret;
 	}
 
 	mtk_disp_mgr_class = class_create(THIS_MODULE, DISP_SESSION_DEVICE);
+	if (IS_ERR(mtk_disp_mgr_class))
+		pr_info("%s class_create failed err=%ld\n",
+			__func__, PTR_ERR(mtk_disp_mgr_class));
+	else
+		pr_info("%s class_create success\n",
+			__func__);
 	class_dev =
 	    (struct class_device *)device_create(mtk_disp_mgr_class, NULL,
 	    mtk_disp_mgr_devno, NULL,
 						 DISP_SESSION_DEVICE);
+	if (IS_ERR(class_dev))
+		pr_info("%s device_create failed err=%ld\n",
+			__func__, PTR_ERR(class_dev));
+	else
+		pr_info("%s device_create success\n",
+			__func__);
+
 	disp_sync_init();
 
 	external_display_control_init();
@@ -1936,20 +1983,24 @@ static struct platform_device mtk_disp_mgr_device = {
 
 static int __init mtk_disp_mgr_init(void)
 {
-	pr_debug("%s\n", __func__);
-	if (platform_device_register(&mtk_disp_mgr_device))
-		return -ENODEV;
-
-	if (platform_driver_register(&mtk_disp_mgr_driver)) {
-		platform_device_unregister(&mtk_disp_mgr_device);
+	pr_info("%s\n", __func__);
+	if (platform_device_register(&mtk_disp_mgr_device)) {
+		pr_info("%s device reg failed\n", __func__);
 		return -ENODEV;
 	}
 
+	if (platform_driver_register(&mtk_disp_mgr_driver)) {
+		platform_device_unregister(&mtk_disp_mgr_device);
+		pr_info("%s driver reg failed\n", __func__);
+		return -ENODEV;
+	}
+	pr_info("%s done\n", __func__);
 	return 0;
 }
 
 static void __exit mtk_disp_mgr_exit(void)
 {
+	pr_info("%s\n", __func__);
 	cdev_del(mtk_disp_mgr_cdev);
 	unregister_chrdev_region(mtk_disp_mgr_devno, 1);
 
