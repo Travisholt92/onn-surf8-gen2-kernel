@@ -1555,7 +1555,7 @@ static int svs_create_svs_procfs(struct mtk_svs *svs)
 	}
 
 	for (i = 0; i < ARRAY_SIZE(svs_entries); i++) {
-		if (!proc_create_data(svs_entries[i].name, 0660,
+		if (!proc_create_data(svs_entries[i].name, 0664,
 				      svs_dir, svs_entries[i].fops, svs)) {
 			pr_err("create /proc/svs/%s failed\n",
 			       svs_entries[i].name);
@@ -1576,7 +1576,7 @@ static int svs_create_svs_procfs(struct mtk_svs *svs)
 		}
 
 		for (i = 0; i < ARRAY_SIZE(bank_entries); i++) {
-			if (!proc_create_data(bank_entries[i].name, 0660,
+			if (!proc_create_data(bank_entries[i].name, 0664,
 					      bank_dir, bank_entries[i].fops,
 					      svsb)) {
 				pr_err("create /proc/svs/%s/%s failed\n",
