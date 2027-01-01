@@ -38,6 +38,7 @@ static struct layering_rule_info_t *l_rule_info;
 static struct layering_rule_ops *l_rule_ops;
 static int ext_id_tuning(struct disp_layer_info *disp_info, int disp_idx);
 static unsigned int adaptive_dc_request;
+static unsigned int roll_gpu_for_idle;
 
 static struct {
 	enum LYE_HELPER_OPT opt;
@@ -45,7 +46,7 @@ static struct {
 	const char *desc;
 } help_info[] = {
 	{LYE_OPT_DUAL_PIPE, 0, "LYE_OPT_DUAL_PIPE"}, /* must enable */
-	{LYE_OPT_EXT_LAYER, 1, "LYE_OPT_EXTENDED_LAYER"},   /* must enable */
+	{LYE_OPT_EXT_LAYER, 0, "LYE_OPT_EXTENDED_LAYER"},   /* must enable */
 	{LYE_OPT_RPO, 0, "LYE_OPT_RPO"}, /* not use now */
 };
 
@@ -353,13 +354,16 @@ static int get_ovl_by_phy(int layer_map_tb, int phy_layer_idx)
 
 static int get_phy_ovl_index(int layer_idx)
 {
-	int ovl_mapping_tb = l_rule_ops->get_mapping_table(DISP_HW_OVL_TB, 0);
-	int phy_layer_cnt, layer_flag;
+	unsigned int ovl_mapping_tb =
+		l_rule_ops->get_mapping_table(DISP_HW_OVL_TB, 0);
+	int phy_layer_cnt = 0;
+	unsigned int layer_flag = 0;
+	unsigned int layer_idx_u32 = layer_idx;
 
 	phy_layer_cnt = 0;
-	layer_flag = 1 << layer_idx;
-	while (layer_idx) {
-		layer_idx--;
+	layer_flag = 1 << layer_idx_u32;
+	while (layer_idx_u32) {
+		layer_idx_u32--;
 		layer_flag >>= 1;
 		if (ovl_mapping_tb & layer_flag)
 			break;
@@ -407,7 +411,7 @@ static void dump_disp_info(struct disp_layer_info *disp_info,
 	struct layer_config *layer_info;
 
 #define _HRT_FMT \
-	"HRT hrt_num:0x%x/fps:%d/dal:%d/p:%d/r:%s/layer_tb:%d/bd_tb:%d/dc:%d\n"
+	"HRT hrt_num:0x%x/fps:%d/dal:%d/p:%d/r:%s/l_tb:%d/bd_tb:%d/dc:%d/i:%d\n"
 #define _L_FMT \
 	"L%d->%d/of(%d,%d)/swh(%d,%d)/dwh(%d,%d)/fmt:0x%x/ext:%d/caps:0x%x\n"
 
@@ -418,7 +422,8 @@ static void dump_disp_info(struct disp_layer_info *disp_info,
 			HRT_GET_PATH_ID(l_rule_info->disp_path),
 			get_scale_name(l_rule_info->scale_rate),
 			l_rule_info->layer_tb_idx, l_rule_info->bound_tb_idx,
-			HRT_GET_DC_FLAG(disp_info->hrt_num));
+			HRT_GET_DC_FLAG(disp_info->hrt_num),
+			roll_gpu_for_idle);
 
 		for (i = 0 ; i < 2 ; i++) {
 			if (disp_info->layer_num[i] <= 0)
@@ -453,7 +458,8 @@ static void dump_disp_info(struct disp_layer_info *disp_info,
 			get_scale_name(l_rule_info->scale_rate),
 			l_rule_info->layer_tb_idx,
 			l_rule_info->bound_tb_idx,
-			HRT_GET_DC_FLAG(disp_info->hrt_num));
+			HRT_GET_DC_FLAG(disp_info->hrt_num),
+			roll_gpu_for_idle);
 
 		for (i = 0 ; i < 2 ; i++) {
 			if (disp_info->layer_num[i] <= 0)
@@ -655,221 +661,6 @@ static int _rollback_to_GPU_top_down(struct disp_layer_info *disp_info,
 	return available_ovl_num;
 }
 
-/* Return value:
- * >=0 : find sec_layer and return index
- * -1  : no sec_layer in the whole layer
- */
-static int get_sec_layer_index(struct disp_layer_info *disp_info, int disp_idx)
-{
-	int i = 0;
-	int sec_layer_index = -1;
-	struct layer_config *layer_info;
-
-	for (i = 0 ; i < disp_info->layer_num[disp_idx] ; i++) {
-		layer_info = &disp_info->input_config[disp_idx][i];
-		if (layer_info->secure_layer == 1) {
-			if (sec_layer_index == -1) {
-				sec_layer_index = i; /* mark layer index at the first time when we find a sec layer */
-			} else {
-				return -1; /* only support one sec layer */
-			}
-
-		}
-	}
-
-	return sec_layer_index;
-}
-
-static bool is_sec_layer_gpu_must(struct disp_layer_info *disp_info, int disp_idx, int sec_layer_index)
-{
-	if (disp_info->gles_head[disp_idx] == -1 || disp_info->gles_tail[disp_idx] == -1)
-		return false; /* no gpu must layer */
-
-	if (sec_layer_index >= disp_info->gles_head[disp_idx] && sec_layer_index <= disp_info->gles_tail[disp_idx])
-		return true;
-
-	return false;
-}
-
-enum CHECK_TYPE {
-	BOTTOM_UP = 0,
-	TOP_DOWN,
-	TYPE_NUM,
-};
-/* Restrictions:
- * 1. only for primary display
- * 2. only support one sec layer
- * 3. sec layer is not gpu must
- * 4. special handle doesn't support extended layer
- *
- * Return value:
- * 0   : find a special handling flow and set available_ovl_number
- * <0  : can't handle, no special handling flow
- */
-static int do_special_handling_for_sec_layer(struct disp_layer_info *disp_info, int disp_idx, int ovl_hw_limit, int *pavailable_ovl_num)
-{
-	int ret = -EINVAL;
-	int available_ovl_num;
-	int sec_layer_index;
-	int temp_gles_head, temp_gles_tail;
-	bool available[TYPE_NUM] = {false, false};
-	bool has_gles_layer = false;
-
-	if (disp_idx != HRT_PRIMARY)
-		return ret;
-
-	sec_layer_index = get_sec_layer_index(disp_info, disp_idx);
-	if (sec_layer_index == -1)
-		return ret;
-
-	if (is_sec_layer_gpu_must(disp_info, disp_idx, sec_layer_index))
-		return ret;
-
-	/*                               layer_num <= ovl_hw_limit | layer_num > ovl_hw_limit
-	 * -----------------------------------------------------------------------------------
-	 * gpu must = 0                 |   normal rollback flow   |        case 1(need gpu to blend)
-	 * -----------------------------------------------------------------------------------
-	 * gpu must = 1                 |   normal rollback flow   |        case 2(need gpu to blend + gpu must)
-	 * sec_layer doesn't in gpu must|                          |
-	 * -----------------------------------------------------------------------------------
-	 */
-	if (disp_info->layer_num[disp_idx] <= ovl_hw_limit)
-		return ret; /* normal rollback flow can handle this case */
-
-	if (disp_info->gles_head[disp_idx] != -1 && disp_info->gles_tail[disp_idx] != -1)
-		has_gles_layer = true;
-
-	/* meet ovl hw_limit from bottom to up | meet ovl hw_limit from top to down
-	 *                                     |
-	 * gpu -- layer_num -1                 | ovl -- layer_num -1
-	 * gpu -- layer_num -2                 | ovl -- layer_num -2 (sec_layer)
-	 * gpu -- 9                            | ovl -- 9
-	 * gpu -- 8                            | ovl -- 8
-	 * gpu -- 7                            | ovl -- 7
-	 * gpu -- 6                            | gpu -- 6
-	 * gpu -- 5                            | gpu -- 5
-	 * ovl -- 4                            | gpu -- 4
-	 * ovl -- 3                            | gpu -- 3
-	 * ovl -- 2 (sec_layer)                | gpu -- 2
-	 * ovl -- 1                            | gpu -- 1
-	 * ovl -- 0                            | gpu -- 0
-	 */
-	if (sec_layer_index + 1 <= ovl_hw_limit - 1)
-		available[BOTTOM_UP] = true; /* meet ovl hw_limit from bottom to up */
-
-	if (disp_info->layer_num[disp_idx] - sec_layer_index <= ovl_hw_limit - 1)
-		available[TOP_DOWN] = true; /* meet ovl hw_limit from top to down */
-
-	if (!available[BOTTOM_UP] && !available[TOP_DOWN])
-		return ret;
-
-	/* layer_num > ovl_hw_limit, need gpu to blend */
-	if (!has_gles_layer) { /* case 1 */
-		if (available[BOTTOM_UP]) {
-			available_ovl_num = 0;
-			disp_info->gles_head[disp_idx] = ovl_hw_limit - 1;
-			disp_info->gles_tail[disp_idx] = disp_info->layer_num[disp_idx] - 1;
-			*pavailable_ovl_num = available_ovl_num;
-			return 0;
-		}
-		if (available[TOP_DOWN]) {
-			available_ovl_num = 0;
-			disp_info->gles_head[disp_idx] = 0;
-			disp_info->gles_tail[disp_idx] = disp_info->layer_num[disp_idx] - ovl_hw_limit;
-			*pavailable_ovl_num = available_ovl_num;
-			return 0;
-		}
-	} else { /* case 2 */
-		if (available[BOTTOM_UP]) {
-			temp_gles_head = ovl_hw_limit - 1;
-			temp_gles_tail = disp_info->layer_num[disp_idx] - 1;
-			/*
-			 * gpu -- layer_num -1 ->temp_gles_tail
-			 * gpu -- layer_num -2
-			 * gpu -- 9
-			 * gpu -- 8
-			 * gpu -- 7 ---------------------------->gles_must_head (pos3)
-			 * gpu -- 6
-			 * gpu -- 5 ------------>temp_gles_head
-			 * ovl -- 4 ---------------------------->gles_must_head (pos2)
-			 * ovl -- 3
-			 * ovl -- 2 (sec_layer)
-			 * ovl -- 1 ---------------------------->gles_must_head (pos1)
-			 * ovl -- 0
-			 */
-			if (disp_info->gles_head[disp_idx] < sec_layer_index) { /* pos1 */
-				/* bottom up can't handle this case, try top down */
-			} else if (disp_info->gles_head[disp_idx] >= temp_gles_head) { /* pos3 */
-				/* gpu for blending can cover gpu must , perfect !!! */
-				available_ovl_num = 0;
-				disp_info->gles_head[disp_idx] = temp_gles_head;
-				disp_info->gles_tail[disp_idx] = temp_gles_tail;
-				*pavailable_ovl_num = available_ovl_num;
-				return 0;
-			} else { /* pos2 */
-				/* gpu for blending can't cover gpu must */
-				available_ovl_num = ovl_hw_limit - 1 - disp_info->gles_head[disp_idx];
-				if (disp_info->gles_tail[disp_idx] < temp_gles_tail - available_ovl_num) {
-					disp_info->gles_tail[disp_idx] = temp_gles_tail - available_ovl_num;
-					available_ovl_num = 0;
-				} else {
-					available_ovl_num -= temp_gles_tail - disp_info->gles_tail[disp_idx];
-				}
-				*pavailable_ovl_num = available_ovl_num;
-				return 0;
-			}
-
-		}
-		if (available[TOP_DOWN]) {
-			temp_gles_head = 0;
-			temp_gles_tail = disp_info->layer_num[disp_idx] - ovl_hw_limit;
-			/*
-			 * ovl -- layer_num -1 ----------------->gles_must_tail (pos1)
-			 * ovl -- layer_num -2 (sec_layer)
-			 * ovl -- 9
-			 * ovl -- 8 ---------------------------->gles_must_tail (pos2)
-			 * ovl -- 7
-			 * gpu -- 6 ------------>temp_gles_tail
-			 * gpu -- 5
-			 * gpu -- 4 ---------------------------->gles_must_tail (pos3)
-			 * gpu -- 3
-			 * gpu -- 2
-			 * gpu -- 1
-			 * gpu -- 0 ------------>temp_gles_head
-			 */
-			if (disp_info->gles_tail[disp_idx] > sec_layer_index) { /* pos1 */
-				/* top down can't handle this case, let normal flow do what it wants to do */
-			} else if (disp_info->gles_tail[disp_idx] <= temp_gles_tail) { /* pos3 */
-				/* gpu for blending can cover gpu must , perfect !!! */
-				available_ovl_num = 0;
-				disp_info->gles_head[disp_idx] = temp_gles_head;
-				disp_info->gles_tail[disp_idx] = temp_gles_tail;
-				*pavailable_ovl_num = available_ovl_num;
-				return 0;
-			} else {  /* pos2 */
-				/*
-				 * available_ovl_num = ovl_hw_limit - 1 - (disp_info->layer_num[disp_idx] -1 - disp_info->gles_tail[disp_idx])
-				 *                   = ovl_hw_limit - disp_info->layer_num[disp_idx] + disp_info->gles_tail[disp_idx]
-				 *                   = disp_info->gles_tail[disp_idx] - (disp_info->layer_num[disp_idx] - ovl_hw_limit)
-				 *                   = disp_info->gles_tail[disp_idx] - (temp_gles_tail)
-				 */
-				available_ovl_num = disp_info->gles_tail[disp_idx] - temp_gles_tail;
-				if (disp_info->gles_head[disp_idx] > available_ovl_num) {
-					disp_info->gles_head[disp_idx] = available_ovl_num;
-					available_ovl_num = 0;
-				} else {
-					available_ovl_num -= disp_info->gles_head[disp_idx];
-				}
-				*pavailable_ovl_num = available_ovl_num;
-				return 0;
-			}
-		}
-
-	}
-
-	return ret;
-}
-
 static int rollback_to_GPU(struct disp_layer_info *info,
 			   int disp, int available)
 {
@@ -882,13 +673,11 @@ static int rollback_to_GPU(struct disp_layer_info *info,
 	if (info->gles_head[disp] != -1)
 		has_gles_layer = true;
 
-	if (do_special_handling_for_sec_layer(info, disp, available, &available_ovl_num)) {
-		available_ovl_num = _rollback_to_GPU_bottom_up(info, disp,
-								available_ovl_num);
-		if (has_gles_layer)
-			available_ovl_num = _rollback_to_GPU_top_down(info,
-									disp, available_ovl_num);
-	}
+	available_ovl_num = _rollback_to_GPU_bottom_up(info, disp,
+						       available_ovl_num);
+	if (has_gles_layer)
+		available_ovl_num = _rollback_to_GPU_top_down(info,
+						disp, available_ovl_num);
 
 	/* Clear extended layer for all GLES layer */
 	for (i = info->gles_head[disp];
@@ -973,9 +762,6 @@ static int ext_id_tuning(struct disp_layer_info *info, int disp)
 #ifdef CONFIG_MTK_ROUND_CORNER_SUPPORT
 	int ovl_num;
 #endif
-
-	if (disp < 0)
-		return -EFAULT;
 
 	if (info->layer_num[disp] <= 0)
 		return 0;
@@ -1133,7 +919,17 @@ static int add_layer_entry(struct layer_config *l_info,
 	struct hrt_sort_entry **p_entry;
 
 	begin_t = kzalloc(sizeof(struct hrt_sort_entry), GFP_KERNEL);
+	if (!begin_t) {
+		DISPERR("(%s)Alloc begin_t fail !!\n", __func__);
+		return -1;
+	}
+
 	end_t = kzalloc(sizeof(struct hrt_sort_entry), GFP_KERNEL);
+	if (!end_t) {
+		DISPERR("(%s)Alloc end_t fail !!\n", __func__);
+		kfree(begin_t);
+		return -1;
+	}
 
 	begin_t->head = NULL;
 	begin_t->tail = NULL;
@@ -1270,15 +1066,17 @@ static int scan_y_overlap(struct disp_layer_info *disp_info,
 		if (tmp_entry->overlap_w > 0) {
 			add_layer_entry(tmp_entry->layer_info,
 					false, tmp_entry->overlap_w);
-		} else
+		} else {
 			remove_layer_entry(tmp_entry->layer_info, false);
+		}
 
 		if (overlap_w_sum > ovl_overlap_limit_w &&
 		    overlap_w_sum > max_overlap) {
 			tmp_overlap = scan_x_overlap(disp_info, disp_index,
 						     ovl_overlap_limit_w);
-		} else
+		} else {
 			tmp_overlap = overlap_w_sum;
+		}
 
 		max_overlap = (tmp_overlap > max_overlap) ?
 				tmp_overlap : max_overlap;
@@ -1596,7 +1394,7 @@ static int ext_layer_grouping(struct disp_layer_info *disp_info)
 	int cont_ext_layer_cnt = 0, ext_idx = 0;
 	int is_ext_layer, disp_idx, i;
 	struct layer_config *src_info, *dst_info;
-	int available_layers = 0;
+	int available_layers = 0, phy_layer_cnt = 0;
 
 	for (disp_idx = 0 ; disp_idx < 2 ; disp_idx++) {
 
@@ -1611,6 +1409,15 @@ static int ext_layer_grouping(struct disp_layer_info *disp_info)
 		if (disp_idx == HRT_SECONDARY)
 			continue;
 #endif
+
+		/* If the physical layer > input layer, */
+		/* then skip using extended layer. */
+		phy_layer_cnt = get_phy_layer_limit(
+		l_rule_ops->get_mapping_table(
+			DISP_HW_LAYER_TB, MAX_PHY_OVL_CNT - 1),
+			disp_idx);
+		if (phy_layer_cnt > disp_info->layer_num[disp_idx])
+			continue;
 
 		for (i = 1 ; i < disp_info->layer_num[disp_idx]; i++) {
 			dst_info = &disp_info->input_config[disp_idx][i];
@@ -1818,8 +1625,8 @@ static int check_layering_result(struct disp_layer_info *info)
 int check_disp_info(struct disp_layer_info *disp_info)
 {
 	int disp_idx = 0;
-	int ghead = -1;
-	int gtail = -1;
+	int ghead = 0;
+	int gtail = 0;
 	int layer_num = 0;
 
 	if (disp_info == NULL) {
@@ -1828,8 +1635,8 @@ int check_disp_info(struct disp_layer_info *disp_info)
 	}
 
 	for (disp_idx = 0 ; disp_idx < 2 ; disp_idx++) {
-		layer_num = disp_info->layer_num[disp_idx];
 
+		layer_num = disp_info->layer_num[disp_idx];
 		if (layer_num > 0 &&
 			disp_info->input_config[disp_idx] == NULL) {
 			DISPERR("[HRT]input config is empty,disp:%d,l_num:%d\n",
@@ -1839,11 +1646,10 @@ int check_disp_info(struct disp_layer_info *disp_info)
 
 		ghead = disp_info->gles_head[disp_idx];
 		gtail = disp_info->gles_tail[disp_idx];
-		if ((!((ghead == -1) && (gtail == -1)) && !((ghead >= 0) && (gtail >= 0))) ||
-			(ghead >= layer_num) ||
-			(gtail >= layer_num) ||
-			(ghead > gtail)) {
-			dump_disp_info(disp_info, DISP_DEBUG_LEVEL_ERR);
+		if ((!((ghead == -1) && (gtail == -1)) &&
+			!((ghead >= 0) && (gtail >= 0)))
+			|| (ghead >= layer_num) || (gtail >= layer_num)
+			|| (ghead > gtail)) {
 			DISPERR("[HRT]gles invalid,disp:%d,head:%d,tail:%d\n",
 				disp_idx, disp_info->gles_head[disp_idx],
 				disp_info->gles_tail[disp_idx]);
@@ -1862,7 +1668,8 @@ static int _copy_layer_info_from_disp(struct disp_layer_info *disp_info_user,
 	int ret = 0, layer_num = 0;
 
 	if (l_info->layer_num[disp_idx] <= 0)
-		return 0;
+		return -EFAULT;
+
 
 	layer_num = l_info->layer_num[disp_idx];
 	layer_size = sizeof(struct layer_config) * layer_num;
@@ -1870,9 +1677,8 @@ static int _copy_layer_info_from_disp(struct disp_layer_info *disp_info_user,
 		kzalloc(layer_size, GFP_KERNEL);
 
 	if (l_info->input_config[disp_idx] == NULL) {
-		DISPERR(
-			"[DISP][HRT]: alloc input config %d fail, layer_num:%d\n",
-			disp_idx, layering_info.layer_num[disp_idx]);
+		pr_info("[DISP][HRT]:alloc input config 0 fail, layer_num:%d\n",
+			l_info->layer_num[disp_idx]);
 		return -EFAULT;
 	}
 
@@ -1884,10 +1690,8 @@ static int _copy_layer_info_from_disp(struct disp_layer_info *disp_info_user,
 		if (copy_from_user(l_info->input_config[disp_idx],
 				disp_info_user->input_config[disp_idx],
 				layer_size)) {
-			DISPERR("[DISP][FB]: copy_from_user failed! line:%d\n",
+			pr_info("[DISP][FB]: copy_to_user failed! line:%d\n",
 				__LINE__);
-			kfree(l_info->input_config[disp_idx]);
-			l_info->input_config[disp_idx] = NULL;
 			return -EFAULT;
 		}
 	}
@@ -1897,18 +1701,10 @@ static int _copy_layer_info_from_disp(struct disp_layer_info *disp_info_user,
 
 int set_disp_info(struct disp_layer_info *disp_info_user, int debug_mode)
 {
-	struct disp_layer_info *l_info = &layering_info;
-
 	memcpy(&layering_info, disp_info_user, sizeof(struct disp_layer_info));
 
-	if (_copy_layer_info_from_disp(disp_info_user, debug_mode, 0) != 0)
-		return -EFAULT;
-
-	if (_copy_layer_info_from_disp(disp_info_user, debug_mode, 1) != 0) {
-		kfree(l_info->input_config[0]);
-		l_info->input_config[0] = NULL;
-		return -EFAULT;
-	}
+	_copy_layer_info_from_disp(disp_info_user, debug_mode, 0);
+	_copy_layer_info_from_disp(disp_info_user, debug_mode, 1);
 
 	l_rule_info->disp_path = HRT_PATH_UNKNOWN;
 	return 0;
@@ -1922,7 +1718,7 @@ static int _copy_layer_info_by_disp(struct disp_layer_info *disp_info_user,
 	int ret = 0;
 
 	if (l_info->layer_num[disp_idx] <= 0)
-		return 0;
+		return -EFAULT;
 
 	disp_info_user->gles_head[disp_idx] = l_info->gles_head[disp_idx];
 	disp_info_user->gles_tail[disp_idx] = l_info->gles_tail[disp_idx];
@@ -1937,7 +1733,7 @@ static int _copy_layer_info_by_disp(struct disp_layer_info *disp_info_user,
 	} else {
 		if (copy_to_user(disp_info_user->input_config[disp_idx],
 				l_info->input_config[disp_idx], layer_size)) {
-			DISPERR("[DISP][FB]: copy_to_user failed! line:%d\n",
+			pr_info("[DISP][FB]: copy_to_user failed! line:%d\n",
 				__LINE__);
 			ret = -EFAULT;
 		}
@@ -1954,14 +1750,12 @@ int copy_layer_info_to_user(struct disp_layer_info *disp_info_user,
 	struct disp_layer_info *l_info = &layering_info;
 
 	disp_info_user->hrt_num = l_info->hrt_num;
-	if (_copy_layer_info_by_disp(disp_info_user, debug_mode, 0) != 0)
-		ret = -EFAULT;
-
-	if (_copy_layer_info_by_disp(disp_info_user, debug_mode, 1) != 0)
-		ret = -EFAULT;
+	_copy_layer_info_by_disp(disp_info_user, debug_mode, 0);
+	_copy_layer_info_by_disp(disp_info_user, debug_mode, 1);
 
 	return ret;
 }
+
 
 int set_hrt_state(enum HRT_SYS_STATE sys_state, int en)
 {
@@ -2003,6 +1797,7 @@ int layering_rule_start(struct disp_layer_info *disp_info_user,
 	int debug_mode)
 {
 	int ret;
+	roll_gpu_for_idle = 0;
 
 	if (l_rule_ops == NULL || l_rule_info == NULL) {
 		DISPWARN("Layering rule has not been initialize.\n");
@@ -2030,13 +1825,13 @@ int layering_rule_start(struct disp_layer_info *disp_info_user,
 	l_rule_info->dal_enable = is_DAL_Enabled();
 
 	if (l_rule_ops->rollback_to_gpu_by_hw_limitation)
-		ret = l_rule_ops->rollback_to_gpu_by_hw_limitation(
+		l_rule_ops->rollback_to_gpu_by_hw_limitation(
 			&layering_info);
 
 	/* Check and choose the Resize Scenario */
 	if (get_layering_opt(LYE_OPT_RPO)) {
 		if (l_rule_ops->resizing_rule)
-			ret = l_rule_ops->resizing_rule(&layering_info);
+			l_rule_ops->resizing_rule(&layering_info);
 		else
 			DISPWARN("RSZ on, but no resizing rule.\n");
 	} else {
@@ -2046,12 +1841,12 @@ int layering_rule_start(struct disp_layer_info *disp_info_user,
 		l_rule_info->scale_rate = HRT_SCALE_NONE;
 	}
 
-	/* Layer Grouping */
-	ret = ext_layer_grouping(&layering_info);
 	/* Initial HRT conditions */
 	l_rule_ops->scenario_decision(&layering_info);
+	/* Layer Grouping */
+	ext_layer_grouping(&layering_info);
 	/* GLES adjustment and ext layer checking */
-	ret = filter_by_ovl_cnt(&layering_info);
+	filter_by_ovl_cnt(&layering_info);
 
 
 /**
@@ -2067,7 +1862,12 @@ int layering_rule_start(struct disp_layer_info *disp_info_user,
  * Fill layer id for each input layers.
  * All the gles layers set as same layer id.
  */
-	if (l_rule_ops->adaptive_dc_enabled == NULL ||
+	if (l_rule_ops->rollback_all_to_GPU_for_idle != NULL &&
+		l_rule_ops->rollback_all_to_GPU_for_idle()) {
+		roll_gpu_for_idle = 1;
+		rollback_all_to_GPU(&layering_info, HRT_PRIMARY);
+		layering_info.hrt_num = HRT_LEVEL_LEVEL0;
+	} else if (l_rule_ops->adaptive_dc_enabled == NULL ||
 	    !l_rule_ops->adaptive_dc_enabled() ||
 	    l_rule_info->dal_enable ||
 	    layering_info.hrt_num < HRT_LEVEL_NUM) {
@@ -2154,8 +1954,6 @@ static char *parse_hrt_data_value(char *start, long int *value)
 	int ret;
 
 	tok_start = strchr(start + 1, ']');
-	if (!tok_start)
-		return tok_end;
 	tok_end = strchr(tok_start + 1, '[');
 	if (tok_end)
 		*tok_end = 0;
@@ -2186,11 +1984,14 @@ static int load_hrt_test_data(struct disp_layer_info *disp_info)
 	filp = filp_open(filename, O_RDONLY, 0777);
 	if (IS_ERR(filp)) {
 		DISPWARN("File open error:%s\n", filename);
+		set_fs(oldfs);
 		return -1;
 	}
 
 	if (!filp->f_op) {
 		DISPWARN("File Operation Method Error!!\n");
+		filp_close(filp, NULL);
+		set_fs(oldfs);
 		return -1;
 	}
 
@@ -2220,21 +2021,24 @@ static int load_hrt_test_data(struct disp_layer_info *disp_info)
 			tok = parse_hrt_data_value(tok, &disp_id);
 			if (!tok)
 				DISPWARN("can not parse disp_id\n");
-			if (disp_id > HRT_SECONDARY || disp_id < 0)
+			if (disp_id > HRT_SECONDARY)
 				goto end;
 
 			if (layer_num != 0) {
 				layer_size =
 					sizeof(struct layer_config) * layer_num;
 				disp_info->input_config[disp_id] =
-					kzalloc(layer_size, GFP_KERNEL);
+					kzalloc(layer_size,	GFP_KERNEL);
 			}
 			disp_info->layer_num[disp_id] = layer_num;
 
-			if (disp_info->input_config[disp_id] == NULL)
+			if (disp_info->input_config[disp_id] == NULL) {
+				filp_close(filp, NULL);
+				set_fs(oldfs);
 				return 0;
+			}
 		} else if (strncmp(line_buf, "[set_layer]", 11) == 0) {
-			unsigned long int tmp_info;
+			unsigned long int tmp_info = 0;
 
 			tok = strchr(line_buf, ']');
 			if (!tok)
@@ -2248,7 +2052,7 @@ static int load_hrt_test_data(struct disp_layer_info *disp_info)
 				tok = parse_hrt_data_value(tok, &tmp_info);
 				if (!tok) {
 					DISPWARN("can not parse 0\n");
-					if (i < HRT_LAYER_DATA_NUM)
+					if (i < (HRT_LAYER_DATA_NUM - 1))
 						break;
 				}
 				debug_set_layer_data(disp_info, disp_id,
@@ -2286,7 +2090,7 @@ static int load_hrt_test_data(struct disp_layer_info *disp_info)
 				DISPWARN("can not parse lay_result\n");
 			input_config =
 				&disp_info->input_config[disp_id][layer_id];
-			if (layer_result != input_config->ovl_id) {
+			if (layer_result !=	input_config->ovl_id) {
 				DISPWARN(
 					"case:%d,ovl_id incorrect,%d/%d\n",
 					(int)test_case,	input_config->ovl_id,
@@ -2470,6 +2274,11 @@ int gen_hrt_pattern(void)
 	disp_info.gles_tail[0] = 5;
 	disp_info.input_config[0] =
 		kzalloc(sizeof(struct layer_config) * 5, GFP_KERNEL);
+
+	if (!disp_info.input_config[0])
+		DISPERR("(%s)Alloc disp_info.input_config[0] fail !!\n",
+			__func__);
+
 	layer_info = disp_info.input_config[0];
 	for (i = 0 ; i < disp_info.layer_num[0] ; i++)
 		layer_info[i].src_fmt = DISP_FORMAT_ARGB8888;

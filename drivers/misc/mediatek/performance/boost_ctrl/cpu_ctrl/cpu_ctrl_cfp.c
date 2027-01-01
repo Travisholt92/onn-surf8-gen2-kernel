@@ -18,7 +18,7 @@
 #include <linux/string.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
-#include <linux/cpufreq.h>
+#include <linux/cpumask.h>
 
 #include "cpu_ctrl.h"
 #include "boost_ctrl.h"
@@ -49,6 +49,7 @@ static int cfp_curr_headroom_opp;
 static int cfp_curr_up_time;
 static int cfp_curr_down_time;
 static int cfp_curr_loading;
+static unsigned long cc_isolation, cfp_isolation;
 
 static int **freq_tbl;
 DEFINE_MUTEX(cfp_mlock);
@@ -81,19 +82,53 @@ static int cfp_get_idx_by_freq(int clu_idx, int freq)
 	return opp_idx >= 1 ? opp_idx - 1 : 0;
 }
 
+static void set_cfp_percpu_isolation(int enable, int cpu)
+{
+#ifdef CONFIG_TRACING
+	perfmgr_trace_count(enable, "cfp_isolation_%d", cpu);
+#endif
+
+	if (enable)
+		sched_isolate_cpu(cpu);
+	else
+		sched_deisolate_cpu(cpu);
+}
+
+static void set_cfp_cpumask_isolation(int request)
+{
+	int i;
+	int final = request ^ cfp_isolation;
+
+	cfp_isolation = request;
+
+	for_each_possible_cpu(i) {
+		int set = final & 1;
+
+		if (set)
+			set_cfp_percpu_isolation(request & 1, i);
+		final = final >> 1;
+		request = request >> 1;
+	}
+}
+
+static void set_cfp_isolation(int headroom_opp)
+{
+	cfp_lockprove(__func__);
+
+	if (cc_isolation == cfp_isolation)
+		return;
+
+	if (headroom_opp <= 0) {
+		set_cfp_cpumask_isolation(cc_isolation);
+		return;
+	}
+
+	set_cfp_cpumask_isolation(0);
+}
+
 static void set_cfp_ppm(struct ppm_limit_data *desired_freq, int headroom_opp)
 {
 	int clu_idx, cfp_ceiling_opp;
-	struct cpufreq_policy **policy;
-	struct cpumask cpus_mask;
-
-	policy = kcalloc(perfmgr_clusters, sizeof(struct cpufreq_policy *),
-			GFP_KERNEL);
-
-	if (!policy) {
-		perfmgr_trace_printk("cpu_ctrl_cfp", "return -ENOMEM 1\n");
-		return;
-	}
 
 	cfp_lockprove(__func__);
 	for_each_perfmgr_clusters(clu_idx) {
@@ -116,36 +151,19 @@ static void set_cfp_ppm(struct ppm_limit_data *desired_freq, int headroom_opp)
 		perfmgr_trace_count(cfp_freq[clu_idx].max,
 			"cfp_max%d", clu_idx);
 #endif
-
+	}
 #ifdef CONFIG_TRACING
 	perfmgr_trace_count(cc_is_ceiled, "cfp_ceiled");
 #endif
-
-		arch_get_cluster_cpus(&cpus_mask, clu_idx);
-		policy[clu_idx] = cpufreq_cpu_get(cpumask_first(&cpus_mask));
-
-		if (cfp_freq[clu_idx].min == -1)
-			policy[clu_idx]->user_policy.min =
-				policy[clu_idx]->cpuinfo.min_freq;
-		else
-			policy[clu_idx]->user_policy.min =
-				cfp_freq[clu_idx].min;
-
-		if (cfp_freq[clu_idx].max == -1)
-			policy[clu_idx]->user_policy.max =
-				policy[clu_idx]->cpuinfo.max_freq;
-		else
-			policy[clu_idx]->user_policy.max =
-				cfp_freq[clu_idx].max;
-
-		cpufreq_cpu_put(policy[clu_idx]);
-		cpufreq_update_policy(policy[clu_idx]->cpu);
-	}
-
-	kfree(policy);
+#ifndef CONFIG_FPGA_EARLY_PORTING
+	if (mt_ppm_userlimit_cpu_freq)
+		mt_ppm_userlimit_cpu_freq(perfmgr_clusters, cfp_freq);
+	else
+		perfmgr_common_userlimit_cpu_freq(perfmgr_clusters, cfp_freq);
+#endif
 }
 
-static void cfp_lt_callback(int loading)
+static void cfp_lt_callback(int loading, int mask_loading)
 {
 	cfp_lock(__func__);
 
@@ -162,6 +180,7 @@ static void cfp_lt_callback(int loading)
 					MAX_NR_FREQ - 1);
 
 			set_cfp_ppm(cc_freq, cfp_curr_headroom_opp);
+			set_cfp_isolation(cfp_curr_headroom_opp);
 		}
 
 	} else if (loading > __cfp_down_loading) {
@@ -177,6 +196,7 @@ static void cfp_lt_callback(int loading)
 				MAX(cfp_curr_headroom_opp - __cfp_down_opp, 0);
 
 			set_cfp_ppm(cc_freq, cfp_curr_headroom_opp);
+			set_cfp_isolation(cfp_curr_headroom_opp);
 		}
 	}
 #ifdef CONFIG_TRACING
@@ -201,7 +221,7 @@ static void start_cfp(void)
 	pr_debug("%s\n", __func__);
 
 	cfp_unlock(__func__);
-	reg_ret = reg_loading_tracking(cfp_lt_callback, poll_ms);
+	reg_ret = reg_loading_tracking(cfp_lt_callback, poll_ms, cpu_possible_mask);
 	if (reg_ret)
 		pr_debug("%s reg_ret=%d\n", __func__, reg_ret);
 	cfp_lock(__func__);
@@ -269,6 +289,7 @@ void cpu_ctrl_cfp(struct ppm_limit_data *desired_freq)
 	}
 
 	v_cc_is_ceiled = cfp_check_ceiled(desired_freq);
+
 	if (cc_is_ceiled && !v_cc_is_ceiled)
 		stop_cfp();
 	else if (!cc_is_ceiled && v_cc_is_ceiled)
@@ -277,6 +298,26 @@ void cpu_ctrl_cfp(struct ppm_limit_data *desired_freq)
 	set_cfp_ppm(desired_freq, cfp_curr_headroom_opp);
 
 out_cpu_ctrl_cfp:
+	cfp_unlock(__func__);
+}
+
+void cpu_ctrl_cfp_isolation(int enable, int cpu)
+{
+	cfp_lock(__func__);
+
+	if (enable)
+		set_bit(cpu, &cc_isolation);
+	else
+		clear_bit(cpu, &cc_isolation);
+
+	if (!__cfp_enable) {
+		set_cfp_isolation(cfp_curr_headroom_opp);
+		goto out_cpu_ctrl_cfp_iso;
+	}
+
+	set_cfp_isolation(cfp_curr_headroom_opp);
+
+out_cpu_ctrl_cfp_iso:
 	cfp_unlock(__func__);
 }
 
@@ -314,23 +355,6 @@ static int perfmgr_cfp_curr_stat_proc_show(struct seq_file *m, void *v)
 			__cfp_enable, cc_is_ceiled,
 			cfp_curr_loading, cfp_curr_headroom_opp,
 			cfp_curr_up_time, cfp_curr_down_time);
-	}
-	cfp_unlock(__func__);
-	return 0;
-}
-
-static int perfmgr_cfp_freq_tbl_proc_show(struct seq_file *m, void *v)
-{
-	int clu_idx, opp_idx;
-	cfp_lock(__func__);
-	if (m) {
-		for_each_perfmgr_clusters(clu_idx) {
-			for (opp_idx = 0; opp_idx < MAX_NR_FREQ; opp_idx++) {
-				seq_printf(m, "freq_tbl[%d][%d]: %d\n",
-					clu_idx, opp_idx,
-					freq_tbl[clu_idx][opp_idx]);
-			}
-		}
 	}
 	cfp_unlock(__func__);
 	return 0;
@@ -430,7 +454,6 @@ CFP_SHOW(down_time);
 CFP_SHOW(up_loading);
 CFP_SHOW(down_loading);
 
-PROC_FOPS_RO(cfp_freq_tbl);
 PROC_FOPS_RW(cfp_enable);
 PROC_FOPS_RW(cfp_polling_ms);
 PROC_FOPS_RW(cfp_up_opp);
@@ -441,13 +464,12 @@ PROC_FOPS_RW(cfp_up_loading);
 PROC_FOPS_RW(cfp_down_loading);
 PROC_FOPS_RO(cfp_curr_stat);
 
+#ifdef CONFIG_MTK_CPU_CTRL_CFP
 int cpu_ctrl_cfp_init(struct proc_dir_entry *parent)
 {
 	int i;
 	int clu_idx, opp_idx;
 	int ret = 0;
-	bool rev = (mt_cpufreq_get_freq_by_idx(0, MAX_NR_FREQ - 1) >
-		mt_cpufreq_get_freq_by_idx(0, 0)) ? true : false;
 
 	struct pentry {
 		const char *name;
@@ -464,7 +486,6 @@ int cpu_ctrl_cfp_init(struct proc_dir_entry *parent)
 		PROC_ENTRY(cfp_up_loading),
 		PROC_ENTRY(cfp_down_loading),
 		PROC_ENTRY(cfp_curr_stat),
-		PROC_ENTRY(cfp_freq_tbl),
 	};
 
 	for (i = 0; i < ARRAY_SIZE(entries); i++) {
@@ -506,19 +527,9 @@ int cpu_ctrl_cfp_init(struct proc_dir_entry *parent)
 			goto out_freq_tbl_opp_alloc_err;
 		}
 
-		for (opp_idx = 0; opp_idx < MAX_NR_FREQ; opp_idx++) {
-			if (rev) {
-				freq_tbl[clu_idx][opp_idx] =
-					mt_cpufreq_get_freq_by_idx(clu_idx,
-						MAX_NR_FREQ - 1 - opp_idx);
-			} else {
-				freq_tbl[clu_idx][opp_idx] =
-					mt_cpufreq_get_freq_by_idx(clu_idx,
-						opp_idx);
-			}
-			pr_debug("freq_tbl[%d][%d]: %d",
-				clu_idx, opp_idx, freq_tbl[clu_idx][opp_idx]);
-		}
+		for (opp_idx = 0; opp_idx < MAX_NR_FREQ; opp_idx++)
+			freq_tbl[clu_idx][opp_idx] =
+				mt_cpufreq_get_freq_by_idx(clu_idx, opp_idx);
 	}
 
 	__cfp_enable       = 1;
@@ -556,3 +567,4 @@ void cpu_ctrl_cfp_exit(void)
 
 	kfree(freq_tbl);
 }
+#endif

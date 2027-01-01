@@ -1030,7 +1030,7 @@ static void mtk_venc_set_param(struct mtk_vcodec_ctx *ctx,
 	param->max_w = enc_params->max_w;
 	param->max_h = enc_params->max_h;
 	param->num_b_frame = enc_params->num_b_frame;
-	//param->slbc_ready = ctx->use_slbc;
+	param->slbc_ready = ctx->use_slbc;
 	param->i_qp = enc_params->i_qp;
 	param->p_qp = enc_params->p_qp;
 	param->b_qp = enc_params->b_qp;
@@ -1052,7 +1052,7 @@ static int vidioc_venc_subscribe_evt(struct v4l2_fh *fh,
 	}
 }
 
-static void mtk_venc_queue_stop_enc_event(struct mtk_vcodec_ctx *ctx)
+static void mtk_vdec_queue_stop_enc_event(struct mtk_vcodec_ctx *ctx)
 {
 	static const struct v4l2_event ev_eos = {
 		.type = V4L2_EVENT_EOS,
@@ -1130,7 +1130,7 @@ static int vidioc_venc_s_fmt_cap(struct file *file, void *priv,
 	if (ctx->state == MTK_STATE_FREE) {
 		ret = venc_if_init(ctx, q_data->fmt->fourcc);
 		if (ret) {
-			mtk_v4l2_err("venc_if_init failed=%d, MTK_STATE_ABORT codec type=%x",
+			mtk_v4l2_err("venc_if_init failed=%d, codec type=%x",
 				     ret, q_data->fmt->fourcc);
 			ctx->state = MTK_STATE_ABORT;
 			mtk_venc_queue_error_event(ctx);
@@ -1749,7 +1749,7 @@ static int vb2ops_venc_start_streaming(struct vb2_queue *q, unsigned int count)
 	param.num_b_frame, param.slbc_ready);
 
 	if (ret) {
-		mtk_v4l2_err("venc_if_set_param failed=%d MTK_STATE_ABORT", ret);
+		mtk_v4l2_err("venc_if_set_param failed=%d", ret);
 		ctx->state = MTK_STATE_ABORT;
 		mtk_venc_queue_error_event(ctx);
 		goto err_set_param;
@@ -1890,7 +1890,7 @@ static int mtk_venc_encode_header(void *priv)
 		mtk_venc_queue_error_event(ctx);
 		v4l2_m2m_buf_done(to_vb2_v4l2_buffer(dst_buf),
 				  VB2_BUF_STATE_ERROR);
-		mtk_v4l2_err("%s venc_if_encode failed=%d MTK_STATE_ABORT",
+		mtk_v4l2_err("%s venc_if_encode failed=%d",
 			__func__, ret);
 		return -EINVAL;
 	}
@@ -1902,9 +1902,6 @@ static int mtk_venc_encode_header(void *priv)
 		dst_vb2_v4l2->timecode = src_vb2_v4l2->timecode;
 	} else
 		mtk_v4l2_err("No timestamp for the header buffer.");
-
-	dst_vb2_v4l2->flags |= V4L2_BUF_FLAG_CSD;
-	mtk_v4l2_debug(1, "dst_vb2_v4l2 flags=%x", dst_vb2_v4l2->flags);
 
 	ctx->state = MTK_STATE_HEADER;
 	dst_buf->planes[0].bytesused = enc_result.bs_size;
@@ -2125,7 +2122,7 @@ static int mtk_venc_param_change(struct mtk_vcodec_ctx *ctx)
 	if (ret) {
 		ctx->state = MTK_STATE_ABORT;
 		mtk_venc_queue_error_event(ctx);
-		mtk_v4l2_err("venc_if_set_param %d failed=%d MTK_STATE_ABORT",
+		mtk_v4l2_err("venc_if_set_param %d failed=%d",
 			     mtk_buf->param_change, ret);
 		return -1;
 	}
@@ -2217,8 +2214,6 @@ static void mtk_venc_worker(struct work_struct *work)
 	pbs_buf->size = (size_t)dst_buf->planes[0].length;
 	pbs_buf->dmabuf = dst_buf->planes[0].dbuf;
 
-	dst_vb2_v4l2->flags &= ~V4L2_BUF_FLAG_CSD;
-
 	if (src_buf_info->lastframe == EOS) {
 		if (ctx->oal_vcodec == 1) {
 			ret = venc_if_encode(ctx,
@@ -2258,16 +2253,6 @@ static void mtk_venc_worker(struct work_struct *work)
 			}
 
 			ctx->pend_src_buf = NULL;
-
-			mtk_venc_queue_stop_enc_event(ctx);
-			if (src_buf->planes[0].bytesused == 0U) {
-				src_vb2_v4l2->flags |= V4L2_BUF_FLAG_LAST;
-				vb2_set_plane_payload(
-					&src_buf_info->vb.vb2_buf, 0, 0);
-				v4l2_m2m_buf_done(src_vb2_v4l2,
-					VB2_BUF_STATE_DONE);
-			}
-			v4l2_m2m_job_finish(ctx->dev->m2m_dev_enc, ctx->m2m_ctx);
 		} else {
 			ret = venc_if_encode(ctx,
 					VENC_START_OPT_ENCODE_FRAME_FINAL,
@@ -2291,19 +2276,18 @@ static void mtk_venc_worker(struct work_struct *work)
 			mtk_venc_check_queue_cnt(ctx, src_buf->vb2_queue);
 			mtk_venc_check_queue_cnt(ctx, dst_buf->vb2_queue);
 
-			mtk_venc_queue_stop_enc_event(ctx);
-			if (src_buf->planes[0].bytesused == 0U) {
-				src_vb2_v4l2->flags |= V4L2_BUF_FLAG_LAST;
-				vb2_set_plane_payload(&src_buf_info->vb.vb2_buf, 0, 0);
-				v4l2_m2m_buf_done(src_vb2_v4l2,
-					VB2_BUF_STATE_DONE);
-			}
-			v4l2_m2m_job_finish(ctx->dev->m2m_dev_enc, ctx->m2m_ctx);
-
 			v4l2_m2m_buf_done(dst_vb2_v4l2,
 				VB2_BUF_STATE_DONE);
 		}
+		mtk_vdec_queue_stop_enc_event(ctx);
 
+		if (src_buf->planes[0].bytesused == 0U) {
+			src_vb2_v4l2->flags |= V4L2_BUF_FLAG_LAST;
+			vb2_set_plane_payload(&src_buf_info->vb.vb2_buf, 0, 0);
+			v4l2_m2m_buf_done(src_vb2_v4l2,
+				VB2_BUF_STATE_DONE);
+		}
+		v4l2_m2m_job_finish(ctx->dev->m2m_dev_enc, ctx->m2m_ctx);
 		mutex_unlock(&ctx->worker_lock);
 		return;
 	} else if (src_buf_info->lastframe == EOS_WITH_DATA) {
@@ -2362,9 +2346,7 @@ static void mtk_venc_worker(struct work_struct *work)
 	pfrm_buf->roimap = src_buf_info->roimap;
 	ret = venc_if_encode(ctx, VENC_START_OPT_ENCODE_FRAME,
 				 pfrm_buf, pbs_buf, &enc_result);
-
 	if (ret) {
-		v4l2_m2m_job_finish(ctx->dev->m2m_dev_enc, ctx->m2m_ctx);
 		dst_buf->planes[0].bytesused = 0;
 		v4l2_m2m_buf_done(src_vb2_v4l2, VB2_BUF_STATE_ERROR);
 		v4l2_m2m_buf_done(dst_vb2_v4l2, VB2_BUF_STATE_ERROR);
@@ -2373,11 +2355,10 @@ static void mtk_venc_worker(struct work_struct *work)
 			ctx->state = MTK_STATE_ABORT;
 			mtk_venc_queue_error_event(ctx);
 		}
-	} else if (!ctx->async_mode) {
-		v4l2_m2m_job_finish(ctx->dev->m2m_dev_enc, ctx->m2m_ctx);
+	} else if (!ctx->async_mode)
 		mtk_enc_put_buf(ctx);
-	} else
-		v4l2_m2m_job_finish(ctx->dev->m2m_dev_enc, ctx->m2m_ctx);
+
+	v4l2_m2m_job_finish(ctx->dev->m2m_dev_enc, ctx->m2m_ctx);
 
 	mtk_v4l2_debug(1, "<=== src_buf[%d] dst_buf[%d] venc_if_encode ret=%d Size=%u===>",
 			src_buf->index, dst_buf->index, ret,
@@ -2424,8 +2405,8 @@ static void m2mops_venc_job_abort(void *priv)
 {
 	struct mtk_vcodec_ctx *ctx = priv;
 
+	mtk_v4l2_debug(4, "[%d]", ctx->id);
 	ctx->state = MTK_STATE_ABORT;
-	mtk_v4l2_debug(0, "[%d] state=%d", ctx->id, ctx->state);
 }
 
 static void m2mops_venc_lock(void *m2m_priv)
@@ -2843,20 +2824,25 @@ void mtk_venc_unlock(struct mtk_vcodec_ctx *ctx, u32 hw_id)
 	if (hw_id >= MTK_VENC_HW_NUM)
 		return;
 
-	mtk_v4l2_debug(4, "ctx %p [%d] hw_id %d sem_cnt %d",
-		ctx, ctx->id, hw_id, ctx->dev->enc_sem[hw_id].count);
+	mtk_v4l2_debug(4, "ctx %p [%d] hw_id %d sem_cnt %d, lock: %d",
+		ctx, ctx->id, hw_id, ctx->dev->enc_sem[hw_id].count,
+		ctx->dev->enc_hw_locked[hw_id]);
 
 	if (hw_id < MTK_VENC_HW_NUM)
 		up(&ctx->dev->enc_sem[hw_id]);
+
+	ctx->dev->enc_hw_locked[hw_id] = VENC_LOCK_NONE;
+
 }
 
-void mtk_venc_lock(struct mtk_vcodec_ctx *ctx, u32 hw_id)
+int mtk_venc_lock(struct mtk_vcodec_ctx *ctx, u32 hw_id, bool sec)
 {
 	unsigned int suspend_block_cnt = 0;
 	int ret = -1;
+	enum venc_lock lock = VENC_LOCK_NONE;
 
 	if (hw_id >= MTK_VENC_HW_NUM)
-		return;
+		return ret;
 
 	while (ctx->dev->is_codec_suspending == 1) {
 		suspend_block_cnt++;
@@ -2867,12 +2853,24 @@ void mtk_venc_lock(struct mtk_vcodec_ctx *ctx, u32 hw_id)
 		usleep_range(10000, 20000);
 	}
 
-	mtk_v4l2_debug(4, "ctx %p [%d] hw_id %d sem_cnt %d",
-		ctx, ctx->id, hw_id, ctx->dev->enc_sem[hw_id].count);
+	if (sec != 0)
+		lock = VENC_LOCK_SEC;
+	else
+		lock = VENC_LOCK_NORMAL;
 
-	while (hw_id < MTK_VENC_HW_NUM && ret != 0
-		&& !ctx->lock_abort)
-		ret = down_interruptible(&ctx->dev->enc_sem[hw_id]);
+	mtk_v4l2_debug(4, "ctx %p [%d] hw_id %d sem_cnt %d, sec: %d, lock: %d",
+		ctx, ctx->id, hw_id, ctx->dev->enc_sem[hw_id].count, sec,
+		ctx->dev->enc_hw_locked[hw_id]);
+
+	if (!ctx->lock_abort && lock != ctx->dev->enc_hw_locked[hw_id])
+		ret = down_trylock(&ctx->dev->enc_sem[hw_id]);
+	else
+		ret = 0;
+
+	if (ret == 0)
+		ctx->dev->enc_hw_locked[hw_id] = lock;
+
+	return ret;
 }
 
 void mtk_vcodec_enc_empty_queues(struct file *file, struct mtk_vcodec_ctx *ctx)

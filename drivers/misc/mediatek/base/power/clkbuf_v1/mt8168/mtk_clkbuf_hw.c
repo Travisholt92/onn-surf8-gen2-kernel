@@ -3,8 +3,6 @@
  * Copyright (C) 2019 MediaTek Inc.
  */
 
-#include <linux/of_gpio.h>
-#include <linux/gpio.h>
 #include <mtk_spm.h>
 #include <mtk_clkbuf_ctl.h>
 #include <mtk_clkbuf_common.h>
@@ -24,6 +22,7 @@ static void __iomem *pwrap_base;
 #define DCXO_NFC_ADR1		PWRAP_REG(0x1A4)
 #define DCXO_NFC_WDATA1		PWRAP_REG(0x1A8)
 
+#ifdef CONFIG_MTK_PMIC_CHIP_MT6357
 #define PMIC_DCXO_CW00		MT6357_DCXO_CW00
 #define PMIC_DCXO_CW00_SET	MT6357_DCXO_CW00_SET
 #define PMIC_DCXO_CW00_CLR	MT6357_DCXO_CW00_CLR
@@ -48,28 +47,34 @@ static void __iomem *pwrap_base;
 #define PMIC_DCXO_CW17		MT6357_DCXO_CW17
 #define PMIC_DCXO_CW18		MT6357_DCXO_CW18
 #define PMIC_DCXO_CW19		MT6357_DCXO_CW19
+#endif
 
-#define XO_CDAC_FPM_ADDR	PMIC_XO_CDAC_FPM_ADDR
-#define XO_CDAC_FPM_MASK	PMIC_XO_CDAC_FPM_MASK
-#define XO_CDAC_FPM_SHIFT	PMIC_XO_CDAC_FPM_SHIFT
-
-#define XO_COFST_FPM_ADDR	PMIC_XO_COFST_FPM_ADDR
-#define XO_COFST_FPM_MASK	PMIC_XO_COFST_FPM_MASK
-#define XO_COFST_FPM_SHIFT	PMIC_XO_COFST_FPM_SHIFT
-
-#define XO_CORE_IDAC_FPM_ADDR	PMIC_XO_CORE_IDAC_FPM_ADDR
-#define XO_CORE_IDAC_FPM_MASK	PMIC_XO_CORE_IDAC_FPM_MASK
-#define XO_CORE_IDAC_FPM_SHIFT	PMIC_XO_CORE_IDAC_FPM_SHIFT
-
-#define XO_AAC_FPM_SWEN_ADDR	PMIC_XO_AAC_FPM_SWEN_ADDR
-#define XO_AAC_FPM_SWEN_MASK	PMIC_XO_AAC_FPM_SWEN_MASK
-#define XO_AAC_FPM_SWEN_SHIFT	PMIC_XO_AAC_FPM_SWEN_SHIFT
-
-#define XO_CDAC_TOTAL_MASK	0xff
-#define XO_CDAC_VALUE_MASK	0x7f
-#define XO_CDAC_SIGN_BIT	7
-#define XO_CDAC_FPM_RESET	0x88
-#define XO_CDAC_FPM_DEFAULT	0x7d
+#ifdef CONFIG_MTK_PMIC_CHIP_MT6390
+#define PMIC_DCXO_CW00		MT6390_DCXO_CW00
+#define PMIC_DCXO_CW00_SET	MT6390_DCXO_CW00_SET
+#define PMIC_DCXO_CW00_CLR	MT6390_DCXO_CW00_CLR
+#define PMIC_DCXO_CW01		MT6390_DCXO_CW01
+#define PMIC_DCXO_CW02		MT6390_DCXO_CW02
+#define PMIC_DCXO_CW03		MT6390_DCXO_CW03
+#define PMIC_DCXO_CW04		MT6390_DCXO_CW04
+#define PMIC_DCXO_CW05		MT6390_DCXO_CW05
+#define PMIC_DCXO_CW06		MT6390_DCXO_CW06
+#define PMIC_DCXO_CW07		MT6390_DCXO_CW07
+#define PMIC_DCXO_CW08		MT6390_DCXO_CW08
+#define PMIC_DCXO_CW09		MT6390_DCXO_CW09
+#define PMIC_DCXO_CW10		MT6390_DCXO_CW10
+#define PMIC_DCXO_CW11		MT6390_DCXO_CW11
+#define PMIC_DCXO_CW11_SET	MT6390_DCXO_CW11_SET
+#define PMIC_DCXO_CW11_CLR	MT6390_DCXO_CW11_CLR
+#define PMIC_DCXO_CW12		MT6390_DCXO_CW12
+#define PMIC_DCXO_CW13		MT6390_DCXO_CW13
+#define PMIC_DCXO_CW14		MT6390_DCXO_CW14
+#define PMIC_DCXO_CW15		MT6390_DCXO_CW15
+#define PMIC_DCXO_CW16		MT6390_DCXO_CW16
+#define PMIC_DCXO_CW17		MT6390_DCXO_CW17
+#define PMIC_DCXO_CW18		MT6390_DCXO_CW18
+#define PMIC_DCXO_CW19		MT6390_DCXO_CW19
+#endif
 
 #define	DCXO_CONN_ENABLE	(0x1 << 1)
 #define	DCXO_NFC_ENABLE		(0x1 << 0)
@@ -86,8 +91,6 @@ static void __iomem *pwrap_base;
 #define PMIC_CW00_INIT_VAL			0x4E1D
 #define PMIC_CW11_INIT_VAL			0x8000
 #define PMIC_CW15_INIT_VAL			0xA2AA
-
-#define IDME_CAP_ID	"/idme/clk_buf_capid"
 
 /* #define CLKBUF_CONN_SUPPORT_CTRL_FROM_I1 */
 
@@ -253,12 +256,12 @@ u32 clk_buf_bblpm_enter_cond(void)
 	if (pmic_clk_buf_swctrl[XO_NFC] == CLK_BUF_SW_ENABLE)
 		bblpm_cond |= BBLPM_COND_NFC;
 
-	if (!bblpm_cond)
-		bblpm_cnt++;
-
 #else /* !CLKBUF_USE_BBLPM */
 	bblpm_cond |= BBLPM_COND_SKIP;
 #endif
+
+	if (!bblpm_cond)
+		bblpm_cnt++;
 
 	return bblpm_cond;
 }
@@ -997,114 +1000,17 @@ static ssize_t clk_buf_debug_show(struct kobject *kobj,
 {
 	int len = 0;
 
-	len += snprintf(buf + len, PAGE_SIZE - len, "clkbuf_debug=%d\n",
+	len += snprintf(buf+len, PAGE_SIZE-len, "clkbuf_debug=%d\n",
 		clkbuf_debug);
 
 	return len;
 }
 
-static bool is_clk_buf_xowcn_coclock(struct device_node *np)
-{
-	int xowcn_gpio, ret;
-
-	xowcn_gpio = of_get_named_gpio(np, "xowcn-gpios", 0);
-	if (xowcn_gpio < 0) {
-		pr_info("%s, get gpio fail\n", __func__);
-		return false;
-	}
-
-	ret = gpio_request(xowcn_gpio, "xowcn_gpio");
-	if (ret) {
-		pr_info("%s, request gpio fail, ret=%d\n", __func__, ret);
-		return false;
-	}
-
-	ret = gpio_direction_input(xowcn_gpio);
-	if (ret) {
-		pr_info("%s, gpio direction input fail, ret=%d\n", __func__, ret);
-		gpio_free(xowcn_gpio);
-		return false;
-	}
-
-	ret = gpio_get_value(xowcn_gpio);
-	pr_info("%s, gpio value=%d\n", __func__, ret);
-
-	gpio_free(xowcn_gpio);
-
-	return ret ? true : false;
-}
-
-static void dcxo_capid_write(uint32_t cap_code)
-{
-	pmic_config_interface(XO_COFST_FPM_ADDR, 0x0, XO_COFST_FPM_MASK,
-			      XO_COFST_FPM_SHIFT);
-	pmic_config_interface(XO_CDAC_FPM_ADDR, cap_code, XO_CDAC_FPM_MASK,
-			      XO_CDAC_FPM_SHIFT);
-	pmic_config_interface(XO_CORE_IDAC_FPM_ADDR, 0x2, XO_CORE_IDAC_FPM_MASK,
-			      XO_CORE_IDAC_FPM_SHIFT);
-	pmic_config_interface(XO_AAC_FPM_SWEN_ADDR, 0x0, XO_AAC_FPM_SWEN_MASK,
-			      XO_AAC_FPM_SWEN_SHIFT);
-	mdelay(1);
-	pmic_config_interface(XO_AAC_FPM_SWEN_ADDR, 0x1, XO_AAC_FPM_SWEN_MASK,
-			      XO_AAC_FPM_SWEN_SHIFT);
-	mdelay(5);
-}
-
-static uint32_t dcxo_capid_read(void)
-{
-	uint32_t cap_code = 0;
-
-	pmic_read_interface(XO_CDAC_FPM_ADDR, &cap_code, XO_CDAC_FPM_MASK,
-			    XO_CDAC_FPM_SHIFT);
-
-	return cap_code;
-}
-
-static ssize_t clk_buf_capid_store(struct kobject *kobj,
-	struct kobj_attribute *attr, const char *buf, size_t size)
-{
-	uint32_t capid;
-	int ret;
-
-	if (buf != NULL && size != 0) {
-		ret = kstrtouint(buf, 0, &capid);
-		if (ret) {
-			pr_info("wrong format!\n");
-			return ret;
-		}
-		if (capid > XO_CDAC_TOTAL_MASK) {
-			pr_info("cap code should be within %x!\n",
-				XO_CDAC_TOTAL_MASK);
-			return -EINVAL;
-		}
-
-		dcxo_capid_write(capid);
-		mdelay(1);
-		pr_info("write capid 0x%x done. current capid: 0x%x\n",
-			capid, dcxo_capid_read());
-	}
-
-	return size;
-}
-
-static ssize_t clk_buf_capid_show(struct kobject *kobj,
-	struct kobj_attribute *attr, char *buf)
-{
-	int len = 0;
-
-	len += snprintf(buf + len, PAGE_SIZE - len, "clkid=%d\n",
-		dcxo_capid_read());
-
-	return len;
-}
-
-DEFINE_ATTR_RW(clk_buf_capid);
 DEFINE_ATTR_RW(clk_buf_ctrl);
 DEFINE_ATTR_RW(clk_buf_debug);
 
 static struct attribute *clk_buf_attrs[] = {
 	/* for clock buffer control */
-	__ATTR_OF(clk_buf_capid),
 	__ATTR_OF(clk_buf_ctrl),
 	__ATTR_OF(clk_buf_debug),
 
@@ -1134,30 +1040,6 @@ int clk_buf_fs_init(void)
 	return 0;
 }
 #endif /* CONFIG_PM */
-
-static int get_capid_idme(u32 *cap)
-{
-	struct device_node *ap;
-	int len = 0;
-	int ret = 0;
-
-	ap = of_find_node_by_path(IDME_CAP_ID);
-	if (ap) {
-		const char *buf = of_get_property(ap, "value", &len);
-
-		if (len > 0) {
-			ret = kstrtouint(buf, 0, cap);
-			if (ret || *cap > XO_CDAC_TOTAL_MASK) {
-				pr_notice("%s wrong format!\n", __func__);
-				return EINVAL;
-			}
-
-			return 0;
-		}
-	}
-
-	return -1;
-}
 
 #if defined(CONFIG_OF)
 int clk_buf_dts_map(void)
@@ -1192,20 +1074,19 @@ int clk_buf_dts_map(void)
 			PMIC_CLK_BUF7_DRIVING_CURR = vals[6];
 		}
 
-		if (is_clk_buf_xowcn_coclock(node)) {
-			ret = get_capid_idme(&cap);
-			if (!ret)
-				dcxo_capid_write(cap);
-			else
-				dcxo_capid_write(0xD7);
-		}
+		ret = of_property_read_u32(node, "mediatek,clkbuf-cap-id",
+					   &cap);
+		if (!ret)
+			pmic_config_interface(PMIC_DCXO_CW04, cap, 0xff, 0x0);
+		else
+			pmic_config_interface(PMIC_DCXO_CW04, 0xD7, 0xff, 0x0);
 
 	} else {
 		pr_notice("%s can't find compatible node for pmic_clock_buffer\n",
 			__func__);
 		return -1;
 	}
-	node = of_find_compatible_node(NULL, NULL, "mediatek,pwrap");
+	node = of_find_compatible_node(NULL, NULL, "mediatek,mt8168-pwrap");
 	if (node)
 		pwrap_base = of_iomap(node, 0);
 	else {
