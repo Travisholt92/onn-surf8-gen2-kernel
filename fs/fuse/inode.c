@@ -29,6 +29,7 @@ MODULE_LICENSE("GPL");
 
 static struct kmem_cache *fuse_inode_cachep;
 struct list_head fuse_conn_list;
+static int g_fuse_passthrough_enable;
 DEFINE_MUTEX(fuse_mutex);
 
 static int set_global_limit(const char *val, const struct kernel_param *kp);
@@ -923,7 +924,7 @@ static void process_init_reply(struct fuse_conn *fc, struct fuse_req *req)
 				fc->posix_acl = 1;
 				fc->sb->s_xattr = fuse_acl_xattr_handlers;
 			}
-			if (arg->flags & FUSE_PASSTHROUGH) {
+			if (arg->flags & FUSE_PASSTHROUGH || g_fuse_passthrough_enable == 1) {
 				fc->passthrough = 1;
 				/* Prevent further stacking */
 				fc->sb->s_stack_depth =
@@ -959,6 +960,7 @@ static void fuse_send_init(struct fuse_conn *fc, struct fuse_req *req)
 		FUSE_FLOCK_LOCKS | FUSE_HAS_IOCTL_DIR | FUSE_AUTO_INVAL_DATA |
 		FUSE_DO_READDIRPLUS | FUSE_READDIRPLUS_AUTO | FUSE_ASYNC_DIO |
 		FUSE_WRITEBACK_CACHE | FUSE_NO_OPEN_SUPPORT |
+		FUSE_PARALLEL_DIROPS | FUSE_HANDLE_KILLPRIV | FUSE_POSIX_ACL |
 		FUSE_PASSTHROUGH;
 	req->in.h.opcode = FUSE_INIT;
 	req->in.numargs = 1;
@@ -981,6 +983,7 @@ static int free_fuse_passthrough(int id, void *p, void *data)
 
 	fuse_passthrough_release(passthrough);
 	kfree(p);
+
 	return 0;
 }
 
@@ -1336,6 +1339,58 @@ static void fuse_fs_cleanup(void)
 	kmem_cache_destroy(fuse_inode_cachep);
 }
 
+static ssize_t passthrough_enable_show(struct kobject *kobj,
+									struct kobj_attribute *attr,
+									char *buf)
+{
+
+	struct fuse_conn *fc;
+	char *tmp = buf;
+	int count = PAGE_SIZE;
+	int n;
+
+	// append the global config for fuse passthrough
+	n = snprintf(tmp, count, "global -- %d\n", g_fuse_passthrough_enable);
+	tmp += n;
+	count -= n;
+
+	mutex_lock(&fuse_mutex);
+	// append the config of fuse connection everyone
+	list_for_each_entry(fc, &fuse_conn_list, entry) {
+		if (fc == NULL)
+			continue;
+
+		n = snprintf(tmp, count, "%u:%u -- %d\n",
+				MAJOR(fc->dev), MINOR(fc->dev), fc->passthrough);
+		tmp += n;
+		count -= n;
+		if (count <= 0)
+			break;
+	}
+	mutex_unlock(&fuse_mutex);
+	return PAGE_SIZE - count;
+
+}
+
+static ssize_t passthrough_enable_store(struct kobject *kobj,
+									struct kobj_attribute *attr,
+									const char *buf,
+									size_t count)
+{
+	int value = 1;
+	struct fuse_conn *fc;
+
+	if (kstrtoint(buf, 0, &value))
+		return -EINVAL;
+
+	if (value < 0 || value > 1)
+		return -EINVAL;
+
+	g_fuse_passthrough_enable = value;
+	return count;
+}
+
+static struct kobj_attribute passthrough_attr = __ATTR_RW(passthrough_enable);
 static struct kobject *fuse_kobj;
 
 static int fuse_sysfs_init(void)
@@ -1352,6 +1407,7 @@ static int fuse_sysfs_init(void)
 	if (err)
 		goto out_fuse_unregister;
 
+	sysfs_create_file(fuse_kobj, &passthrough_attr.attr);
 	return 0;
 
  out_fuse_unregister:
