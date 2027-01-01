@@ -132,7 +132,7 @@ struct xfrm_state_offload {
 	u8			flags;
 };
 
-#define XFRM_TRACK_ADDRS_COUNT 16
+#define XFRM_TRACK_ADDRS_COUNT 18
 
 struct xfrm_state_trace {
 	int cpu;
@@ -154,7 +154,7 @@ struct xfrm_state {
 	refcount_t		refcnt;
 	spinlock_t		lock;
 
-	struct xfrm_state_trace xfrm_trace;
+	struct xfrm_state_trace xfrm_trace[5];
 
 	struct xfrm_id		id;
 	struct xfrm_selector	sel;
