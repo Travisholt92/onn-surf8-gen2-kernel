@@ -33,10 +33,6 @@
 #include "mpu_v1.h"
 #include <mpu_platform.h>
 
-#ifdef CONFIG_MTK_DEVMPU
-#include <devmpu.h>
-#endif
-
 _Static_assert(EMI_MPU_DOMAIN_NUM <= 2048, "EMI_MPU_DOMAIN_NUM is over 2048");
 _Static_assert(EMI_MPU_REGION_NUM <= 256, "EMI_MPU_REGION_NUM is over 256");
 
@@ -49,6 +45,10 @@ static void __iomem *CEN_EMI_BASE;
 static void (*check_violation_cb)(void);
 static const char *UNKNOWN_MASTER = "unknown";
 static unsigned int show_region;
+
+#ifdef MPU_BYPASS
+static unsigned int init_flag;
+#endif
 
 static unsigned int match_id(
 	unsigned int axi_id, unsigned int tbl_idx, unsigned int port_id)
@@ -75,11 +75,7 @@ static const char *id2name(unsigned int axi_id, unsigned int port_id)
 
 static void clear_violation(void)
 {
-#if 1
 	unsigned int mpus, mput, i;
-#ifdef CONFIG_MTK_DEVMPU
-	unsigned int mput_2nd;
-#endif
 
 	/* clear violation status */
 	for (i = 0; i < EMI_MPU_DOMAIN_NUM; i++) {
@@ -91,7 +87,6 @@ static void clear_violation(void)
 
 	/* clear debug info */
 	mt_reg_sync_writel(0x80000000, EMI_MPUS);
-	mt_reg_sync_writel(0x40000000, EMI_MPUT_2ND);
 
 	mpus = readl(IOMEM(EMI_MPUS));
 	mput = readl(IOMEM(EMI_MPUT));
@@ -100,18 +95,6 @@ static void clear_violation(void)
 		pr_info("[MPU] fail to clear violation\n");
 		pr_info("[MPU] EMI_MPUS: %x, EMI_MPUT: %x\n", mpus, mput);
 	}
-
-#ifdef CONFIG_MTK_DEVMPU
-	/* clear hyp violation status */
-	mt_reg_sync_writel(0x40000000, EMI_MPUT_2ND);
-
-	mput_2nd = readl(IOMEM(EMI_MPUT_2ND));
-	if ((mput_2nd >> 21) & 0x3) {
-		pr_info("[MPU] fail to clear hypervisor violation\n");
-		pr_info("[MPU] EMI_MPT_2ND: %x\n", mput_2nd);
-	}
-#endif
-#endif
 }
 
 static void check_violation(void)
@@ -123,9 +106,6 @@ static void check_violation(void)
 	unsigned int wr_vio, wr_oo_vio;
 	unsigned long long vio_addr;
 	const char *master_name;
-#ifdef CONFIG_MTK_DEVMPU
-	unsigned int hp_wr_vio;
-#endif
 
 	mpus = readl(IOMEM(EMI_MPUS));
 	mput = readl(IOMEM(EMI_MPUT));
@@ -134,25 +114,14 @@ static void check_violation(void)
 		DRAM_OFFSET);
 
 	/* decode EMI_MPUS */
-	master_id = (mpus & 0xFFFF)	 | ((mput_2nd & 0x000000F0) << 12);
-	domain_id = ((mpus >> 21) & 0xF) | ((mput_2nd & 0x00010000) >> 12);
+	master_id = mpus & 0xFFFF;
+	domain_id = (mpus >> 21) & 0xF;
 	region = (mpus >> 16) & 0x1F;
 	wr_vio = (mpus >> 29) & 0x3;
 	wr_oo_vio = (mpus >> 27) & 0x3;
 	port_id = master_id & 0x7;
-	axi_id = (master_id >> 3) & 0x1FFFF;
+	axi_id = (master_id >> 3) & 0x1FFF;
 	master_name = id2name(axi_id, port_id);
-
-#ifdef CONFIG_MTK_DEVMPU
-	/* if is hyperviosr MPU violation, deliver to DevMPU */
-	hp_wr_vio = (mput_2nd >> 21) & 0x3;
-	if (hp_wr_vio) {
-		devmpu_print_violation(vio_addr, master_id, domain_id,
-				hp_wr_vio, true);
-		clear_violation();
-		return;
-	}
-#endif
 
 	pr_info("[MPU] EMI MPU violation\n");
 	pr_info("[MPU] MPUS: %x, MPUT: %x, MPUT_2ND: %x.\n",
@@ -177,9 +146,18 @@ static void check_violation(void)
 	else if (wr_oo_vio == 2)
 		pr_info("[MPU] read out-of-range violation\n");
 
-#if 0 //def CONFIG_MTK_AEE_FEATURE
+#ifdef MPU_BYPASS
+	if (bypass_violation(mpus, &init_flag)) {
+		pr_info("[MPU] bypass flow\n");
+		clear_violation();
+		clear_md_violation();
+		return;
+	}
+#endif
+
+#ifdef CONFIG_MTK_AEE_FEATURE
 	if (wr_vio != 0) {
-		if (is_md_master(master_id)) {
+		if (is_md_master(master_id, domain_id)) {
 			char str[CCCI_STR_MAX_LEN] = "0";
 
 			snprintf(str, CCCI_STR_MAX_LEN,
@@ -237,19 +215,6 @@ int emi_mpu_set_protection(struct emi_region_info_t *region_info)
 	return 0;
 }
 EXPORT_SYMBOL(emi_mpu_set_protection);
-int emi_mpu_set_region_protection(unsigned int start_addr,
-	unsigned int end_addr, int region, unsigned int access_permission)
-{
-	if (region > EMI_MPU_REGION_NUM) {
-		pr_info("[MPU] can not support region %u\n", region);
-		return -1;
-	}
-
-	emi_mpu_smc_region_protect(start_addr, end_addr, region,
-			access_permission);
-	return 0;
-}
-EXPORT_SYMBOL(emi_mpu_set_region_protection);
 
 int emi_mpu_clear_protection(struct emi_region_info_t *region_info)
 {
@@ -330,11 +295,10 @@ static ssize_t mpu_config_store
 	char *ptr;
 	char *token[EMI_MPU_MAX_TOKEN];
 	static struct emi_region_info_t region_info;
-	unsigned long long start = 0;
-	unsigned long long end = 0;
-	unsigned long region = 0;
-	unsigned long dgroup = 0;
-	unsigned long apc = 0;
+	unsigned long long start, end;
+	unsigned long region;
+	unsigned long dgroup;
+	unsigned long apc;
 	int i, ret;
 
 	if ((strlen(buf) + 1) > EMI_MPU_MAX_CMD_LEN) {
@@ -481,6 +445,10 @@ void mpu_init(struct platform_driver *emi_ctrl, struct platform_device *pdev)
 	pr_info("[MPU] initialize EMI MPU\n");
 
 	CEN_EMI_BASE = mt_cen_emi_base_get();
+
+#ifdef MPU_BYPASS
+	bypass_init(&init_flag);
+#endif
 
 	if (!check_violation_cb)
 		check_violation_cb = check_violation;

@@ -104,7 +104,7 @@ extern void mtkTTimer_cancel_timer(void);
 
 extern void mtkTTimer_start_timer(void);
 
-extern int mtkts_bts_get_hw_temp(int index);
+extern int mtkts_bts_get_hw_temp(void);
 
 extern int get_immediate_ts1_wrap(void);
 
