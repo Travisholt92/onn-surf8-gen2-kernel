@@ -116,9 +116,6 @@ static struct mtk_video_fmt *mtk_find_fmt_by_pixel(unsigned int pixelformat)
 static struct mtk_q_data *mtk_vdec_get_q_data(struct mtk_vcodec_ctx *ctx,
 	enum v4l2_buf_type type)
 {
-	if (ctx == NULL)
-		return NULL;
-
 	if (V4L2_TYPE_IS_OUTPUT(type))
 		return &ctx->q_data[MTK_Q_DATA_SRC];
 
@@ -713,8 +710,9 @@ static void mtk_vdec_worker(struct work_struct *work)
 		(!ctx->input_driven) && dst_buf_info != NULL)
 		dst_buf_info->flags |= CROP_CHANGED;
 
-	if (!ctx->input_driven)
+	if (!ctx->input_driven) {
 		mtk_vdec_put_fb(ctx, -1);
+	}
 
 	if (ret < 0 || mtk_vcodec_unsupport) {
 		mtk_v4l2_err(
@@ -911,9 +909,10 @@ void mtk_vdec_unlock(struct mtk_vcodec_ctx *ctx, u32 hw_id)
 	mtk_v4l2_debug(4, "ctx %p [%d] hw_id %d sem_cnt %d",
 		ctx, ctx->id, hw_id, ctx->dev->dec_sem[hw_id].count);
 
-	if (hw_id < MTK_VDEC_HW_NUM)
+	if (hw_id < MTK_VDEC_HW_NUM) {
+		ctx->hw_locked[hw_id] = 0;
 		up(&ctx->dev->dec_sem[hw_id]);
-	ctx->hw_locked[hw_id] = 0;
+	}
 }
 
 int mtk_vdec_lock(struct mtk_vcodec_ctx *ctx, u32 hw_id)
@@ -998,8 +997,8 @@ void mtk_vcodec_dec_release(struct mtk_vcodec_ctx *ctx)
 				vdec_decode_unprepare(ctx, i);
 			/* user killed when waiting lock, do not unlock*/
 			if (ctx->hw_locked[i] == -1) {
-				mtk_vcodec_dec_clock_off(&ctx->dev->pm, i);
 				mtk_vdec_pmqos_end_frame(ctx, i);
+				mtk_vcodec_dec_clock_off(&ctx->dev->pm, i);
 			}
 		}
 }
@@ -1924,22 +1923,14 @@ static int vb2ops_vdec_queue_setup(struct vb2_queue *vq,
 	unsigned int sizes[],
 	struct device *alloc_devs[])
 {
-	struct mtk_vcodec_ctx *ctx;
+	struct mtk_vcodec_ctx *ctx = vb2_get_drv_priv(vq);
 	struct mtk_q_data *q_data;
 	unsigned int i;
 
-	if (IS_ERR_OR_NULL(vq) || IS_ERR_OR_NULL(nbuffers) ||
-	    IS_ERR_OR_NULL(nplanes) || IS_ERR_OR_NULL(alloc_devs)) {
-		mtk_v4l2_err("vq %p, nbuffers %p, nplanes %p, alloc_devs %p",
-			vq, nbuffers, nplanes, alloc_devs);
-		return -EINVAL;
-	}
-
-	ctx = vb2_get_drv_priv(vq);
 	q_data = mtk_vdec_get_q_data(ctx, vq->type);
 
-	if (q_data == NULL || (*nplanes) > MTK_VCODEC_MAX_PLANES) {
-		mtk_v4l2_err("vq->type=%d nplanes %d err", vq->type, *nplanes);
+	if (q_data == NULL) {
+		mtk_v4l2_err("vq->type=%d err\n", vq->type);
 		return -EINVAL;
 	}
 
@@ -2151,7 +2142,7 @@ static void vb2ops_vdec_buf_queue(struct vb2_buffer *vb)
 	src_buf = v4l2_m2m_next_src_buf(ctx->m2m_ctx);
 	if (!src_buf ||
 		to_vb2_v4l2_buffer(src_buf) == &ctx->dec_flush_buf->vb) {
-		mtk_v4l2_err("No src buffer");
+		mtk_v4l2_err("No src buffer %px", src_buf);
 		return;
 	}
 
@@ -2193,10 +2184,8 @@ static void vb2ops_vdec_buf_queue(struct vb2_buffer *vb)
 	vdec_if_set_param(ctx, SET_PARAM_FRAME_SIZE, frame_size);
 
 	if (ctx->dec_param_change & MTK_DEC_PARAM_DECODE_MODE) {
-		vdec_if_set_param(ctx, SET_PARAM_DECODE_MODE,
-			&ctx->dec_params.decode_mode);
+		vdec_if_set_param(ctx, SET_PARAM_DECODE_MODE, &ctx->dec_params.decode_mode);
 	}
-
 	ret = vdec_if_decode(ctx, src_mem, NULL, &src_chg);
 	mtk_vdec_set_param(ctx);
 
@@ -2222,7 +2211,7 @@ static void vb2ops_vdec_buf_queue(struct vb2_buffer *vb)
 
 		src_buf = v4l2_m2m_src_buf_remove(ctx->m2m_ctx);
 		if (!src_buf) {
-			mtk_v4l2_err("Error!!src_buf is NULL!");
+			mtk_v4l2_err("[%d]Error!!src_buf is NULL!");
 			return;
 		}
 		v4l2_m2m_buf_done(to_vb2_v4l2_buffer(src_buf),

@@ -7,6 +7,7 @@
 
 #include <linux/mfd/syscon.h>
 #include <linux/module.h>
+#include <linux/timer.h>
 #include <linux/of_address.h>
 #include <linux/sched/clock.h>
 
@@ -350,7 +351,7 @@ static int btcvsd_tx_clean_buffer(struct mtk_btcvsd_snd *bt)
 
 	if (connsys_addr_tx == 0xdeadfeed) {
 		/* bt return 0xdeadfeed if read register during bt sleep */
-		dev_info(bt->dev, "%s(), connsys_addr_tx == 0xdeadfeed\n",
+		dev_warn(bt->dev, "%s(), connsys_addr_tx == 0xdeadfeed\n",
 			 __func__);
 		spin_unlock_irqrestore(&bt->tx_lock, flags);
 		return -EIO;
@@ -394,7 +395,7 @@ static int mtk_btcvsd_read_from_bt(struct mtk_btcvsd_snd *bt,
 
 	if (connsys_addr_rx == 0xdeadfeed) {
 		/* bt return 0xdeadfeed if read register during bt sleep */
-		dev_info(bt->dev, "%s(), connsys_addr_rx == 0xdeadfeed\n",
+		dev_warn(bt->dev, "%s(), connsys_addr_rx == 0xdeadfeed\n",
 			 __func__);
 		return -EIO;
 	}
@@ -449,7 +450,7 @@ int mtk_btcvsd_write_to_bt(struct mtk_btcvsd_snd *bt,
 
 	if (connsys_addr_tx == 0xdeadfeed) {
 		/* bt return 0xdeadfeed if read register during bt sleep */
-		dev_info(bt->dev, "%s(), connsys_addr_tx == 0xdeadfeed\n",
+		dev_warn(bt->dev, "%s(), connsys_addr_tx == 0xdeadfeed\n",
 			 __func__);
 		return -EIO;
 	}
@@ -525,7 +526,7 @@ static irqreturn_t mtk_btcvsd_snd_irq_handler(int irq_id, void *dev)
 	    bt->tx->state != BT_SCO_STATE_RUNNING &&
 	    bt->tx->state != BT_SCO_STATE_ENDING &&
 	    bt->tx->state != BT_SCO_STATE_LOOPBACK) {
-		dev_info(bt->dev, "%s(), in idle state: rx->state: %d, tx->state: %d\n",
+		dev_warn(bt->dev, "%s(), in idle state: rx->state: %d, tx->state: %d\n",
 			 __func__, bt->rx->state, bt->tx->state);
 		goto irq_handler_exit;
 	}
@@ -534,13 +535,13 @@ static irqreturn_t mtk_btcvsd_snd_irq_handler(int irq_id, void *dev)
 	packet_type = (control >> 18) & 0x7;
 
 	if (((control >> 31) & 1) == 0) {
-		dev_info(bt->dev, "%s(), ((control >> 31) & 1) == 0, control 0x%x\n",
+		dev_warn(bt->dev, "%s(), ((control >> 31) & 1) == 0, control 0x%x\n",
 			 __func__, control);
 		goto irq_handler_exit;
 	}
 
 	if (packet_type >= BT_SCO_CVSD_MAX) {
-		dev_info(bt->dev, "%s(), invalid packet_type %u, exit\n",
+		dev_warn(bt->dev, "%s(), invalid packet_type %u, exit\n",
 			 __func__, packet_type);
 		goto irq_handler_exit;
 	}
@@ -566,7 +567,7 @@ static irqreturn_t mtk_btcvsd_snd_irq_handler(int irq_id, void *dev)
 		if (connsys_addr_tx == 0xdeadfeed ||
 		    connsys_addr_rx == 0xdeadfeed) {
 			/* bt return 0xdeadfeed if read reg during bt sleep */
-			dev_info(bt->dev, "%s(), connsys_addr_tx == 0xdeadfeed\n",
+			dev_warn(bt->dev, "%s(), connsys_addr_tx == 0xdeadfeed\n",
 				 __func__);
 			goto irq_handler_exit;
 		}
@@ -596,7 +597,7 @@ static irqreturn_t mtk_btcvsd_snd_irq_handler(int irq_id, void *dev)
 				 * twice interrupt rx data size
 				 */
 				bt->rx->xrun = 0;
-				dev_info(bt->dev, "%s(), rx->xrun 0!\n",
+				dev_warn(bt->dev, "%s(), rx->xrun 0!\n",
 					 __func__);
 			}
 		}
@@ -613,7 +614,7 @@ static irqreturn_t mtk_btcvsd_snd_irq_handler(int irq_id, void *dev)
 			bt->rx->rw_cnt++;
 		} else {
 			bt->rx->xrun = 1;
-			dev_info(bt->dev, "%s(), rx->xrun 1\n", __func__);
+			dev_warn(bt->dev, "%s(), rx->xrun 1\n", __func__);
 		}
 	}
 
@@ -629,7 +630,7 @@ static irqreturn_t mtk_btcvsd_snd_irq_handler(int irq_id, void *dev)
 			if (bt->tx->packet_w - bt->tx->packet_r >=
 			    2 * buf_cnt_tx) {
 				bt->tx->xrun = 0;
-				dev_info(bt->dev, "%s(), tx->xrun 0\n",
+				dev_warn(bt->dev, "%s(), tx->xrun 0\n",
 					 __func__);
 			}
 		}
@@ -645,7 +646,7 @@ static irqreturn_t mtk_btcvsd_snd_irq_handler(int irq_id, void *dev)
 			bt->tx->rw_cnt++;
 		} else {
 			bt->tx->xrun = 1;
-			dev_info(bt->dev, "%s(), tx->xrun 1\n", __func__);
+			dev_warn(bt->dev, "%s(), tx->xrun 1\n", __func__);
 		}
 	}
 
@@ -672,7 +673,7 @@ static irqreturn_t mtk_btcvsd_snd_irq_handler(int irq_id, void *dev)
 irq_handler_exit:
 	*bt->bt_reg_ctl |= BT_CVSD_TX_UNDERFLOW;
 	*bt->bt_reg_ctl &= ~BT_CVSD_CLEAR;
-	dev_info(bt->dev, "%s(), irq_handler_exit, bt_reg_ctl = 0x%lx\n",
+	dev_warn(bt->dev, "%s(), irq_handler_exit, bt_reg_ctl = 0x%lx\n",
 		 __func__, *bt->bt_reg_ctl);
 
 	return IRQ_HANDLED;
@@ -686,11 +687,13 @@ static int wait_for_bt_irq(struct mtk_btcvsd_snd *bt,
 	unsigned long long timeout_limit = 22500000;
 	int max_timeout_trial = 2;
 	int ret;
+	struct timespec64 ts64;
 
 	bt_stream->wait_flag = 0;
 
 	while (max_timeout_trial && !bt_stream->wait_flag) {
-		t1 = sched_clock();
+		ktime_get_ts64(&ts64);
+		t1 = timespec64_to_ns(&ts64);
 		if (bt_stream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
 			ret = wait_event_interruptible_timeout(bt->tx_wait,
 				bt_stream->wait_flag,
@@ -701,11 +704,12 @@ static int wait_for_bt_irq(struct mtk_btcvsd_snd *bt,
 				nsecs_to_jiffies(timeout_limit));
 		}
 
-		t2 = sched_clock();
+		ktime_get_ts64(&ts64);
+		t2 = timespec64_to_ns(&ts64);
 		t2 = t2 - t1; /* in ns (10^9) */
 
 		if (t2 > timeout_limit) {
-			dev_info(bt->dev, "%s(), stream %d, timeout %llu, limit %llu, ret %d, flag %d\n",
+			dev_warn(bt->dev, "%s(), stream %d, timeout %llu, limit %llu, ret %d, flag %d\n",
 				 __func__, bt_stream->stream,
 				 t2, timeout_limit, ret,
 				 bt_stream->wait_flag);
@@ -716,7 +720,7 @@ static int wait_for_bt_irq(struct mtk_btcvsd_snd *bt,
 			 * error, -ERESTARTSYS if it was interrupted by
 			 * a signal
 			 */
-			dev_info(bt->dev, "%s(), stream %d, error, trial left %d\n",
+			dev_warn(bt->dev, "%s(), stream %d, error, trial left %d\n",
 				 __func__,
 				 bt_stream->stream, max_timeout_trial);
 
@@ -725,7 +729,7 @@ static int wait_for_bt_irq(struct mtk_btcvsd_snd *bt,
 		} else if (ret == 0) {
 			/* conidtion is false after timeout */
 			max_timeout_trial--;
-			dev_info(bt->dev, "%s(), stream %d, error, timeout, condition is false, trial left %d\n",
+			dev_warn(bt->dev, "%s(), stream %d, error, timeout, condition is false, trial left %d\n",
 				 __func__,
 				 bt_stream->stream, max_timeout_trial);
 
@@ -748,6 +752,7 @@ ssize_t mtk_btcvsd_snd_read(struct mtk_btcvsd_snd *bt,
 	unsigned long avail;
 	unsigned long flags;
 	unsigned int packet_size = bt->rx->packet_size;
+	struct timespec64 ts64;
 
 	while (count) {
 		spin_lock_irqsave(&bt->rx_lock, flags);
@@ -770,7 +775,7 @@ ssize_t mtk_btcvsd_snd_read(struct mtk_btcvsd_snd *bt,
 		/* count must be multiple of packet_size */
 		if (count % packet_size != 0 ||
 		    avail % packet_size != 0) {
-			dev_info(bt->dev, "%s(), count %zu or d %lu is not multiple of packet_size %dd\n",
+			dev_warn(bt->dev, "%s(), count %zu or d %lu is not multiple of packet_size %dd\n",
 				 __func__, count, avail, packet_size);
 
 			count -= count % packet_size;
@@ -790,7 +795,7 @@ ssize_t mtk_btcvsd_snd_read(struct mtk_btcvsd_snd *bt,
 		if (copy_to_user(buf + cur_buf_ofs,
 				 bt->rx_packet_buf + cur_read_idx,
 				 read_size)) {
-			dev_info(bt->dev, "%s(), copy_to_user fail\n",
+			dev_warn(bt->dev, "%s(), copy_to_user fail\n",
 				 __func__);
 			return -EFAULT;
 		}
@@ -808,7 +813,8 @@ ssize_t mtk_btcvsd_snd_read(struct mtk_btcvsd_snd *bt,
 	 * save current timestamp & buffer time in times_tamp and
 	 * buf_data_equivalent_time
 	 */
-	bt->rx->time_stamp = sched_clock();
+	ktime_get_ts64(&ts64);
+	bt->rx->time_stamp = timespec64_to_ns(&ts64);
 	bt->rx->buf_data_equivalent_time =
 		(unsigned long long)(bt->rx->packet_w - bt->rx->packet_r) *
 		SCO_RX_PLC_SIZE * 16 * 1000 / 2 / 64;
@@ -828,12 +834,14 @@ ssize_t mtk_btcvsd_snd_write(struct mtk_btcvsd_snd *bt,
 	unsigned int cur_buf_ofs = 0;
 	unsigned long flags;
 	unsigned int packet_size = bt->tx->packet_size;
+	struct timespec64 ts64;
 
 	/*
 	 * save current timestamp & buffer time in time_stamp and
 	 * buf_data_equivalent_time
 	 */
-	bt->tx->time_stamp = sched_clock();
+	ktime_get_ts64(&ts64);
+	bt->tx->time_stamp = timespec64_to_ns(&ts64);
 	bt->tx->buf_data_equivalent_time =
 		(unsigned long long)(bt->tx->packet_w - bt->tx->packet_r) *
 		packet_size * 16 * 1000 / 2 / 64;
@@ -863,7 +871,7 @@ ssize_t mtk_btcvsd_snd_write(struct mtk_btcvsd_snd *bt,
 		/* count must be multiple of bt->tx->packet_size */
 		if (count % packet_size != 0 ||
 		    avail % packet_size != 0) {
-			dev_info(bt->dev, "%s(), count %zu or avail %d is not multiple of packet_size %d\n",
+			dev_warn(bt->dev, "%s(), count %zu or avail %d is not multiple of packet_size %d\n",
 				 __func__, count, avail, packet_size);
 			count -= count % packet_size;
 			avail -= avail % packet_size;
@@ -883,7 +891,7 @@ ssize_t mtk_btcvsd_snd_write(struct mtk_btcvsd_snd *bt,
 				   cur_write_idx,
 				   buf + cur_buf_ofs,
 				   write_size)) {
-			dev_info(bt->dev, "%s(), copy_from_user fail\n",
+			dev_warn(bt->dev, "%s(), copy_from_user fail\n",
 				 __func__);
 			return -EFAULT;
 		}
@@ -959,12 +967,11 @@ static int mtk_pcm_btcvsd_hw_params(struct snd_pcm_substream *substream,
 {
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
 	struct mtk_btcvsd_snd *bt = snd_soc_platform_get_drvdata(rtd->platform);
-
 	dev_dbg(bt->dev, "%s(), stream %d\n", __func__, substream->stream);
 
 	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK &&
 	    params_buffer_bytes(hw_params) % bt->tx->packet_size != 0) {
-		dev_info(bt->dev, "%s(), error, buffer size %d not valid\n",
+		dev_warn(bt->dev, "%s(), error, buffer size %d not valid\n",
 			 __func__,
 			 params_buffer_bytes(hw_params));
 		return -EINVAL;
@@ -978,7 +985,6 @@ static int mtk_pcm_btcvsd_hw_free(struct snd_pcm_substream *substream)
 {
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
 	struct mtk_btcvsd_snd *bt = snd_soc_platform_get_drvdata(rtd->platform);
-
 	dev_dbg(bt->dev, "%s(), stream %d, bt->disable_write_silence %d\n",
 		__func__, substream->stream, bt->disable_write_silence);
 
@@ -1264,7 +1270,7 @@ static int btcvsd_rx_timestamp_get(struct snd_kcontrol *kcontrol,
 
 	if (copy_to_user(data, &time_buffer_info_rx,
 			 sizeof(struct mtk_btcvsd_snd_time_buffer_info))) {
-		dev_info(bt->dev, "%s(), copy_to_user fail", __func__);
+		dev_warn(bt->dev, "%s(), copy_to_user fail", __func__);
 		ret = -EFAULT;
 	}
 
@@ -1314,7 +1320,7 @@ static int btcvsd_tx_timestamp_get(struct snd_kcontrol *kcontrol,
 
 	if (copy_to_user(data, &time_buffer_info_tx,
 			 sizeof(struct mtk_btcvsd_snd_time_buffer_info))) {
-		dev_info(bt->dev, "%s(), copy_to_user fail", __func__);
+		dev_warn(bt->dev, "%s(), copy_to_user fail", __func__);
 		ret = -EFAULT;
 	}
 
@@ -1394,7 +1400,7 @@ static int mtk_btcvsd_snd_probe(struct platform_device *pdev)
 	/* irq */
 	irq_id = platform_get_irq(pdev, 0);
 	if (irq_id <= 0) {
-		dev_info(dev, "%pOFn no irq found\n", dev->of_node);
+		dev_err(dev, "%pOFn no irq found\n", dev->of_node);
 		return irq_id < 0 ? irq_id : -ENXIO;
 	}
 
@@ -1402,7 +1408,7 @@ static int mtk_btcvsd_snd_probe(struct platform_device *pdev)
 			       IRQF_TRIGGER_NONE, "BTCVSD_ISR_Handle",
 			       (void *)btcvsd);
 	if (ret) {
-		dev_info(dev, "could not request_irq for BTCVSD_ISR_Handle\n");
+		dev_err(dev, "could not request_irq for BTCVSD_ISR_Handle\n");
 		return ret;
 	}
 
@@ -1411,20 +1417,20 @@ static int mtk_btcvsd_snd_probe(struct platform_device *pdev)
 	/* iomap */
 	btcvsd->bt_pkv_base = of_iomap(dev->of_node, 0);
 	if (!btcvsd->bt_pkv_base) {
-		dev_info(dev, "iomap bt_pkv_base fail\n");
+		dev_err(dev, "iomap bt_pkv_base fail\n");
 		return -EIO;
 	}
 
 	btcvsd->bt_sram_bank2_base = of_iomap(dev->of_node, 1);
 	if (!btcvsd->bt_sram_bank2_base) {
-		dev_info(dev, "iomap bt_sram_bank2_base fail\n");
+		dev_err(dev, "iomap bt_sram_bank2_base fail\n");
 		return -EIO;
 	}
 
 	btcvsd->infra = syscon_regmap_lookup_by_phandle(dev->of_node,
 							"mediatek,infracfg");
 	if (IS_ERR(btcvsd->infra)) {
-		dev_info(dev, "cannot find infra controller: %ld\n",
+		dev_err(dev, "cannot find infra controller: %ld\n",
 			PTR_ERR(btcvsd->infra));
 		return PTR_ERR(btcvsd->infra);
 	}
@@ -1434,7 +1440,7 @@ static int mtk_btcvsd_snd_probe(struct platform_device *pdev)
 					 offset,
 					 ARRAY_SIZE(offset));
 	if (ret) {
-		dev_info(dev, "%s(), get offset fail, ret %d\n", __func__, ret);
+		dev_warn(dev, "%s(), get offset fail, ret %d\n", __func__, ret);
 		return ret;
 	}
 	/* get disable_write_silence */

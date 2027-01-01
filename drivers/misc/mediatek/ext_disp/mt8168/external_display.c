@@ -145,6 +145,10 @@ atomic_t g_extd_trigger_ticket = ATOMIC_INIT(1);
 atomic_t g_extd_release_ticket = ATOMIC_INIT(0);
 
 unsigned int g_extd_mobilelog;
+#if defined(CONFIG_MTK_DUAL_DISPLAY_SUPPORT) && \
+	(CONFIG_MTK_DUAL_DISPLAY_SUPPORT == 2)
+extern unsigned int ext_is_lcm_inited;
+#endif
 
 static struct ext_disp_path_context *_get_context(void)
 {
@@ -177,7 +181,10 @@ enum EXT_DISP_PATH_MODE ext_disp_path_get_mode(unsigned int session)
 
 void ext_disp_path_set_mode(enum EXT_DISP_PATH_MODE mode, unsigned int session)
 {
-	ext_disp_mode = EXTD_DECOUPLE_MODE;	/*mode; */
+	if (DISP_SESSION_DEV(session) == DEV_LCM)
+		ext_disp_mode = EXTD_RDMA_DPI_MODE;
+	else
+		ext_disp_mode = EXTD_DECOUPLE_MODE;
 
 	init_roi = 1;
 }
@@ -573,7 +580,6 @@ static void _init_decouple_buffers(void)
 		}
 	}
 }
-
 
 static int _trigger_ovl_to_memory(disp_path_handle disp_handle,
 	struct cmdqRecStruct *cmdq_handle, void *callback,
@@ -1483,6 +1489,31 @@ done:
 	return ret;
 }
 
+static enum DISP_MODULE_ENUM _get_dst_module_by_lcm(
+	struct disp_lcm_handle *plcm)
+{
+	if (plcm == NULL) {
+		DISPERR("plcm is null\n");
+		return DISP_MODULE_UNKNOWN;
+	}
+
+	if (plcm->params->type == LCM_TYPE_DSI) {
+		if (plcm->lcm_if_id == LCM_INTERFACE_DSI0)
+			return DISP_MODULE_DSI0;
+		else if (plcm->lcm_if_id == LCM_INTERFACE_DSI1)
+			return DISP_MODULE_DSI1;
+		else if (plcm->lcm_if_id == LCM_INTERFACE_DSI_DUAL)
+			return DISP_MODULE_DSIDUAL;
+		else
+			return DISP_MODULE_DSI0;
+	} else if (plcm->params->type == LCM_TYPE_DPI) {
+		return DISP_MODULE_DPI;
+	}
+
+	DISPERR("can't find primary path dst module\n");
+	return DISP_MODULE_UNKNOWN;
+}
+
 static int ext_disp_init_lcm(char *lcm_name, unsigned int session)
 {
 	int ret = 0;
@@ -1529,12 +1560,15 @@ static int ext_disp_init_lcm(char *lcm_name, unsigned int session)
 		cmdqRecReset(pgc->cmdq_handle_config);
 	}
 
-	ddp_set_dst_module(DDP_SCENARIO_SUB_DISP, DISP_MODULE_DSI1);
+	ddp_set_dst_module(DDP_SCENARIO_SUB_DISP,
+		_get_dst_module_by_lcm(pgc->plcm));
 
 	if (ext_disp_mode == EXTD_DIRECT_LINK_MODE) {
 		_build_path_direct_link(session);
 		dpmgr_set_lcm_utils(pgc->dpmgr_handle, pgc->plcm->drv);
-	} else if (ext_disp_mode == EXTD_RDMA_DPI_MODE) {
+	} else if (ext_disp_mode == EXTD_DECOUPLE_MODE)
+		_build_path_decouple();
+	else if (ext_disp_mode == EXTD_RDMA_DPI_MODE) {
 		_build_path_rdma_dpi();
 		dpmgr_set_lcm_utils(pgc->dpmgr_handle, pgc->plcm->drv);
 	} else
@@ -1544,14 +1578,17 @@ static int ext_disp_init_lcm(char *lcm_name, unsigned int session)
 		_cmdq_build_trigger_loop();
 		_cmdq_start_extd_trigger_loop();
 	}
-
+#if defined(CONFIG_MTK_DUAL_DISPLAY_SUPPORT) &&	\
+			(CONFIG_MTK_DUAL_DISPLAY_SUPPORT == 2)
+	if (ext_is_lcm_inited && ext_disp_use_cmdq)
+		_ext_cmdq_insert_wait_frame_done_token(pgc->cmdq_handle_config);
+#endif
 	dpmgr_path_set_video_mode(pgc->dpmgr_handle,
 				  disp_lcm_is_video_mode(pgc->plcm));
 	dpmgr_path_init(pgc->dpmgr_handle, ext_disp_use_cmdq);
-	dpmgr_path_reset(pgc->dpmgr_handle, ext_disp_use_cmdq);
 
 	data_config = dpmgr_path_get_last_config(pgc->dpmgr_handle);
-	memset(&(lcm_param->dpi), 0, sizeof(struct LCM_DPI_PARAMS));
+	//memset(&(lcm_param->dpi), 0, sizeof(struct LCM_DPI_PARAMS));
 	memcpy(&(data_config->dispif_config), lcm_param,
 	       sizeof(struct LCM_PARAMS));
 	data_config->dst_w = ext_disp_get_width(session);
@@ -1580,7 +1617,7 @@ static int ext_disp_init_lcm(char *lcm_name, unsigned int session)
 		dpmgr_map_event_to_irq(pgc->dpmgr_handle,
 				       DISP_PATH_EVENT_IF_VSYNC,
 				       DDP_IRQ_RDMA1_DONE);
-	} else
+	}
 
 #if 0	/* no DSI1 */
 		dpmgr_map_event_to_irq(pgc->dpmgr_handle,
@@ -1588,7 +1625,11 @@ static int ext_disp_init_lcm(char *lcm_name, unsigned int session)
 			DDP_IRQ_DSI1_EXT_TE);
 #endif
 	if (ext_disp_use_cmdq) {
-		_cmdq_flush_config_handle(0, NULL, 0);
+	#if defined(CONFIG_MTK_DUAL_DISPLAY_SUPPORT) &&	\
+		(CONFIG_MTK_DUAL_DISPLAY_SUPPORT == 2)
+		if (!ext_is_lcm_inited)
+	#endif
+			_cmdq_flush_config_handle(0, NULL, 0);
 		_cmdq_reset_config_handle();
 		_ext_cmdq_insert_wait_frame_done_token(pgc->cmdq_handle_config);
 	}
@@ -1599,6 +1640,7 @@ static int ext_disp_init_lcm(char *lcm_name, unsigned int session)
 #if defined(CONFIG_MTK_DUAL_DISPLAY_SUPPORT) &&	\
 		(CONFIG_MTK_DUAL_DISPLAY_SUPPORT == 2)
 	external_display_lowpower_init();
+	ext_is_lcm_inited = 0;
 #endif
 
 	pgc->state = EXTD_INIT;
@@ -1728,8 +1770,8 @@ void ext_disp_probe(void)
 		(CONFIG_MTK_DUAL_DISPLAY_SUPPORT == 2)
 	if (plcm_interface == NULL) {
 		plcm_interface =
-		    disp_ext_lcm_probe(ext_mtkfb_lcm_name,
-				       LCM_INTERFACE_NOTDEFINED, 0);
+			disp_ext_lcm_probe(ext_mtkfb_lcm_name,
+				LCM_INTERFACE_NOTDEFINED, ext_is_lcm_inited);
 		if (plcm_interface == NULL)
 			EXTDERR("disp_ext_lcm_probe returns null\n");
 		else
@@ -1741,13 +1783,15 @@ void ext_disp_probe(void)
 	ext_disp_use_cmdq = CMDQ_ENABLE;
 	ext_disp_use_m4u = 1;
 	ext_disp_mode = EXTD_DIRECT_LINK_MODE;
+	extd_mutex_init(&(pgc->lock));
 
 #if defined(CONFIG_MTK_DUAL_DISPLAY_SUPPORT) &&	\
 		(CONFIG_MTK_DUAL_DISPLAY_SUPPORT == 2)
 	external_display_check_recovery_init();
 	mutex_init(&esd_check_lock);
+	ext_disp_mode = EXTD_RDMA_DPI_MODE;
+	ext_disp_init(NULL, MAKE_DISP_SESSION(DISP_SESSION_EXTERNAL, DEV_LCM));
 #endif
-	extd_mutex_init(&(pgc->lock));
 }
 
 int ext_disp_init(char *lcm_name, unsigned int session)
@@ -1771,9 +1815,11 @@ int ext_disp_init(char *lcm_name, unsigned int session)
 #endif
 	}
 
-	if (pgc->state != EXTD_DEINIT)
+	if (pgc->state != EXTD_DEINIT) {
 		EXTDERR("status is not EXTD_DEINIT!\n");
-
+		_ext_disp_path_unlock(__func__);
+		return 0;
+	}
 	/* Register external session cmdq dump callback */
 	/* dpmgr_register_cmdq_dump_callback(ext_disp_cmdq_dump); */
 
@@ -1917,6 +1963,21 @@ static int ext_disp_suspend_release_fence(unsigned int session)
 	EXTDINFO("%s done\n", __func__);
 	return 0;
 }
+
+#if defined(CONFIG_MTK_DUAL_DISPLAY_SUPPORT) &&	\
+		(CONFIG_MTK_DUAL_DISPLAY_SUPPORT == 2)
+static DECLARE_WAIT_QUEUE_HEAD(ext_disp_state_wait_queue);
+
+enum EXTD_POWER_STATE ext_disp_set_state(enum EXTD_POWER_STATE new_state)
+{
+	enum EXTD_POWER_STATE old_state = pgc->state;
+
+	pgc->state = new_state;
+	EXTDINFO("%s %d to %d\n", __func__, old_state, new_state);
+	wake_up(&ext_disp_state_wait_queue);
+	return old_state;
+}
+#endif
 
 int ext_disp_suspend(unsigned int session)
 {
@@ -2823,21 +2884,9 @@ void extd_disp_get_interface(struct disp_lcm_handle **plcm)
 
 #if defined(CONFIG_MTK_DUAL_DISPLAY_SUPPORT) &&	\
 		(CONFIG_MTK_DUAL_DISPLAY_SUPPORT == 2)
-static DECLARE_WAIT_QUEUE_HEAD(ext_disp_state_wait_queue);
-
 enum EXTD_POWER_STATE ext_disp_get_state(void)
 {
 	return pgc->state;
-}
-
-enum EXTD_POWER_STATE ext_disp_set_state(enum EXTD_POWER_STATE new_state)
-{
-	enum EXTD_POWER_STATE old_state = pgc->state;
-
-	pgc->state = new_state;
-	EXTDINFO("%s %d to %d\n", __func__, old_state, new_state);
-	wake_up(&ext_disp_state_wait_queue);
-	return old_state;
 }
 
 /* use MAX_SCHEDULE_TIMEOUT to wait for ever
