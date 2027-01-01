@@ -238,16 +238,15 @@ static int mtkfb_setcolreg(u_int regno, u_int red, u_int green,
 	u_int blue, u_int transp, struct fb_info *info)
 {
 	int r = 0;
-	struct mtkfb_device *fbdev = (struct mtkfb_device *)info->par;
-	unsigned int bpp, size;
+	unsigned int bpp, m;
 
 	NOT_REFERENCED(transp);
 
 	MSG_FUNC_ENTER();
 
 	bpp = info->var.bits_per_pixel;
-	size = ARRAY_SIZE(fbdev->pseudo_palette);
-	if (regno >= size) {
+	m = 1 << bpp;
+	if (regno >= m) {
 		r = -EINVAL;
 		goto exit;
 	}
@@ -280,6 +279,7 @@ exit:
 	return r;
 }
 
+#if defined(CONFIG_PM)
 #if defined(CONFIG_MTK_DUAL_DISPLAY_SUPPORT) && \
 	(CONFIG_MTK_DUAL_DISPLAY_SUPPORT == 2)
 static int mtkfb1_blank(int blank_mode, struct fb_info *info)
@@ -352,6 +352,7 @@ static int mtkfb_blank(int blank_mode, struct fb_info *info)
 
 	return 0;
 }
+#endif
 
 int mtkfb_set_backlight_level(unsigned int level)
 {
@@ -1833,7 +1834,9 @@ static struct fb_ops mtkfb_ops = {
 #ifdef CONFIG_COMPAT
 	.fb_compat_ioctl = mtkfb_compat_ioctl,
 #endif
+#if defined(CONFIG_PM)
 	.fb_blank = mtkfb_blank,
+#endif
 };
 
 #if defined(CONFIG_MTK_DUAL_DISPLAY_SUPPORT) && \
@@ -1855,7 +1858,9 @@ static struct fb_ops mtkfb1_ops = {
 #ifdef CONFIG_COMPAT
 	.fb_compat_ioctl = NULL,
 #endif
+#if defined(CONFIG_PM)
 	.fb_blank = mtkfb1_blank,
+#endif
 };
 #endif
 /*
@@ -2436,6 +2441,11 @@ static int mtkfb_probe(struct platform_device *pdev)
 {
 	struct mtkfb_device *fbdev = NULL;
 	struct fb_info *fbi;
+#if defined(CONFIG_MTK_DUAL_DISPLAY_SUPPORT) && \
+	(CONFIG_MTK_DUAL_DISPLAY_SUPPORT == 2)
+	/* external display fb */
+	struct fb_info *fb1;
+#endif
 	int init_state;
 	int r = 0;
 
@@ -2488,9 +2498,34 @@ static int mtkfb_probe(struct platform_device *pdev)
 
 	DISPMSG("%s: fb_pa = %pa\n", __func__, &fb_base);
 
-	/* this comment only keeps the line numbers of the stock kernel */
+#if 0 /*def CONFIG_MTK_IOMMU*/
+	temp_va = (size_t)ioremap_nocache(fb_base,
+		(fb_base + vramsize - fb_base));
+	fbdev->fb_va_base = (void *)temp_va;
+	ion_display_client = disp_ion_create("disp_fb0");
+	if (ion_display_client == NULL) {
+		DISPERR("%s: fail to create ion\n", __func__);
+		r = -1;
+		goto cleanup;
+	}
+
+	ion_display_handle = disp_ion_alloc(ion_display_client,
+		ION_HEAP_MULTIMEDIA_MAP_MVA_MASK, temp_va,
+		(fb_base + vramsize - fb_base));
+	if (r != 0) {
+		DISPERR("%s: fail to allocate buffer\n", __func__);
+		r = -1;
+		goto cleanup;
+	}
+
+	disp_ion_get_mva(ion_display_client,
+		ion_display_handle,
+		&fb_pa,
+		DISP_M4U_PORT_DISP_OVL0);
+#else
 	disp_hal_allocate_framebuffer(fb_base, (fb_base + vramsize - 1),
 		(unsigned long *)(&fbdev->fb_va_base), &fb_pa);
+#endif
 	fbdev->fb_pa_base = fb_base;
 
 	primary_display_set_frame_buffer_address(
@@ -2586,6 +2621,17 @@ static int mtkfb_probe(struct platform_device *pdev)
 	if (disp_helper_get_stage() != DISP_HELPER_STAGE_NORMAL)
 		primary_display_diagnose();
 
+
+	/* this function will get fb_heap base address to ion
+	 * for management frame buffer
+	 */
+#ifdef MTK_FB_ION_SUPPORT
+#ifndef FREE_FB_BUFFER
+	pr_info("%s ion_drv_create_FB_heap\n", __func__);
+	ion_drv_create_FB_heap(mtkfb_get_fb_base(),
+		mtkfb_get_fb_size() - DAL_GetLayerSize());
+#endif
+#endif
 	fbdev->state = MTKFB_ACTIVE;
 
 #if 0 /* CONFIG_FPGA_EARLY_PORTING */

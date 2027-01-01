@@ -17,13 +17,7 @@
 #include <linux/fb.h>
 #include <linux/vmalloc.h>
 #include <linux/sched.h>
-#if IS_ENABLED(CONFIG_DEBUG_FS)
 #include <linux/debugfs.h>
-#endif
-
-#if IS_ENABLED(CONFIG_PROC_FS)
-#include <linux/proc_fs.h>
-#endif
 #include <linux/wait.h>
 #include <linux/time.h>
 #include <linux/delay.h>
@@ -70,14 +64,7 @@
 #include "layering_rule.h"
 #include "ddp_clkmgr.h"
 
-#if IS_ENABLED(CONFIG_DEBUG_FS)
 static struct dentry *mtkfb_dbgfs;
-#endif
-
-#if IS_ENABLED(CONFIG_PROC_FS)
-static struct proc_dir_entry *mtkfb_procfs;
-static struct proc_dir_entry *disp_lowpower_proc;
-#endif
 unsigned int g_mobilelog;
 int bypass_blank;
 int lcm_mode_status;
@@ -425,7 +412,7 @@ static int alloc_buffer_from_ion(size_t size, struct test_buf_info *buf_info)
 	struct ion_mm_data mm_data;
 	struct ion_handle *handle;
 	size_t mva_size;
-	ion_phys_addr_t phy_addr = 0;
+	ion_phys_addr_t phy_addr;
 
 	client = ion_client_create(g_ion_device, "disp_test");
 	buf_info->ion_client = client;
@@ -472,9 +459,10 @@ static int alloc_buffer_from_ion(size_t size, struct test_buf_info *buf_info)
 
 static int alloc_buffer_from_dma(size_t size, struct test_buf_info *buf_info)
 {
-#ifndef CONFIG_MTK_IOMMU
 	int ret = 0;
 	unsigned long size_align;
+
+#ifndef CONFIG_MTK_IOMMU
 	unsigned int mva = 0;
 
 	size_align = round_up(size, PAGE_SIZE);
@@ -513,8 +501,38 @@ static int alloc_buffer_from_dma(size_t size, struct test_buf_info *buf_info)
 	DISPMSG("%s MVA is 0x%x PA is 0x%pa\n",
 		__func__, mva, &buf_info->buf_pa);
 	return ret;
+
+#else
+
+	struct ion_client *ion_display_client = NULL;
+	struct ion_handle *ion_display_handle = NULL;
+	unsigned long mva = 0;
+
+	size_align = round_up(size, PAGE_SIZE);
+	ion_display_client = disp_ion_create("disp_cap_ovl");
+	if (ion_display_client == NULL) {
+		DISPWARN("primary capture:Fail to create ion\n");
+		ret = -1;
+		goto out;
+	}
+
+	ion_display_handle = disp_ion_alloc(ion_display_client,
+		ION_HEAP_MULTIMEDIA_PA2MVA_MASK, buf_info->buf_pa,
+		size_align);
+	if (ret != 0) {
+		DISPWARN("primary capture:Fail to allocate buffer\n");
+		ret = -1;
+		goto out;
+	}
+	disp_ion_get_mva(ion_display_client, ion_display_handle,
+		&mva, DISP_M4U_PORT_DISP_WDMA0);
+
+out:
+	buf_info->buf_mva = mva;
+	DISPMSG("%s MVA is 0x%lx PA is 0x%pa\n",
+		__func__, mva, &buf_info->buf_pa);
+	return ret;
 #endif
-	return 0;
 }
 
 static int release_test_buf(struct test_buf_info *buf_info)
@@ -1734,7 +1752,6 @@ DEFINE_SIMPLE_ATTRIBUTE(idlevfp_fops, idlevfp_get, idlevfp_set, "%llu\n");
 
 void DBG_Init(void)
 {
-#if IS_ENABLED(CONFIG_DEBUG_FS)
 	struct dentry *d_folder;
 	struct dentry *d_file;
 
@@ -1752,74 +1769,9 @@ void DBG_Init(void)
 		d_file = debugfs_create_file("idlevfp",
 			S_IFREG | 0666, d_folder, NULL, &idlevfp_fops);
 	}
-#endif
-
-//do samething in procfs
-#if IS_ENABLED(CONFIG_PROC_FS)
-	mtkfb_procfs = proc_create("mtkfb", S_IFREG | 0444,
-				NULL,
-				&debug_fops);
-	if (!mtkfb_procfs) {
-		pr_info("[%s %d]failed to create mtkfb in /proc/disp_ddp\n",
-			__func__, __LINE__);
-		goto out;
-	}
-
-	disp_lowpower_proc = proc_mkdir("displowpower", NULL);
-	if (!disp_lowpower_proc) {
-		pr_info("[%s %d]failed to create dir: /proc/displowpower\n",
-			__func__, __LINE__);
-		goto out;
-	}
-
-	if (!proc_create("kickdump", S_IFREG | 0444,
-		disp_lowpower_proc, &kickidle_fops)) {
-		pr_info("[%s %d]failed to create kickdump in /proc/displowpower\n",
-			__func__, __LINE__);
-		goto out;
-	}
-
-	if (!proc_create("partial", S_IFREG | 0444,
-		disp_lowpower_proc, &partial_fops)) {
-		pr_info("[%s %d]failed to create partial in /proc/displowpower\n",
-			__func__, __LINE__);
-		goto out;
-	}
-
-	if (!proc_create("idletime", S_IFREG | 0444,
-		disp_lowpower_proc, &idletime_fops)) {
-		pr_info("[%s %d]failed to create idletime in /proc/displowpower\n",
-			__func__, __LINE__);
-		goto out;
-	}
-
-	if (!proc_create("idlevfp", S_IFREG | 0444,
-		disp_lowpower_proc, &idlevfp_fops)) {
-		pr_info("[%s %d]failed to create idlevfp in /proc/displowpower\n",
-			__func__, __LINE__);
-		goto out;
-	}
-
-out:
-	return;
-#endif
 }
 
 void DBG_Deinit(void)
 {
-#if IS_ENABLED(CONFIG_DEBUG_FS)
 	debugfs_remove(mtkfb_dbgfs);
-#endif
-
-#if IS_ENABLED(CONFIG_PROC_FS)
-	if (mtkfb_procfs) {
-		proc_remove(mtkfb_procfs);
-		mtkfb_procfs = NULL;
-	}
-	if (disp_lowpower_proc) {
-		proc_remove(disp_lowpower_proc);
-		disp_lowpower_proc = NULL;
-	}
-
-#endif
 }
