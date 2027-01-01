@@ -8,6 +8,7 @@ ccflags-y += -DMET_USER_EVENT_SUPPORT
 ccflags-y += \
 	-I$(CPUFREQ_ROOT_DIR)/inc \
 	-I$(CPUFREQ_ROOT_DIR)/src/mach/$(CONFIG_MTK_PLATFORM) \
+	-I$(srctree)/drivers/devfreq/helio-dvfsrc-v4/ \
 	-I$(srctree)/drivers/devfreq \
 	-I$(srctree)/drivers/misc/mediatek/base/power/$(CONFIG_MTK_PLATFORM) \
 	-I$(srctree)/drivers/misc/mediatek/base/power/cm_mgr_v1/ \
