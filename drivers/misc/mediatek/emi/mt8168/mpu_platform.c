@@ -26,7 +26,7 @@ enum {
 	MASTER_ALL = 7
 };
 
-int is_md_master(unsigned int master_id)
+int is_md_master(unsigned int master_id, unsigned int domain_id)
 {
 #if 0
 	if ((master_id & 0x7) == MASTER_MDMCU)
