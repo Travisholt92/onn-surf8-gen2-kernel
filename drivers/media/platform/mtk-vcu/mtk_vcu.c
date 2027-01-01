@@ -396,7 +396,7 @@ int vcu_ipi_send(struct platform_device *pdev,
 
 	if (id <= IPI_VCU_INIT || id >= IPI_MAX ||
 	    len > sizeof(send_obj.share_buf) || buf == NULL) {
-		dev_info(&pdev->dev, "[VCU] failed to send ipi message (Invalid arg.)\n");
+		dev_err(&pdev->dev, "[VCU] failed to send ipi message (Invalid arg.)\n");
 		return -EINVAL;
 	}
 
@@ -441,9 +441,8 @@ int vcu_ipi_send(struct platform_device *pdev,
 	if (vcu_ptr->abort || ret == 0) {
 		dev_info(&pdev->dev, "vcu ipi %d ack time out !%d", id, ret);
 		if (!vcu_ptr->abort) {
-			task_lock(vcud_task);
 			send_sig(SIGTERM, vcud_task, 0);
-			task_unlock(vcud_task);
+			send_sig(SIGKILL, vcud_task, 0);
 		}
 		if (vcu_ptr->open_cnt > 0) {
 			dev_info(vcu->dev, "wait for vpud killed %d\n",
@@ -455,7 +454,7 @@ int vcu_ipi_send(struct platform_device *pdev,
 		mutex_unlock(&vcu->vcu_mutex[i]);
 		goto end;
 	} else if (-ERESTARTSYS == ret) {
-		dev_info(&pdev->dev, "vcu ipi %d ack wait interrupted by a signal",
+		dev_err(&pdev->dev, "vcu ipi %d ack wait interrupted by a signal",
 			id);
 		ret = -ERESTARTSYS;
 		mutex_unlock(&vcu->vcu_mutex[i]);
@@ -633,8 +632,7 @@ static void vcu_gce_clear_inst_id(void *ctx)
 	pr_info("%s ctx %p not found!\n", __func__, ctx);
 }
 
-static void *vcu_check_gce_pa_base(struct mtk_vcu_queue *vcu_queue,
-		u64 addr, u64 length)
+static void *vcu_check_gce_pa_base(struct mtk_vcu_queue *vcu_queue, u64 addr, u64 length)
 {
 	struct vcu_pa_pages *tmp;
 	struct list_head *p, *q;
@@ -645,8 +643,7 @@ static void *vcu_check_gce_pa_base(struct mtk_vcu_queue *vcu_queue,
 			addr + length <= (u64)tmp->pa + PAGE_SIZE)
 			return tmp;
 	}
-	pr_info("%s addr %llx length %llx not found!\n",
-		__func__, addr, length);
+	pr_info("%s addr %x length %x not found!\n", __func__, addr, length);
 
 	return NULL;
 }
@@ -660,11 +657,9 @@ static int vcu_check_reg_base(struct mtk_vcu *vcu, u64 addr, u64 length)
 
 	for (i = 0; i < (int)VCU_MAP_HW_REG_NUM; i++)
 		if (addr >= (u64)vcu->map_base[i].base &&
-			addr + length <=
-			(u64)vcu->map_base[i].base + vcu->map_base[i].len)
+			addr + length <= (u64)vcu->map_base[i].base + vcu->map_base[i].len)
 			return 0;
-	pr_info("%s addr %llx length %llx not found!\n",
-		__func__, addr, length);
+	pr_info("%s addr %x length %x not found!\n", __func__, addr, length);
 
 	return -EINVAL;
 }
@@ -678,13 +673,13 @@ static void vcu_set_gce_cmd(struct cmdq_pkt *pkt,
 		if (vcu_check_reg_base(vcu, addr, 4) == 0)
 			cmdq_pkt_read_addr(pkt, addr, CMDQ_THR_SPR_IDX1);
 		else
-			pr_info("[VCU] CMD_READ wrong addr: 0x%llx\n", addr);
+			pr_info("[VCU] CMD_READ wrong addr: 0x%x\n", addr);
 	break;
 	case CMD_WRITE:
 		if (vcu_check_reg_base(vcu, addr, 4) == 0)
 			cmdq_pkt_write(pkt, vcu->clt_base, addr, data, mask);
 		else
-			pr_info("[VCU] CMD_WRITE wrong addr: 0x%llx 0x%llx 0x%x\n",
+			pr_info("[VCU] CMD_WRITE wrong addr: 0x%x 0x%x 0x%x\n",
 				addr, data, mask);
 	break;
 #if defined(CONFIG_MTK_SEC_VIDEO_PATH_SUPPORT)
@@ -699,10 +694,10 @@ static void vcu_set_gce_cmd(struct cmdq_pkt *pkt,
 				dma_size,
 				0);
 		else
-			pr_info("[VCU] CMD_SEC_WRITE wrong addr: 0x%llx 0x%llx 0x%x 0x%x\n",
+			pr_info("[VCU] CMD_SEC_WRITE wrong addr: 0x%x 0x%x 0x%x 0x%x\n",
 				addr, data, dma_offset, dma_size);
 #endif
-		pr_debug("[VCU] %s addr: 0x%llx, data: 0x%llx, offset: 0x%x, size: 0x%x\n",
+		pr_debug("[VCU] %s addr: 0x%x, data: 0x%x, offset: 0x%x, size: 0x%x\n",
 			__func__, addr, data, dma_offset, dma_size);
 	break;
 #endif
@@ -710,7 +705,7 @@ static void vcu_set_gce_cmd(struct cmdq_pkt *pkt,
 		if (vcu_check_reg_base(vcu, addr, 4) == 0)
 			cmdq_pkt_poll_addr(pkt, data, addr, mask, gpr);
 		else
-			pr_info("[VCU] CMD_POLL_REG wrong addr: 0x%llx 0x%llx 0x%x\n",
+			pr_info("[VCU] CMD_POLL_REG wrong addr: 0x%x 0x%x 0x%x\n",
 				addr, data, mask);
 	break;
 	case CMD_WAIT_EVENT:
@@ -727,7 +722,7 @@ static void vcu_set_gce_cmd(struct cmdq_pkt *pkt,
 			cmdq_pkt_mem_move(pkt, vcu->clt_base, addr,
 				data, CMDQ_THR_SPR_IDX1);
 		else
-			pr_info("[VCU] CMD_MEM_MV wrong addr/data: 0x%llx 0x%llx\n",
+			pr_info("[VCU] CMD_MEM_MV wrong addr/data: 0x%x 0x%x\n",
 				addr, data);
 	break;
 	case CMD_POLL_ADDR:
@@ -736,7 +731,7 @@ static void vcu_set_gce_cmd(struct cmdq_pkt *pkt,
 			cmdq_pkt_poll_timeout(pkt, data, SUBSYS_NO_SUPPORT,
 				addr, mask, ~0, gpr);
 		else
-			pr_info("[VCU] CMD_POLL_REG wrong addr: 0x%llx 0x%llx 0x%x\n",
+			pr_info("[VCU] CMD_POLL_REG wrong addr: 0x%x 0x%x 0x%x\n",
 				addr, data, mask);
 	break;
 	default:
@@ -1258,8 +1253,10 @@ void vcu_get_task(struct task_struct **task, struct files_struct **f,
 		files = NULL;
 	}
 
-	*task = vcud_task;
-	*f = files;
+	if (task)
+		*task = vcud_task;
+	if (f)
+		*f = files;
 }
 EXPORT_SYMBOL_GPL(vcu_get_task);
 
@@ -1356,8 +1353,9 @@ static int vcu_init_ipi_handler(void *data, unsigned int len, void *priv)
 
 		atomic_set(&vcu->vdec_log_got, 1);
 		wake_up(&vcu->vdec_log_get_wq);
-		vcud_task = NULL;
-		files = NULL;
+		vcu_get_file_lock();
+		vcu_get_task(NULL, NULL, 1);
+		vcu_put_file_lock();
 
 		dev_info(vcu->dev, "[VCU] vpud killing\n");
 
@@ -1386,8 +1384,16 @@ static int mtk_vcu_open(struct inode *inode, struct file *file)
 	else if (strcmp(current->comm, "mdpd") == 0)
 		vcuid = 1;
 	else if (strcmp(current->comm, "vpud") == 0) {
-		vcud_task = current;
+		vcu_get_file_lock();
+		if (vcud_task &&
+			(current->tgid != vcud_task->tgid ||
+			current->group_leader != vcud_task->group_leader)) {
+			vcu_put_file_lock();
+			return -EACCES;
+		}
+		vcud_task = current->group_leader;
 		files = vcud_task->files;
+		vcu_put_file_lock();
 		vcuid = 0;
 	} else if (strcmp(current->comm, "vdec_srv") == 0 ||
 		strcmp(current->comm, "venc_srv") == 0) {
@@ -1412,8 +1418,9 @@ static int mtk_vcu_open(struct inode *inode, struct file *file)
 	vcu_ptr->abort = false;
 	vcu_ptr->vpud_is_going_down = 0;
 
-	pr_info("[VCU] %s name: %s pid %d open_cnt %d\n", __func__,
-		current->comm, current->tgid, vcu_ptr->open_cnt);
+	pr_info("[VCU] %s name: %s pid %d tgid %d open_cnt %d current %p group_leader %p\n",
+		__func__, current->comm, current->pid, current->tgid,
+		vcu_ptr->open_cnt, current, current->group_leader);
 
 	return 0;
 }
@@ -1485,8 +1492,7 @@ static int vcu_alloc_d_ext_mem(struct mtk_vcu *vcu, unsigned long len)
 
 static void mtk_vcu_page_vm_close(struct vm_area_struct *vma)
 {
-	struct vcu_pa_pages *vcu_page =
-		(struct vcu_pa_pages *)vma->vm_private_data;
+	struct vcu_pa_pages *vcu_page = (struct vcu_pa_pages *)vma->vm_private_data;
 
 	if (atomic_read(&vcu_page->ref_cnt) > 0)
 		atomic_dec(&vcu_page->ref_cnt);
@@ -1718,8 +1724,7 @@ static long mtk_vcu_unlocked_ioctl(struct file *file, unsigned int cmd,
 			ret = (long)copy_to_user(user_data_addr,
 				&mem_buff_data,
 				(unsigned long)sizeof(struct mem_obj));
-			pr_info("[VCU] ALLOCATION %d failed!\n",
-				cmd == VCU_MVA_ALLOCATION);
+			pr_info("[VCU] ALLOCATION %d failed!\n", cmd == VCU_MVA_ALLOCATION);
 			return PTR_ERR(mem_priv);
 		}
 
@@ -1736,10 +1741,8 @@ static long mtk_vcu_unlocked_ioctl(struct file *file, unsigned int cmd,
 		}
 
 		/* store map pa buffer type flag which will use in mmap*/
-		if (cmd == VCU_PA_ALLOCATION) {
-			vcu_queue->map_buf_pa =
-				mem_buff_data.pa + MAP_SHMEM_PA_BASE;
-		}
+		if (cmd == VCU_PA_ALLOCATION)
+			vcu_queue->map_buf_pa = mem_buff_data.pa + MAP_SHMEM_PA_BASE;
 
 		ret = 0;
 		break;
@@ -2256,7 +2259,7 @@ static int mtk_vcu_probe(struct platform_device *pdev)
 	ret = alloc_chrdev_region(&vcu_mtkdev[vcuid]->vcu_devno, 0, 1,
 				  vcu_mtkdev[vcuid]->vcuname);
 	if (ret < 0) {
-		dev_dbg(dev,
+		dev_err(dev,
 			"[VCU] alloc_chrdev_region failed (%d)\n", ret);
 		goto err_alloc;
 	}
