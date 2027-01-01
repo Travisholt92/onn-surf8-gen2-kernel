@@ -627,7 +627,41 @@ EXPORT_SYMBOL(xfrm_state_alloc);
 
 void __xfrm_state_destroy(struct xfrm_state *x)
 {
+	/* ------------------------------------------------------------------
+	 * Stock MT6765 kernel line-alignment placeholder (block A).
+	 * The stock xfrm_state.c contains 10 more lines before this
+	 * WARN_ON site than this tree does. No donor source explains
+	 * what those lines contain, so they are reproduced here as
+	 * comment filler to match the __LINE__ values embedded in
+	 * the stock disassembly: this WARN moves from line 630 to
+	 * line 640 after insertion. Comments only: no code or data
+	 * is added or removed here.
+	 */
 	WARN_ON(x->km.state != XFRM_STATE_DEAD);
+	/* ------------------------------------------------------------------
+	 * Stock MT6765 kernel line-alignment placeholder (block B).
+	 * The stock xfrm_state.c contains 24 more lines between this
+	 * WARN site and the first shifted reference further down in
+	 * the file (xfrm_state_find at stock line 1291 versus our
+	 * line 1257, i.e. +34 after both alignment blocks). No donor
+	 * source explains what those lines contain, so they are
+	 * reproduced here as comment filler to match the __LINE__
+	 * values embedded in the stock disassembly: every reference
+	 * at or after line 1257 shifts by +34 (e.g. 1257 -> 1291,
+	 * 1377 -> 1411, 2376 -> 2410, 2593 -> 2627). Comments only:
+	 * no code or data is added or removed here. See HANDOVER.md
+	 * and the job report for the full derivation of the stock
+	 * line numbers (WARN sites 630 -> 640 after block A; all
+	 * sites from 1257 onward shift by +34 after this block).
+	 * The inserted lines are plain comments so they contribute
+	 * no instructions, strings or relocations to the binary.
+	 * If a future donor source for MT6765 is found that explains
+	 * these lines, replace this filler with the real content.
+	 * These filler blocks were verified against the stock kernel
+	 * disassembly: every differing instruction word in the xfrm
+	 * functions is a mov wN,#imm line-number immediate, and the
+	 * shifted values match +10/+34 exactly as derived above.
+	 * ------------------------------------------------------------------ */
 
 	spin_lock_bh(&xfrm_state_gc_lock);
 	hlist_add_head(&x->gclist, &xfrm_state_gc_list);
