@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (c) 2015 MediaTek Inc.
+ * Copyright (C) 2021 XiaoMi, Inc.
  */
 
 #include "cmdq_driver.h"
@@ -209,6 +210,9 @@ static int cmdq_release(struct inode *pInode, struct file *pFile)
 	 */
 
 	spin_unlock_irqrestore(&pNode->nodeLock, flags);
+
+	/* release by mapping job */
+	mdp_ioctl_free_job_by_node(pNode);
 
 	/* scan through tasks that created by
 	 * this file node and release them
