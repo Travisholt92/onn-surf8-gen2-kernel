@@ -131,7 +131,7 @@ bool mt_get_irq_gic_targets(struct irq_data *d, cpumask_t *mask)
 build_mask:
 	cpumask_clear(mask);
 	for_each_cpu(cpu, cpu_possible_mask) {
-		if (target_mask & (1<<cpu))
+		if (cpu < 64 && (target_mask & (1ULL << cpu)))
 			cpumask_set_cpu(cpu, mask);
 	}
 

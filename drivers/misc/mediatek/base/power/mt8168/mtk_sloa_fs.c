@@ -746,7 +746,6 @@ struct pwr_ctrl pwrctrl_sleep;
 struct pwr_ctrl pwrctrl_dp;
 struct pwr_ctrl pwrctrl_so3;
 struct pwr_ctrl pwrctrl_so;
-struct pwr_ctrl pwrctrl_dvfs;
 
 /**************************************
  * xxx_ctrl_show Function
@@ -1103,7 +1102,7 @@ static ssize_t sodi_ctrl_show(struct kobject *kobj,
 static ssize_t vcore_dvfs_ctrl_show(struct kobject *kobj,
 				    struct kobj_attribute *attr, char *buf)
 {
-	return show_pwr_ctrl(SPM_PWR_CTRL_VCOREFS, &pwrctrl_dvfs, buf);
+	return 0;
 }
 
 /**************************************
@@ -1539,8 +1538,7 @@ static ssize_t vcore_dvfs_ctrl_store(struct kobject *kobj,
 				     struct kobj_attribute *attr,
 				     const char *buf, size_t count)
 {
-	return store_pwr_ctrl(SPM_PWR_CTRL_VCOREFS,
-		&pwrctrl_dvfs, buf, count);
+	return 0;
 }
 
 /**************************************

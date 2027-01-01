@@ -333,8 +333,11 @@ static void hs_slew_rate_calibrate(struct mtk_tphy *tphy,
 	u32 tmp;
 
 	/* use force value */
-	if (instance->eye_src)
+	if (instance->eye_src) {
+		printk(KERN_ERR "[wming] instance->eye_src = %d\n",
+			instance->eye_src);
 		return;
+	}
 
 	/* enable USB ring oscillator */
 	tmp = readl(com + U3P_USBPHYACR5);
