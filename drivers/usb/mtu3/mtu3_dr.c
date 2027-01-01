@@ -179,7 +179,7 @@ static void ssusb_set_force_mode(struct ssusb_mtk *ssusb,
 		break;
 	case MTU3_DR_FORCE_HOST:
 		value |= SSUSB_U2_PORT_FORCE_IDDIG;
-		value &= ~(SSUSB_U2_PORT_RG_IDDIG | SSUSB_U2_PORT_OTG_SEL);
+		value &= ~SSUSB_U2_PORT_RG_IDDIG;
 		break;
 	case MTU3_DR_FORCE_NONE:
 		value &= ~(SSUSB_U2_PORT_FORCE_IDDIG | SSUSB_U2_PORT_RG_IDDIG);
@@ -215,18 +215,19 @@ static void ssusb_set_mailbox(struct otg_switch_mtk *otg_sx,
 	struct platform_device *pdev = to_platform_device(ssusb->dev);
 	struct device_node *node = pdev->dev.of_node;
 
-	dev_info(ssusb->dev, "mailbox state(%d)\n", status);
+	dev_dbg(ssusb->dev, "mailbox state(%d)\n", status);
+
 	switch (status) {
 	case MTU3_ID_GROUND:
 		if (!ssusb->keep_ao) {
 			ret = ssusb_clks_enable(ssusb);
 			if (ret) {
-				dev_info(ssusb->dev, "failed to enable clock\n");
+				dev_err(ssusb->dev, "failed to enable clock\n");
 				break;
 			}
 			ret = ssusb_phy_power_on(ssusb);
 			if (ret) {
-				dev_info(ssusb->dev, "failed to power on phy\n");
+				dev_err(ssusb->dev, "failed to power on phy\n");
 				goto err_power_on;
 			}
 			ssusb_ip_sw_reset(ssusb);
@@ -242,7 +243,6 @@ static void ssusb_set_mailbox(struct otg_switch_mtk *otg_sx,
 			switch_port_to_host(ssusb);
 		}
 		ssusb_set_vbus(otg_sx, 1);
-		pm_stay_awake(ssusb->dev);
 		ssusb->is_host = true;
 		mtu3_drp_to_host(mtu);
 		break;
@@ -250,7 +250,6 @@ static void ssusb_set_mailbox(struct otg_switch_mtk *otg_sx,
 		ssusb->is_host = false;
 		ssusb_set_vbus(otg_sx, 0);
 		switch_port_to_device(ssusb);
-		pm_relax(ssusb->dev);
 		mtu3_drp_to_none(mtu);
 		if (!ssusb->keep_ao) {
 			ssusb_host_exit(ssusb);
@@ -276,12 +275,12 @@ static void ssusb_set_mailbox(struct otg_switch_mtk *otg_sx,
 		if (!ssusb->keep_ao) {
 			ret = ssusb_clks_enable(ssusb);
 			if (ret) {
-				dev_info(ssusb->dev, "failed to enable clock\n");
+				dev_err(ssusb->dev, "failed to enable clock\n");
 				break;
 			}
 			ret = ssusb_phy_power_on(ssusb);
 			if (ret) {
-				dev_info(ssusb->dev, "failed to power on phy\n");
+				dev_err(ssusb->dev, "failed to power on phy\n");
 				goto err_power_on;
 			}
 			ssusb_ip_sw_reset(ssusb);
@@ -335,9 +334,9 @@ static int ssusb_vbus_notifier(struct notifier_block *nb,
 
 static int ssusb_extcon_register(struct otg_switch_mtk *otg_sx)
 {
-	struct extcon_dev *edev = otg_sx->edev;
 	struct ssusb_mtk *ssusb =
 		container_of(otg_sx, struct ssusb_mtk, otg_switch);
+	struct extcon_dev *edev = otg_sx->edev;
 	int ret;
 
 	/* extcon is optional */
@@ -448,65 +447,23 @@ static const struct file_operations ssusb_mode_fops = {
 	.release = single_release,
 };
 
-static int ssusb_vbus_show(struct seq_file *sf, void *unused)
-{
-	struct ssusb_mtk *ssusb = sf->private;
-	struct otg_switch_mtk *otg_sx = &ssusb->otg_switch;
-
-	seq_printf(sf, "vbus state: %s\n(echo on/off)\n",
-		regulator_is_enabled(otg_sx->vbus) ? "on" : "off");
-
-	return 0;
-}
-
-static int ssusb_vbus_open(struct inode *inode, struct file *file)
-{
-	return single_open(file, ssusb_vbus_show, inode->i_private);
-}
-
-static ssize_t ssusb_vbus_write(struct file *file,
-	const char __user *ubuf, size_t count, loff_t *ppos)
-{
-	struct seq_file *sf = file->private_data;
-	struct ssusb_mtk *ssusb = sf->private;
-	struct otg_switch_mtk *otg_sx = &ssusb->otg_switch;
-	char buf[16];
-	bool enable;
-
-	if (copy_from_user(&buf, ubuf, min_t(size_t, sizeof(buf) - 1, count)))
-		return -EFAULT;
-
-	if (kstrtobool(buf, &enable)) {
-		dev_err(ssusb->dev, "wrong setting\n");
-		return -EINVAL;
-	}
-
-	ssusb_set_vbus(otg_sx, enable);
-
-	return count;
-}
-
-static const struct file_operations ssusb_vbus_fops = {
-	.open = ssusb_vbus_open,
-	.write = ssusb_vbus_write,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = single_release,
-};
-
 static void ssusb_debugfs_init(struct ssusb_mtk *ssusb)
 {
 	struct dentry *root;
+	struct dentry *file;
 
 	root = debugfs_create_dir(dev_name(ssusb->dev), usb_debug_root);
-	if (!root) {
-		dev_err(ssusb->dev, "create debugfs root failed\n");
+	if (IS_ERR_OR_NULL(root)) {
+		if (!root)
+			dev_info(ssusb->dev, "create debugfs root failed\n");
 		return;
 	}
 	ssusb->dbgfs_root = root;
 
-	debugfs_create_file("mode", 0644, root, ssusb, &ssusb_mode_fops);
-	debugfs_create_file("vbus", 0644, root, ssusb, &ssusb_vbus_fops);
+	file = debugfs_create_file("mode", 0644, root,
+			ssusb, &ssusb_mode_fops);
+	if (!file)
+		dev_dbg(ssusb->dev, "create debugfs mode failed\n");
 }
 
 static void ssusb_debugfs_exit(struct ssusb_mtk *ssusb)
@@ -641,6 +598,7 @@ int ssusb_otg_switch_init(struct ssusb_mtk *ssusb)
 	if (otg_sx->manual_drd_enabled)
 		ssusb_debugfs_init(ssusb);
 
+	/* It is enough to delay 1s for waiting for host initialization */
 	schedule_delayed_work(&otg_sx->extcon_reg_dwork, HZ);
 	#if IS_ENABLED(CONFIG_DUAL_ROLE_USB_INTF)
 	mtu3_drp_init(ssusb->u3d);
@@ -655,8 +613,26 @@ void ssusb_otg_switch_exit(struct ssusb_mtk *ssusb)
 
 	cancel_delayed_work(&otg_sx->extcon_reg_dwork);
 
+	if (otg_sx->edev) {
+		extcon_unregister_notifier(otg_sx->edev,
+			EXTCON_USB, &otg_sx->vbus_nb);
+		extcon_unregister_notifier(otg_sx->edev,
+			EXTCON_USB_HOST, &otg_sx->id_nb);
+	}
+
 	if (otg_sx->manual_drd_enabled)
 		ssusb_debugfs_exit(ssusb);
+}
+
+int ssusb_otg_detect(struct ssusb_mtk *ssusb)
+{
+	struct extcon_dev *edev = g_extcon_edev;
+	struct otg_switch_mtk *otg_sx = &ssusb->otg_switch;
+
+	if (extcon_get_state(edev, EXTCON_USB_HOST) == true)
+		ssusb_set_mailbox(otg_sx, MTU3_ID_GROUND);
+
+	return 0;
 }
 
 bool mt_usb_is_device(void)
