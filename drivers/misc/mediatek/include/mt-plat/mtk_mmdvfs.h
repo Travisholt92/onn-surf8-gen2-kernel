@@ -3,4 +3,6 @@
 #ifndef __MTK_MMDVFS_H__
 #define __MTK_MMDVFS_H__
 #include <mtk_smi.h>
+
+#define MTK_MMDVFS_MAJOR_NUMBER 191
 #endif
