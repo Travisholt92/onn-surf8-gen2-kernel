@@ -106,7 +106,7 @@ static const struct file_operations name ## _proc_fops = { \
 
 #define PROC_ENTRY(name)	{__stringify(name), &name ## _proc_fops}
 
-#define PICACHU_PROC_ENTRY_ATTR (0440)
+#define PICACHU_PROC_ENTRY_ATTR (0660)
 
 struct picachu_info {
 	/*
