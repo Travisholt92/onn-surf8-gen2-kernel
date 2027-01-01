@@ -293,11 +293,11 @@ int ion_get_domain_id(int from_kernel, int *port)
 static int ion_mm_heap_phys(struct ion_heap *heap, struct ion_buffer *buffer,
 			    ion_phys_addr_t *addr, size_t *len);
 
+#if defined(CONFIG_MTK_IOMMU_PGTABLE_EXT) && \
+	(CONFIG_MTK_IOMMU_PGTABLE_EXT > 32)
 static int ion_mm_heap_init_domain(struct ion_mm_buffer_info *buffer_info,
 				   unsigned int domain)
 {
-#if defined(CONFIG_MTK_IOMMU_PGTABLE_EXT) && \
-	(CONFIG_MTK_IOMMU_PGTABLE_EXT > 32)
 	int i;
 	unsigned int start = 0, end = 0;
 	struct sg_table *table = buffer_info->table_orig;
@@ -335,10 +335,9 @@ static int ion_mm_heap_init_domain(struct ion_mm_buffer_info *buffer_info,
 			return -2;
 		}
 	}
-#endif
-
 	return 0;
 }
+#endif
 
 static int ion_mm_heap_allocate(struct ion_heap *heap,
 				struct ion_buffer *buffer, unsigned long size,
@@ -362,6 +361,12 @@ static int ion_mm_heap_allocate(struct ion_heap *heap,
 	unsigned long user_va = 0;
 
 	INIT_LIST_HEAD(&pages);
+
+	if (align > PAGE_SIZE) {
+		IONMSG("%s align %lu is larger than PAGE_SIZE.\n", __func__,
+		       align);
+		return -EINVAL;
+	}
 	if (size / PAGE_SIZE > totalram_pages / 2) {
 		IONMSG("%s size %lu is larger than totalram_pages.\n", __func__,
 		       size);
@@ -518,7 +523,7 @@ void ion_mm_heap_free_buffer_info(struct ion_buffer *buffer)
 
 	for (domain_idx = 0;
 		domain_idx < DOMAIN_NUM; domain_idx++) {
-		IONDBG("mva[%d]:0x%x -- 0x%x,", domain_idx,
+		IONDBG("mva[%d]:0x%lx -- 0x%lx,", domain_idx,
 		       buffer_info->MVA[domain_idx],
 		       buffer_info->FIXED_MVA[domain_idx]);
 		if (buffer_info->MVA[domain_idx] == 0 &&
@@ -887,8 +892,9 @@ static int ion_mm_heap_phys(struct ion_heap *heap, struct ion_buffer *buffer,
 				       ret, sg_phys(buffer->sg_table->sgl),
 				       sg_phys(buffer_info->table_orig->sgl));
 #else
-				IONMSG("OUT OF RANGE(%d) pa=0x%lx\n",
-				       ret, sg_phys(buffer->sg_table->sgl));
+				IONMSG("OUT OF RANGE(%d) pa=0x%lx\n", ret,
+				       (unsigned long)sg_phys(
+				       buffer->sg_table->sgl));
 #endif
 				ion_buffer_dump(buffer, NULL);
 				ret = -EDOM;
@@ -906,7 +912,7 @@ static int ion_mm_heap_phys(struct ion_heap *heap, struct ion_buffer *buffer,
 		buffer_info->mva_cnt++;
 		buffer_info->port[domain_idx] = port_info.emoduleid;
 		IONDBG(
-		       "%d, iova mapping done, buffer:0x%p, port:%d, mva:0x%lx, fix:0x%lx, return:0x%lx, cnt=%d, domain%d\n",
+		       "%d, iova mapping done, buffer:0x%p, port:%d, mva:0x%lx, fix:0x%lx, return:0x%x, cnt=%u, domain%d\n",
 		       __LINE__, buffer, buffer_info->port[domain_idx],
 		       buffer_info->MVA[domain_idx],
 		       buffer_info->FIXED_MVA[domain_idx],
@@ -941,7 +947,7 @@ static int ion_mm_heap_phys(struct ion_heap *heap, struct ion_buffer *buffer,
 		IONDBG("[%s] Port %d, in_len 0x%x, MVA(0x%x-%zu)",
 		       __func__, port_info.emoduleid, *(unsigned int *)len,
 		       *(unsigned int *)addr, buffer->size);
-		IONDBG("(region 0x%x--0x%x) (VA 0x%lx)\n",
+		IONDBG("(region 0x%lx--0x%lx) (VA 0x%lx)\n",
 		       buffer_info->iova_start[domain_idx],
 		       buffer_info->iova_end[domain_idx],
 		       (unsigned long)buffer_info->VA);
@@ -1097,6 +1103,19 @@ static int __do_dump_share_fd(const void *data, struct file *file,
 	if (IS_ERR_OR_NULL(buffer))
 		return 0;
 
+	/*
+	 * secure heap buffer struct is different with mm_heap buffer,
+	 * and it isn't public, don't dump here.
+	 *
+	 * only dump supported heap type in ion_mm_heap.c
+	 */
+	if (buffer->heap->type != (unsigned int)ION_HEAP_TYPE_MULTIMEDIA &&
+	    buffer->heap->type != (unsigned int)ION_HEAP_TYPE_SYSTEM) {
+		ION_DUMP(s, "skip heap %d in mm dump.\n",
+			 (unsigned int)buffer->heap->type);
+		return 0;
+	}
+
 	bug_info = (struct ion_mm_buffer_info *)buffer->priv_virt;
 	if (bug_info) {
 		pid = bug_info->pid;
@@ -1160,6 +1179,10 @@ static int ion_dump_all_share_fds(struct seq_file *s)
 	struct task_struct *p;
 	int res;
 	struct dump_fd_data data;
+
+	/* function is not available, just return */
+	if (ion_drv_file_to_buffer(NULL) == ERR_PTR(-EPERM))
+		return 0;
 
 	ION_DUMP(s,
 		 "%18s %9s %16s %5s %5s %16s %4s %8s %8s %8s %9s\n",
@@ -1337,9 +1360,8 @@ static int ion_mm_heap_debug_show(struct ion_heap *heap, struct seq_file *s,
 
 			client->dbg_hnd_cnt++;
 			ION_DUMP(s,
-				 "\thandle=0x%p (id: %d), buffer=0x%p/0x%lx, heap=%u, fd=%4d, ts: %lldms (%d)\n",
+				 "\thandle=0x%p (id: %d), buffer=0x%p, heap=%u, fd=%4d, ts: %lldms (%d)\n",
 				 handle, handle->id, handle->buffer,
-				 (unsigned long)handle->buffer,
 				 handle->buffer->heap->id,
 				 handle->dbg.fd,
 				 handle->dbg.user_ts,
@@ -1513,8 +1535,8 @@ skip_client_entry:
 			cam_heap = ((1 << heapid) & ION_HEAP_CAMERA_MASK);
 			if (((1 << heapid) & ION_HEAP_MULTIMEDIA_MASK) ||
 			    ((1 << heapid) & ION_HEAP_CAMERA_MASK)) {
-				bug_info =
-					(struct ion_mm_buffer_info *)buffer->priv_virt;
+				bug_info = (struct ion_mm_buffer_info *)
+					buffer->priv_virt;
 				pdbg = &bug_info->dbg_info;
 				if ((1 << heapid) & ION_HEAP_MULTIMEDIA_MASK) {
 					mm_size += buffer->size;
@@ -1926,18 +1948,33 @@ long ion_mm_ioctl(struct ion_client *client, unsigned int cmd,
 	struct ion_mm_data param;
 	long ret = 0;
 	/* char dbgstr[256]; */
-	unsigned long ret_copy;
+	unsigned long ret_copy = 0;
 	unsigned int buffer_sec = 0;
 	enum ion_heap_type buffer_type = 0;
 	struct ion_buffer *buffer;
 	struct ion_handle *kernel_handle;
 	int domain_idx = 0;
 
-	if (from_kernel)
+	if (!arg) {
+		IONMSG("%s:err arg = NULL. %s(%s),k:%d\n",
+		       __func__, client->name, client->dbg_name, from_kernel);
+		ret = -EINVAL;
+		goto ioctl_out;
+	}
+
+	if (from_kernel) {
 		param = *(struct ion_mm_data *)arg;
-	else
+	} else {
 		ret_copy = copy_from_user(&param, (void __user *)arg,
 					  sizeof(struct ion_mm_data));
+		if (ret_copy != 0) {
+			IONMSG("%s:err arg copy failed, ret_copy = %lu. %s(%s),%d, k:%d\n",
+			       __func__, ret_copy, client->name, client->dbg_name,
+			       client->pid, from_kernel);
+			ret = -EFAULT;
+			goto ioctl_out;
+		}
+	}
 
 	switch (param.mm_cmd) {
 	case ION_MM_CONFIG_BUFFER:
@@ -1984,7 +2021,7 @@ long ion_mm_ioctl(struct ion_client *client, unsigned int cmd,
 		}
 
 		if ((int)buffer->heap->type == ION_HEAP_TYPE_MULTIMEDIA) {
-			struct ion_mm_buffer_info *buffer_info =
+			struct ion_fb_buffer_info *buffer_info =
 			    buffer->priv_virt;
 			enum ION_MM_CMDS mm_cmd = param.mm_cmd;
 
@@ -2071,12 +2108,11 @@ long ion_mm_ioctl(struct ion_client *client, unsigned int cmd,
 #endif
 		} else {
 			IONMSG
-			    (": Error. config buffer is not from %d heap.\n",
+			    (": Error. config buffer is not from %c heap.\n",
 			     buffer->heap->type);
 			ret = 0;
 		}
 		ion_drv_put_kernel_handle(kernel_handle);
-
 		break;
 	case ION_MM_GET_IOVA:
 	case ION_MM_GET_IOVA_EXT:
@@ -2119,8 +2155,6 @@ long ion_mm_ioctl(struct ion_client *client, unsigned int cmd,
 		}
 
 		if ((int)buffer->heap->type == ION_HEAP_TYPE_MULTIMEDIA) {
-			struct ion_mm_buffer_info *buffer_info =
-			    buffer->priv_virt;
 			enum ION_MM_CMDS mm_cmd = param.mm_cmd;
 			ion_phys_addr_t phy_addr;
 
@@ -2152,42 +2186,20 @@ long ion_mm_ioctl(struct ion_client *client, unsigned int cmd,
 					       &param.get_phys_param.len);
 			if (ret < 0) {
 				mutex_unlock(&buffer->lock);
+				ion_drv_put_kernel_handle(kernel_handle);
 				param.get_phys_param.phy_addr = 0;
 				param.get_phys_param.len = 0;
 				IONMSG(" %s: Error. Cannot get iova.\n",
 				       __func__);
-				ion_drv_put_kernel_handle(kernel_handle);
 				return -EFAULT;
 			}
 			param.get_phys_param.phy_addr = phy_addr;
 
-			mutex_unlock(&buffer->lock);
-		} else if (buffer_type == ION_HEAP_TYPE_MULTIMEDIA_SEC) {
-			struct ion_heap *sec_heap;
-			ion_phys_addr_t phy_addr;
-			size_t len;
-			struct ion_heap_ops *sec_ops;
-			int ret;
-
-			len = param.get_phys_param.len;
-			sec_heap = buffer->heap;
-			if (sec_heap->ops) {
-				sec_ops = sec_heap->ops;
-			} else {
-				IONMSG("%s #%d: buffer err\n",
-				       __func__, __LINE__);
-				ion_drv_put_kernel_handle(kernel_handle);
-				return -EFAULT;
-			}
-
-			mutex_lock(&buffer->lock);
-			ret = sec_ops->phys(sec_heap, buffer, &phy_addr, &len);
-			param.get_phys_param.phy_addr = phy_addr;
 			mutex_unlock(&buffer->lock);
 
 		} else {
 			IONMSG
-			    (": Error. get iova is not from %d heap.\n",
+			    (": Error. get iova is not from %c heap.\n",
 			     buffer->heap->type);
 			ret = -EFAULT;
 		}
@@ -2299,11 +2311,9 @@ long ion_mm_ioctl(struct ion_client *client, unsigned int cmd,
 
 		break;
 	case ION_MM_ACQ_CACHE_POOL:
-	{
 		ion_comm_event_notify(1, param.pool_info_param.len);
 		IONMSG("[ion_heap]: ION_MM_ACQ_CACHE_POOL-%d.\n", param.mm_cmd);
-	}
-	break;
+		break;
 	case ION_MM_QRY_CACHE_POOL:
 	{
 		int qry_type = ION_HEAP_TYPE_MULTIMEDIA_FOR_CAMERA;
@@ -2325,12 +2335,29 @@ long ion_mm_ioctl(struct ion_client *client, unsigned int cmd,
 		ret = -EFAULT;
 	}
 
-	if (from_kernel)
+	if (ret) {
+		IONMSG("[%s]:failed to finish io-cmd(%d). %s(%s),%d, k:%d\n",
+		       __func__, param.mm_cmd,
+		       client->name, client->dbg_name,
+		       client->pid, from_kernel);
+		goto ioctl_out;
+	}
+
+	if (from_kernel) {
 		*(struct ion_mm_data *)arg = param;
-	else
+	} else {
 		ret_copy =
 		    copy_to_user((void __user *)arg, &param,
 				 sizeof(struct ion_mm_data));
+		if (ret_copy) {
+			IONMSG("%s: copytouser failed, ret = %lu. %s(%s),%d, k:%d\n",
+			       __func__, ret_copy, client->name, client->dbg_name,
+			       client->pid, from_kernel);
+			ret = -EFAULT;
+		}
+	}
+
+ioctl_out:
 	return ret;
 }
 
@@ -2380,7 +2407,7 @@ int ion_mm_heap_cache_allocate(struct ion_heap *heap,
 
 	if (!info) {
 		IONMSG("%s err info, size %ld, remain %ld.\n",
-			__func__, size, size_remaining);
+		       __func__, size, size_remaining);
 		return -ENOMEM;
 	}
 
