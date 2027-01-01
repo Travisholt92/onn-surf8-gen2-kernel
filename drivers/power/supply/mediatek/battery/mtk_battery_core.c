@@ -1677,7 +1677,7 @@ void sw_check_bat_plugout(void)
 			battery_main.BAT_STATUS = POWER_SUPPLY_STATUS_UNKNOWN;
 			wakeup_fg_algo(FG_INTR_BAT_PLUGOUT);
 			battery_update(&battery_main);
-			//kernel_power_off();
+			kernel_power_off();
 		}
 	}
 }
@@ -2196,7 +2196,7 @@ void fg_bat_plugout_int_handler(void)
 		wakeup_fg_algo(FG_INTR_BAT_PLUGOUT);
 		battery_update(&battery_main);
 		fg_int_event(gm.gdev, EVT_INT_BAT_PLUGOUT);
-		//kernel_power_off();
+		kernel_power_off();
 	}
 }
 
@@ -2209,14 +2209,14 @@ void fg_bat_plugout_int_handler_gm25(void)
 
 	if (fg_interrupt_check() == false)
 		return;
-#if 0
+
 	if (is_bat_exist == false) {
 		gauge_dev_set_info(gm.gdev, GAUGE_BAT_PLUG_STATUS, 0);
 		en_intr_VBATON_UNDET(0);
 		battery_notifier(EVENT_BATTERY_PLUG_OUT);
 		kernel_power_off();
 	}
-#endif
+
 }
 
 
@@ -4388,7 +4388,6 @@ void mtk_battery_init(struct platform_device *dev)
 
 void mtk_battery_last_init(struct platform_device *dev)
 {
-#if 0	
 	int fgv;
 
 	fgv = gauge_get_hw_version();
@@ -4398,7 +4397,7 @@ void mtk_battery_last_init(struct platform_device *dev)
 			reg_VBATON_UNDET(fg_bat_plugout_int_handler_gm25);
 			en_intr_VBATON_UNDET(1);
 		}
-#endif
+
 	sw_iavg_init();
 }
 

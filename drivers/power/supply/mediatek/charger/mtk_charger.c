@@ -1507,7 +1507,7 @@ static void check_battery_exist(struct charger_manager *info)
 				boot_mode);
 		else {
 			chr_err("battery doesn't exist, shutdown\n");
-			//orderly_poweroff(true);
+			orderly_poweroff(true);
 		}
 	}
 }
@@ -1857,9 +1857,12 @@ static int charger_routine_thread(void *arg)
 		} else
 			chr_debug("disable charging\n");
 
-		spin_lock_irqsave(&info->slock, flags);
-		__pm_relax(&info->charger_wakelock);
-		spin_unlock_irqrestore(&info->slock, flags);
+		/* stay awake as long as a charger is connected */
+		if (mt_get_charger_type() == CHARGER_UNKNOWN) {
+			spin_lock_irqsave(&info->slock, flags);
+			__pm_relax(&info->charger_wakelock);
+			spin_unlock_irqrestore(&info->slock, flags);
+		}
 		chr_debug("%s end , %d\n",
 			__func__, info->charger_thread_timeout);
 		mutex_unlock(&info->charger_lock);
