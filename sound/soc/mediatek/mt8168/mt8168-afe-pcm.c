@@ -4242,6 +4242,10 @@ static void mt8168_afe_tdm_asrc_enable_cali(struct mtk_base_afe *afe)
 	for (tdm_asrc_id = MT8168_TDM_ASRC1;
 			tdm_asrc_id < MT8168_TDM_ASRC_NUM; tdm_asrc_id++)
 		mt8168_afe_gasrc_enable_cali(afe, tdm_asrc_id);
+
+	/* rebuilt from the stock code */
+	regmap_update_bits(afe->regmap, AFE_TDM_ASRC_CON0,
+		TDM_ASRC_OUT_SEL, TDM_ASRC_OUT_SEL_TO_CM1);
 }
 
 static void mt8168_afe_tdm_asrc_disable_cali(struct mtk_base_afe *afe)
@@ -4251,6 +4255,10 @@ static void mt8168_afe_tdm_asrc_disable_cali(struct mtk_base_afe *afe)
 	for (tdm_asrc_id = MT8168_TDM_ASRC4;
 			tdm_asrc_id >= MT8168_TDM_ASRC1; tdm_asrc_id--)
 		mt8168_afe_gasrc_disable_cali(afe, tdm_asrc_id);
+
+	/* rebuilt from the stock code */
+	regmap_update_bits(afe->regmap, AFE_TDM_ASRC_CON0,
+		TDM_ASRC_OUT_SEL, TDM_ASRC_OUT_SEL_TO_CM2);
 }
 
 static void mt8168_afe_tdm_asrc_fixed_denominator(struct mtk_base_afe *afe)
@@ -4501,6 +4509,28 @@ static void mt8168_afe_gasrc_shutdown(struct snd_pcm_substream *substream,
 	mt8168_afe_disable_main_clk(afe);
 }
 
+/* rebuilt from the stock code: tx mode when the front end is TDM_IN */
+static void mt8168_afe_gasrc_select_mode(struct mtk_base_afe *afe,
+	struct snd_pcm_substream *substream,
+	struct snd_soc_dai *dai)
+{
+	struct snd_soc_pcm_runtime *be = substream->private_data;
+	struct mt8168_afe_private *afe_priv = afe->platform_priv;
+	const int gasrc_id = mt8168_dai_num_to_gasrc(dai->id);
+	struct snd_soc_dpcm *dpcm;
+	bool tdm_in;
+
+	if (substream->stream != SNDRV_PCM_STREAM_CAPTURE)
+		return;
+
+	list_for_each_entry(dpcm,
+		&be->dpcm[SNDRV_PCM_STREAM_CAPTURE].fe_clients, list_fe) {
+		tdm_in = !strcmp(dpcm->fe->cpu_dai->name, "TDM_IN");
+		afe_priv->gasrc_data[gasrc_id].tx_mode = tdm_in;
+		afe_priv->gasrc_data[gasrc_id].cali_on = tdm_in;
+	}
+}
+
 static int mt8168_afe_gasrc_prepare(struct snd_pcm_substream *substream,
 	struct snd_soc_dai *dai)
 {
@@ -4526,6 +4556,7 @@ static int mt8168_afe_gasrc_prepare(struct snd_pcm_substream *substream,
 	if (afe_priv->gasrc_data[gasrc_id].duplex)
 		mt8168_afe_disable_gasrc(afe, gasrc_id);
 
+	mt8168_afe_gasrc_select_mode(afe, substream, dai);
 	mt8168_afe_configure_gasrc(afe, substream, dai);
 	mt8168_afe_clear_gasrc(afe, gasrc_id);
 

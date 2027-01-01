@@ -68,8 +68,15 @@ struct mt8168_p1_dmic_ctrl_data {
 
 struct mt8168_p1_tdm_ctrl_data {
 	unsigned int tdmin_fix_rate;
-	unsigned int tdmin_fix_bit_width;
 	unsigned int tdmin_fix_channels;
+	unsigned int tdmin_fix_bit_width;
+};
+
+/* rebuilt from the stock code: also for the second I2S and the ADDA */
+struct mt8168_p1_be_ctrl_data {
+	unsigned int fix_rate;
+	unsigned int fix_channels;
+	unsigned int fix_bit_width;
 };
 
 struct mt8168_p1_priv {
@@ -81,6 +88,8 @@ struct mt8168_p1_priv {
 	unsigned int ext_spk_amp_shutdown_time_us;
 	struct mt8168_p1_dmic_ctrl_data dmic_data;
 	struct mt8168_p1_tdm_ctrl_data tdm_data;
+	struct mt8168_p1_be_ctrl_data i2s_2nd_data;
+	struct mt8168_p1_be_ctrl_data adda_in_data;
 };
 
 struct mt8168_dai_link_prop {
@@ -107,6 +116,7 @@ enum {
 	DAI_LINK_FE_MIC_RECORD,
 #endif
 	DAI_LINK_FE_HOSTLESS_FM,
+	DAI_LINK_FM_CAPTURE,
 	/* BE */
 	DAI_LINK_I2S_INTF,
 	DAI_LINK_2ND_I2S_INTF,
@@ -346,20 +356,38 @@ static int mt8168_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
 	int id = rtd->dai_link->id;
 	struct mt8168_p1_tdm_ctrl_data *tdm;
 	struct mt8168_p1_dmic_ctrl_data *dmic;
+	struct mt8168_p1_be_ctrl_data *be;
 	unsigned int fix_rate = 0;
 	unsigned int fix_bit_width = 0;
 	unsigned int fix_channels = 0;
 
-	if (id == DAI_LINK_DMIC) {
+	switch (id) {
+	case DAI_LINK_2ND_I2S_INTF:
+		be = &priv->i2s_2nd_data;
+		fix_rate = be->fix_rate;
+		fix_bit_width = be->fix_bit_width;
+		fix_channels = be->fix_channels;
+		break;
+	case DAI_LINK_DMIC:
 		dmic = &priv->dmic_data;
 		fix_rate = dmic->fix_rate;
 		fix_bit_width = dmic->fix_bit_width;
 		fix_channels = dmic->fix_channels;
-	} else if (id == DAI_LINK_TDM_IN_IO) {
+		break;
+	case DAI_LINK_INT_ADDA:
+		be = &priv->adda_in_data;
+		fix_rate = be->fix_rate;
+		fix_bit_width = be->fix_bit_width;
+		fix_channels = be->fix_channels;
+		break;
+	case DAI_LINK_TDM_IN_IO:
 		tdm = &priv->tdm_data;
 		fix_rate = tdm->tdmin_fix_rate;
 		fix_bit_width = tdm->tdmin_fix_bit_width;
 		fix_channels = tdm->tdmin_fix_channels;
+		break;
+	default:
+		break;
 	}
 
 	if (fix_rate > 0) {
@@ -712,6 +740,21 @@ static struct snd_soc_dai_link mt8168_p1_dais[] = {
 		.ignore_suspend = 1,
 	},
 	/* Back End DAI links */
+	/* rebuilt from the link table in the stock image */
+	[DAI_LINK_FM_CAPTURE] = {
+		.name = "FM_Capture_FE",
+		.stream_name = "FM_I2S_Capture",
+		.cpu_dai_name = "AWB",
+		.codec_name = "snd-soc-dummy",
+		.codec_dai_name = "snd-soc-dummy-dai",
+		.id = DAI_LINK_FM_CAPTURE,
+		.trigger = {
+			SND_SOC_DPCM_TRIGGER_POST,
+			SND_SOC_DPCM_TRIGGER_POST
+		},
+		.dynamic = 1,
+		.dpcm_capture = 1,
+	},
 	[DAI_LINK_I2S_INTF] = {
 		.name = "I2S BE",
 		.cpu_dai_name = "I2S",
@@ -980,6 +1023,10 @@ static int link_to_dai(int link_id)
 		return MT8168_AFE_IO_TDM_IN;
 	case DAI_LINK_DMIC:
 		return MT8168_AFE_IO_DMIC;
+	case DAI_LINK_2ND_I2S_INTF:
+		return MT8168_AFE_IO_2ND_I2S;
+	case DAI_LINK_INT_ADDA:
+		return MT8168_AFE_IO_INT_ADDA;
 	default:
 		break;
 	}
@@ -998,6 +1045,8 @@ static void mt8168_p1_parse_of(struct snd_soc_card *card,
 	static const struct mt8168_dai_link_prop of_dai_links_io[] = {
 		{ "dmic",	DAI_LINK_DMIC },
 		{ "tdmin",	DAI_LINK_TDM_IN_IO },
+		{ "i2s_2nd",	DAI_LINK_2ND_I2S_INTF },
+		{ "adda_in",	DAI_LINK_INT_ADDA },
 	};
 
 	for (i = 0; i < ARRAY_SIZE(of_dai_links_io); i++) {
@@ -1005,6 +1054,7 @@ static void mt8168_p1_parse_of(struct snd_soc_card *card,
 		struct snd_soc_dai_link *dai_link = &mt8168_p1_dais[link_id];
 		struct mt8168_p1_dmic_ctrl_data *dmic;
 		struct mt8168_p1_tdm_ctrl_data *tdm;
+		struct mt8168_p1_be_ctrl_data *be;
 
 		/* parse fix rate */
 		snprintf(prop, sizeof(prop), PREFIX"%s-fix-rate",
@@ -1014,9 +1064,17 @@ static void mt8168_p1_parse_of(struct snd_soc_card *card,
 		if (ret == 0 && mt8168_afe_rate_supported(val,
 			link_to_dai(link_id))) {
 			switch (link_id) {
+			case DAI_LINK_2ND_I2S_INTF:
+				be = &priv->i2s_2nd_data;
+				be->fix_rate = val;
+				break;
 			case DAI_LINK_DMIC:
 				dmic = &priv->dmic_data;
 				dmic->fix_rate = val;
+				break;
+			case DAI_LINK_INT_ADDA:
+				be = &priv->adda_in_data;
+				be->fix_rate = val;
 				break;
 			case DAI_LINK_TDM_IN_IO:
 				tdm = &priv->tdm_data;
@@ -1036,9 +1094,17 @@ static void mt8168_p1_parse_of(struct snd_soc_card *card,
 		ret = of_property_read_u32(np, prop, &val);
 		if (ret == 0 && (val == 32 || val == 16)) {
 			switch (link_id) {
+			case DAI_LINK_2ND_I2S_INTF:
+				be = &priv->i2s_2nd_data;
+				be->fix_bit_width = val;
+				break;
 			case DAI_LINK_DMIC:
 				dmic = &priv->dmic_data;
 				dmic->fix_bit_width = val;
+				break;
+			case DAI_LINK_INT_ADDA:
+				be = &priv->adda_in_data;
+				be->fix_bit_width = val;
 				break;
 			case DAI_LINK_TDM_IN_IO:
 				tdm = &priv->tdm_data;
@@ -1060,9 +1126,17 @@ static void mt8168_p1_parse_of(struct snd_soc_card *card,
 		if (ret == 0 && mt8168_afe_channel_supported(val,
 			link_to_dai(link_id))) {
 			switch (link_id) {
+			case DAI_LINK_2ND_I2S_INTF:
+				be = &priv->i2s_2nd_data;
+				be->fix_channels = val;
+				break;
 			case DAI_LINK_DMIC:
 				dmic = &priv->dmic_data;
 				dmic->fix_channels = val;
+				break;
+			case DAI_LINK_INT_ADDA:
+				be = &priv->adda_in_data;
+				be->fix_channels = val;
 				break;
 			case DAI_LINK_TDM_IN_IO:
 				tdm = &priv->tdm_data;

@@ -394,7 +394,8 @@ void fpsgo_delete_render_info(int pid,
 	data->p_blc = NULL;
 	data->dep_arr = NULL;
 
-	if (fpsgo_base2fbt_is_finished(data))
+	if (data->boost_info.proc.jerks[0].jerking == 0
+			&& data->boost_info.proc.jerks[1].jerking == 0)
 		delete = 1;
 	else {
 		delete = 0;
@@ -540,7 +541,8 @@ void fpsgo_check_thread_status(void)
 			iter->dep_arr = NULL;
 			n = rb_first(&render_pid_tree);
 
-			if (fpsgo_base2fbt_is_finished(iter))
+			if (iter->boost_info.proc.jerks[0].jerking == 0
+			&& iter->boost_info.proc.jerks[1].jerking == 0)
 				delete = 1;
 			else {
 				delete = 0;
@@ -606,7 +608,8 @@ void fpsgo_clear(void)
 		iter->dep_arr = NULL;
 		n = rb_first(&render_pid_tree);
 
-		if (fpsgo_base2fbt_is_finished(iter))
+		if (iter->boost_info.proc.jerks[0].jerking == 0
+			&& iter->boost_info.proc.jerks[1].jerking == 0)
 			delete = 1;
 		else {
 			delete = 0;

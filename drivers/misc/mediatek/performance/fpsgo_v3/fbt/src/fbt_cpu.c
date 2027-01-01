@@ -1490,7 +1490,9 @@ EXIT:
 	if (!(jerk->postpone))
 		jerk->jerking = 0;
 
-	if (thr->linger > 0 && fpsgo_base2fbt_is_finished(thr)) {
+	if (thr->boost_info.proc.jerks[0].jerking == 0
+		&& thr->linger > 0
+		&& thr->boost_info.proc.jerks[1].jerking == 0) {
 		tofree = 1;
 		fpsgo_del_linger(thr);
 	}
@@ -2075,18 +2077,6 @@ static int fbt_is_always_running(long long running_time,
 	return 0;
 }
 
-static int fbt_get_next_jerk(int cur_id)
-{
-	int ret_id;
-
-	ret_id = cur_id + 1;
-
-	if (ret_id >= RESCUE_TIMER_NUM)
-		ret_id = 0;
-
-	return ret_id;
-}
-
 static int fbt_boost_policy(
 	long long t_cpu_cur,
 	long long target_time,
@@ -2195,9 +2185,8 @@ static int fbt_boost_policy(
 					"t2wnt");
 			}
 
-			active_jerk_id = fbt_get_next_jerk(
-					boost_info->proc.active_jerk_id);
-			boost_info->proc.active_jerk_id = active_jerk_id;
+			boost_info->proc.active_jerk_id ^= 1;
+			active_jerk_id = boost_info->proc.active_jerk_id;
 
 			timer = &(boost_info->proc.jerks[active_jerk_id].timer);
 			if (timer) {
@@ -2975,26 +2964,6 @@ void fpsgo_base2fbt_cancel_jerk(struct render_info *thr)
 		if (thr->boost_info.proc.jerks[i].jerking)
 			hrtimer_cancel(&(thr->boost_info.proc.jerks[i].timer));
 	}
-}
-
-int fpsgo_base2fbt_is_finished(struct render_info *thr)
-{
-	int i;
-
-	if (!thr)
-		return 1;
-
-	for (i = 0; i < RESCUE_TIMER_NUM; i++) {
-		if (thr->boost_info.proc.jerks[i].jerking) {
-			FPSGO_LOGE("(%d, %llu)(%p)[%d](%d) is (%d, %d)\n",
-				thr->pid, thr->buffer_id, thr, i, thr->linger,
-				thr->boost_info.proc.jerks[i].jerking,
-				thr->boost_info.proc.jerks[i].postpone);
-			return 0;
-		}
-	}
-
-	return 1;
 }
 
 static void fbt_set_cap_limit(void)
