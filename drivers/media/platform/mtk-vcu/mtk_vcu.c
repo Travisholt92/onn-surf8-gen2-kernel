@@ -396,7 +396,7 @@ int vcu_ipi_send(struct platform_device *pdev,
 
 	if (id <= IPI_VCU_INIT || id >= IPI_MAX ||
 	    len > sizeof(send_obj.share_buf) || buf == NULL) {
-		dev_err(&pdev->dev, "[VCU] failed to send ipi message (Invalid arg.)\n");
+		dev_info(&pdev->dev, "[VCU] failed to send ipi message (Invalid arg.)\n");
 		return -EINVAL;
 	}
 
@@ -443,7 +443,6 @@ int vcu_ipi_send(struct platform_device *pdev,
 		if (!vcu_ptr->abort) {
 			task_lock(vcud_task);
 			send_sig(SIGTERM, vcud_task, 0);
-			send_sig(SIGKILL, vcud_task, 0);
 			task_unlock(vcud_task);
 		}
 		if (vcu_ptr->open_cnt > 0) {
@@ -456,7 +455,7 @@ int vcu_ipi_send(struct platform_device *pdev,
 		mutex_unlock(&vcu->vcu_mutex[i]);
 		goto end;
 	} else if (-ERESTARTSYS == ret) {
-		dev_err(&pdev->dev, "vcu ipi %d ack wait interrupted by a signal",
+		dev_info(&pdev->dev, "vcu ipi %d ack wait interrupted by a signal",
 			id);
 		ret = -ERESTARTSYS;
 		mutex_unlock(&vcu->vcu_mutex[i]);
@@ -634,7 +633,8 @@ static void vcu_gce_clear_inst_id(void *ctx)
 	pr_info("%s ctx %p not found!\n", __func__, ctx);
 }
 
-static void *vcu_check_gce_pa_base(struct mtk_vcu_queue *vcu_queue, u64 addr, u64 length)
+static void *vcu_check_gce_pa_base(struct mtk_vcu_queue *vcu_queue,
+		u64 addr, u64 length)
 {
 	struct vcu_pa_pages *tmp;
 	struct list_head *p, *q;
@@ -645,7 +645,8 @@ static void *vcu_check_gce_pa_base(struct mtk_vcu_queue *vcu_queue, u64 addr, u6
 			addr + length <= (u64)tmp->pa + PAGE_SIZE)
 			return tmp;
 	}
-	pr_info("%s addr %x length %x not found!\n", __func__, addr, length);
+	pr_info("%s addr %llx length %llx not found!\n",
+		__func__, addr, length);
 
 	return NULL;
 }
@@ -659,9 +660,11 @@ static int vcu_check_reg_base(struct mtk_vcu *vcu, u64 addr, u64 length)
 
 	for (i = 0; i < (int)VCU_MAP_HW_REG_NUM; i++)
 		if (addr >= (u64)vcu->map_base[i].base &&
-			addr + length <= (u64)vcu->map_base[i].base + vcu->map_base[i].len)
+			addr + length <=
+			(u64)vcu->map_base[i].base + vcu->map_base[i].len)
 			return 0;
-	pr_info("%s addr %x length %x not found!\n", __func__, addr, length);
+	pr_info("%s addr %llx length %llx not found!\n",
+		__func__, addr, length);
 
 	return -EINVAL;
 }
@@ -675,13 +678,13 @@ static void vcu_set_gce_cmd(struct cmdq_pkt *pkt,
 		if (vcu_check_reg_base(vcu, addr, 4) == 0)
 			cmdq_pkt_read_addr(pkt, addr, CMDQ_THR_SPR_IDX1);
 		else
-			pr_info("[VCU] CMD_READ wrong addr: 0x%x\n", addr);
+			pr_info("[VCU] CMD_READ wrong addr: 0x%llx\n", addr);
 	break;
 	case CMD_WRITE:
 		if (vcu_check_reg_base(vcu, addr, 4) == 0)
 			cmdq_pkt_write(pkt, vcu->clt_base, addr, data, mask);
 		else
-			pr_info("[VCU] CMD_WRITE wrong addr: 0x%x 0x%x 0x%x\n",
+			pr_info("[VCU] CMD_WRITE wrong addr: 0x%llx 0x%llx 0x%x\n",
 				addr, data, mask);
 	break;
 #if defined(CONFIG_MTK_SEC_VIDEO_PATH_SUPPORT)
@@ -696,10 +699,10 @@ static void vcu_set_gce_cmd(struct cmdq_pkt *pkt,
 				dma_size,
 				0);
 		else
-			pr_info("[VCU] CMD_SEC_WRITE wrong addr: 0x%x 0x%x 0x%x 0x%x\n",
+			pr_info("[VCU] CMD_SEC_WRITE wrong addr: 0x%llx 0x%llx 0x%x 0x%x\n",
 				addr, data, dma_offset, dma_size);
 #endif
-		pr_debug("[VCU] %s addr: 0x%x, data: 0x%x, offset: 0x%x, size: 0x%x\n",
+		pr_debug("[VCU] %s addr: 0x%llx, data: 0x%llx, offset: 0x%x, size: 0x%x\n",
 			__func__, addr, data, dma_offset, dma_size);
 	break;
 #endif
@@ -707,7 +710,7 @@ static void vcu_set_gce_cmd(struct cmdq_pkt *pkt,
 		if (vcu_check_reg_base(vcu, addr, 4) == 0)
 			cmdq_pkt_poll_addr(pkt, data, addr, mask, gpr);
 		else
-			pr_info("[VCU] CMD_POLL_REG wrong addr: 0x%x 0x%x 0x%x\n",
+			pr_info("[VCU] CMD_POLL_REG wrong addr: 0x%llx 0x%llx 0x%x\n",
 				addr, data, mask);
 	break;
 	case CMD_WAIT_EVENT:
@@ -724,7 +727,7 @@ static void vcu_set_gce_cmd(struct cmdq_pkt *pkt,
 			cmdq_pkt_mem_move(pkt, vcu->clt_base, addr,
 				data, CMDQ_THR_SPR_IDX1);
 		else
-			pr_info("[VCU] CMD_MEM_MV wrong addr/data: 0x%x 0x%x\n",
+			pr_info("[VCU] CMD_MEM_MV wrong addr/data: 0x%llx 0x%llx\n",
 				addr, data);
 	break;
 	case CMD_POLL_ADDR:
@@ -733,7 +736,7 @@ static void vcu_set_gce_cmd(struct cmdq_pkt *pkt,
 			cmdq_pkt_poll_timeout(pkt, data, SUBSYS_NO_SUPPORT,
 				addr, mask, ~0, gpr);
 		else
-			pr_info("[VCU] CMD_POLL_REG wrong addr: 0x%x 0x%x 0x%x\n",
+			pr_info("[VCU] CMD_POLL_REG wrong addr: 0x%llx 0x%llx 0x%x\n",
 				addr, data, mask);
 	break;
 	default:
@@ -769,19 +772,9 @@ static void vcu_gce_flush_callback(struct cmdq_cb_data data)
 				vcu->gce_job_cnt[i][core_id].counter);
 	if (atomic_dec_and_test(&vcu->gce_job_cnt[i][core_id]) &&
 		vcu->gce_info[j].v4l2_ctx != NULL){
-		if (i == VCU_VENC) {
+		if (i == VCU_VENC)
 			venc_encode_unprepare(vcu->gce_info[j].v4l2_ctx,
 				buff->cmdq_buff.core_id, &vcu->flags[i]);
-#if defined(CONFIG_MTK_SEC_VIDEO_PATH_SUPPORT)
-#if !(IS_ENABLED(CONFIG_MACH_MT6768) || IS_ENABLED(CONFIG_MACH_MT6779) ||\
-IS_ENABLED(CONFIG_MACH_MT6785))
-			if (buff->cmdq_buff.secure != 0)
-				cmdq_sec_mbox_switch_normal(vcu->clt_venc_sec[0]);
-#endif
-#endif
-			venc_unlock(vcu->gce_info[j].v4l2_ctx,
-				buff->cmdq_buff.core_id);
-		}
 	}
 	mutex_unlock(&vcu->vcu_gce_mutex[i]);
 
@@ -876,9 +869,8 @@ static int vcu_gce_cmd_flush(struct mtk_vcu *vcu,
 
 #if defined(CONFIG_MTK_SEC_VIDEO_PATH_SUPPORT)
 	if (buff.cmdq_buff.codec_type == VCU_VENC) {
-		if (buff.cmdq_buff.secure != 0) {
+		if (buff.cmdq_buff.secure != 0)
 			cl = vcu->clt_venc_sec[0];
-		}
 	}
 #endif
 
@@ -906,28 +898,13 @@ static int vcu_gce_cmd_flush(struct mtk_vcu *vcu,
 	if (j < 0)
 		j = vcu_gce_set_inst_id(vcu->curr_ctx[i],
 			buff.cmdq_buff.gce_handle);
-	if (j < 0) {
+	if (j < 0)
 		return -EINVAL;
-	}
+
 	time_check_end(100, strlen(vcodec_param_string));
 
 	time_check_start();
 	mutex_lock(&vcu->vcu_gce_mutex[i]);
-
-	if (buff.cmdq_buff.codec_type == VCU_VENC) {
-		int lock = -1;
-
-		while (lock != 0) {
-			lock = venc_lock(vcu->gce_info[j].v4l2_ctx, core_id,
-				(bool)buff.cmdq_buff.secure);
-			if (lock != 0) {
-				mutex_unlock(&vcu->vcu_gce_mutex[i]);
-				usleep_range(1000, 2000);
-				mutex_lock(&vcu->vcu_gce_mutex[i]);
-			}
-		}
-	}
-
 	if (atomic_read(&vcu->gce_job_cnt[i][core_id]) == 0 &&
 		vcu->gce_info[j].v4l2_ctx != NULL){
 		if (i == VCU_VENC) {
@@ -1078,6 +1055,7 @@ int vcu_set_codec_ctx(struct platform_device *pdev,
 		 struct vb2_buffer *dst_vb, unsigned long type)
 {
 	struct mtk_vcu *vcu = platform_get_drvdata(pdev);
+
 	pr_debug("[VCU] type %lu vcu_set_codec_ctx %p src_vb %p dst_vb %p\n",
 		type, codec_ctx, src_vb, dst_vb);
 
@@ -1507,7 +1485,8 @@ static int vcu_alloc_d_ext_mem(struct mtk_vcu *vcu, unsigned long len)
 
 static void mtk_vcu_page_vm_close(struct vm_area_struct *vma)
 {
-	struct vcu_pa_pages *vcu_page = (struct vcu_pa_pages *)vma->vm_private_data;
+	struct vcu_pa_pages *vcu_page =
+		(struct vcu_pa_pages *)vma->vm_private_data;
 
 	if (atomic_read(&vcu_page->ref_cnt) > 0)
 		atomic_dec(&vcu_page->ref_cnt);
@@ -1739,7 +1718,8 @@ static long mtk_vcu_unlocked_ioctl(struct file *file, unsigned int cmd,
 			ret = (long)copy_to_user(user_data_addr,
 				&mem_buff_data,
 				(unsigned long)sizeof(struct mem_obj));
-			pr_info("[VCU] ALLOCATION %d failed!\n", cmd == VCU_MVA_ALLOCATION);
+			pr_info("[VCU] ALLOCATION %d failed!\n",
+				cmd == VCU_MVA_ALLOCATION);
 			return PTR_ERR(mem_priv);
 		}
 
@@ -1756,8 +1736,10 @@ static long mtk_vcu_unlocked_ioctl(struct file *file, unsigned int cmd,
 		}
 
 		/* store map pa buffer type flag which will use in mmap*/
-		if (cmd == VCU_PA_ALLOCATION)
-			vcu_queue->map_buf_pa = mem_buff_data.pa + MAP_SHMEM_PA_BASE;
+		if (cmd == VCU_PA_ALLOCATION) {
+			vcu_queue->map_buf_pa =
+				mem_buff_data.pa + MAP_SHMEM_PA_BASE;
+		}
 
 		ret = 0;
 		break;
@@ -2175,7 +2157,7 @@ static int mtk_vcu_probe(struct platform_device *pdev)
 #ifdef CONFIG_MTK_IOMMU_V2
 	vcu_mtkdev[vcuid]->io_domain = iommu_get_domain_for_dev(dev);
 	if (vcu_mtkdev[vcuid]->io_domain == NULL) {
-		dev_err(dev,
+		dev_dbg(dev,
 			"[VCU] vcuid: %d get io_domain fail !!\n", vcuid);
 		return -EPROBE_DEFER;
 	}
@@ -2274,7 +2256,7 @@ static int mtk_vcu_probe(struct platform_device *pdev)
 	ret = alloc_chrdev_region(&vcu_mtkdev[vcuid]->vcu_devno, 0, 1,
 				  vcu_mtkdev[vcuid]->vcuname);
 	if (ret < 0) {
-		dev_err(dev,
+		dev_dbg(dev,
 			"[VCU] alloc_chrdev_region failed (%d)\n", ret);
 		goto err_alloc;
 	}
