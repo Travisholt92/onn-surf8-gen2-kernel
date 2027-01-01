@@ -39,15 +39,14 @@ static int polling_sec;
 static int polling_ms;
 static bool debug_enable;
 static int over_threshold; /*threshold value for sent uevent*/
-static int specify_overThrhld; /*specify cpus threshold value for sent uevent*/
+static int background_overThrhld; /*background cpus threshold value for sent uevent*/
 static int under_threshold; /*threshold value for sent uevent*/
 static bool uevent_enable; /*sent uevent switch*/
 static int curr_cpu_loading; /*cat curr cpu loading node*/
-static int specify_cpus; /*specify cpus' scope, for example 10 means from cpu0 to cpu1*/
+static int background_cpus; /*background cpus' scope, for example 10 means from cpu0 to cpu1*/
+static struct cpumask *bg_cpu_mask; /*background cpus' mask*/
 static int nr_cpus;/*cpu numbers*/
 static int state;
-
-static cpumask_t specify_cpu_mask = CPU_MASK_NONE; /*specify cpus' mask*/
 
 #define show_debug(fmt, x...) \
 	do { \
@@ -85,8 +84,8 @@ static void init_cpu_loading_value(void)
 	polling_sec = 10;
 	polling_ms = 10000;
 	over_threshold = 85;
-	specify_overThrhld = 100;
-	specify_cpus = 0;
+	background_overThrhld = 100;
+	background_cpus = 0;
 	nr_cpus = num_possible_cpus();
 	under_threshold = 20;
 	uevent_enable = 1;
@@ -137,7 +136,7 @@ static bool sentuevent(const char *src)
 
 #endif
 /*update info*/
-static void calculat_loading_callback(int mask_loading, int loading)
+static void calculat_loading_callback(int loading, int mask_loading)
 {
 
 	cl_lock(__func__);
@@ -154,9 +153,9 @@ static void calculat_loading_callback(int mask_loading, int loading)
 		sentuevent("over=1");
 	} else if (loading > under_threshold) {
 		state = ULOAD_STATE_MID;
-		if (specify_cpus != 0
-				&& mask_loading >= specify_overThrhld) {
-			sentuevent("specify_over=1");
+		if (background_cpus != 0
+				&& mask_loading >= background_overThrhld) {
+			sentuevent("bg_over=1");
 		}
 	} else {
 		state = ULOAD_STATE_LOW;
@@ -177,16 +176,16 @@ static void start_calculate_loading(void)
 	poll_ms = polling_ms;
 
 	cl_unlock(__func__);
-	if (specify_cpus != 0) {
-		cpumask_clear(&specify_cpu_mask);
+	if (background_cpus != 0) {
+		bg_cpu_mask = kzalloc(nr_cpus, GFP_KERNEL);
+		cpumask_clear(bg_cpu_mask);
 
-		start = specify_cpus%10;
-		end = specify_cpus/10;
+		start = background_cpus%10;
+		end = background_cpus/10;
 		for (i = start; i <= end; i++)
-			cpumask_set_cpu(i, &specify_cpu_mask);
+			cpumask_set_cpu(i, bg_cpu_mask);
 
-		ret_reg = reg_loading_tracking(calculat_loading_callback, poll_ms,
-				&specify_cpu_mask);
+		ret_reg = reg_loading_tracking(calculat_loading_callback, poll_ms, bg_cpu_mask);
 	} else {
 		ret_reg = reg_loading_tracking(calculat_loading_callback, poll_ms,
 				cpu_possible_mask);
@@ -397,15 +396,15 @@ static ssize_t perfmgr_overThrhld_proc_write(
 	return cnt;
 }
 
-static int perfmgr_specify_cpus_proc_show(struct seq_file *m, void *v)
+static int perfmgr_background_cpus_proc_show(struct seq_file *m, void *v)
 {
 	cl_lock(__func__);
-	seq_printf(m, "%d\n", specify_cpus);
+	seq_printf(m, "%d\n", background_cpus);
 	cl_unlock(__func__);
 	return 0;
 }
 
-static ssize_t perfmgr_specify_cpus_proc_write(
+static ssize_t perfmgr_background_cpus_proc_write(
 		struct file *filp, const char *ubuf,
 		size_t cnt, loff_t *data)
 {
@@ -421,8 +420,8 @@ static ssize_t perfmgr_specify_cpus_proc_write(
 
 	cl_lock(__func__);
 
-	specify_cpus = val;
-	pr_debug("c specify_cpus :%d\n", specify_cpus);
+	background_cpus = val;
+	pr_debug("c background_cpus :%d\n", background_cpus);
 	if (onoff) {
 		stop_calculate_loading();
 		start_calculate_loading();
@@ -433,15 +432,15 @@ static ssize_t perfmgr_specify_cpus_proc_write(
 
 }
 
-static int perfmgr_specify_overThrhld_proc_show(struct seq_file *m, void *v)
+static int perfmgr_background_overThrhld_proc_show(struct seq_file *m, void *v)
 {
 	cl_lock(__func__);
-	seq_printf(m, "%d\n", specify_overThrhld);
+	seq_printf(m, "%d\n", background_overThrhld);
 	cl_unlock(__func__);
 	return 0;
 }
 
-static ssize_t perfmgr_specify_overThrhld_proc_write(
+static ssize_t perfmgr_background_overThrhld_proc_write(
 		struct file *filp, const char *ubuf,
 		size_t cnt, loff_t *data)
 {
@@ -457,8 +456,8 @@ static ssize_t perfmgr_specify_overThrhld_proc_write(
 
 	cl_lock(__func__);
 
-	specify_overThrhld = val;
-	pr_debug("c specify_overThrhld :%d\n", specify_overThrhld);
+	background_overThrhld = val;
+	pr_debug("c background_overThrhld :%d\n", background_overThrhld);
 	if (onoff) {
 		stop_calculate_loading();
 		start_calculate_loading();
@@ -553,8 +552,8 @@ PROC_FOPS_RW(poltime_secs);
 PROC_FOPS_RW(poltime_nsecs);
 PROC_FOPS_RW(onoff);
 PROC_FOPS_RW(overThrhld);
-PROC_FOPS_RW(specify_cpus);
-PROC_FOPS_RW(specify_overThrhld);
+PROC_FOPS_RW(background_cpus);
+PROC_FOPS_RW(background_overThrhld);
 PROC_FOPS_RW(underThrhld);
 PROC_FOPS_RW(uevent_enable);
 PROC_FOPS_RW(debug_enable);
@@ -590,8 +589,7 @@ static int init_cpu_loading_kobj(void)
 int init_uload_ind(struct proc_dir_entry *parent)
 {
 	struct proc_dir_entry *lt_dir = NULL;
-	int ret;
-	size_t i;
+	int i, ret;
 
 	struct pentry {
 		const char *name;
@@ -603,8 +601,8 @@ int init_uload_ind(struct proc_dir_entry *parent)
 		PROC_ENTRY(poltime_nsecs),
 		PROC_ENTRY(onoff),
 		PROC_ENTRY(overThrhld),
-		PROC_ENTRY(specify_cpus),
-		PROC_ENTRY(specify_overThrhld),
+		PROC_ENTRY(background_cpus),
+		PROC_ENTRY(background_overThrhld),
 		PROC_ENTRY(underThrhld),
 		PROC_ENTRY(uevent_enable),
 		PROC_ENTRY(curr_cpu_loading),
