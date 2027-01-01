@@ -34,14 +34,16 @@
 #include <linux/io.h>
 #include <mt-plat/aee.h>
 #include "ram_console.h"
-#include <mach/memory_layout.h>
 
 #define RAM_CONSOLE_HEADER_STR_LEN 1024
 
-#define THERMAL_RESERVED_TZS (10)
+#define THERMAL_RESERVED_TZS (25)
 static int thermal_num = THERMAL_RESERVED_TZS;
 
 static int mtk_cpu_num;
+
+#define ARRAY_LEN_4 4
+#define ARRAY_LEN_8 8
 
 static int ram_console_init_done;
 static unsigned int old_wdt_status;
@@ -56,7 +58,7 @@ struct last_reboot_reason {
 	/* 0xaeedeadX: X=1 (HWT), X=2 (KE), X=3 (nested panic) */
 	uint32_t exp_type;
 	uint64_t kaslr_offset;
-	uint64_t ram_console_buffer_addr;
+	uint64_t oops_in_progress_addr;
 
 	uint32_t last_irq_enter[AEE_MTK_CPU_NUMS];
 	uint64_t jiffies_last_irq_enter[AEE_MTK_CPU_NUMS];
@@ -96,14 +98,14 @@ struct last_reboot_reason {
 	uint32_t spm_common_scenario_data;
 	uint32_t mtk_cpuidle_footprint[AEE_MTK_CPU_NUMS];
 	uint32_t mcdi_footprint[AEE_MTK_CPU_NUMS];
-	uint32_t clk_data[8];
+	uint32_t clk_data[ARRAY_LEN_8];
 	uint32_t suspend_debug_flag;
 	uint32_t fiq_cache_step;
 
 	uint32_t vcore_dvfs_opp;
 	uint32_t vcore_dvfs_status;
 
-	uint32_t ppm_cluster_limit[8];
+	uint32_t ppm_cluster_limit[ARRAY_LEN_8];
 	uint8_t ppm_step;
 	uint8_t ppm_cur_state;
 	uint32_t ppm_min_pwr_bgt;
@@ -123,6 +125,7 @@ struct last_reboot_reason {
 	uint8_t gpu_dvfs_vgpu;
 	uint8_t gpu_dvfs_oppidx;
 	uint8_t gpu_dvfs_status;
+	int8_t gpu_dvfs_power_count;
 
 	uint32_t drcc_0;
 	uint32_t drcc_1;
@@ -179,7 +182,7 @@ struct last_reboot_reason {
 	uint8_t etc_mode;
 
 
-	int8_t thermal_temp[THERMAL_RESERVED_TZS];
+	int16_t thermal_temp[THERMAL_RESERVED_TZS];
 	uint8_t thermal_status;
 	uint8_t thermal_ATM_status;
 	uint64_t thermal_ktime;
@@ -194,7 +197,7 @@ struct last_reboot_reason {
 	uint16_t idvfs_swreq_next_pct_x100;
 	uint8_t idvfs_state_manchine;
 
-	uint32_t ocp_target_limit[4];
+	uint32_t ocp_target_limit[ARRAY_LEN_4];
 	uint8_t ocp_enable;
 	uint32_t scp_pc;
 	uint32_t scp_lr;
@@ -233,12 +236,6 @@ struct ram_console_buffer {
 	uint32_t log_start;
 	uint32_t log_size;
 	uint32_t sz_console;
-};
-
-struct boot_tag_lastpc {
-	unsigned int tag_size;
-	unsigned int tag_magic;
-	unsigned int lastpc[4][8];
 };
 
 #define REBOOT_REASON_SIG (0x43474244)	/* DBRR */
@@ -508,25 +505,6 @@ static int ram_console_lastk_show(struct ram_console_buffer *buffer,
 	seq_printf(m, "%s, old status is %u.\n",
 			ram_console_clear ?
 			"Clear" : "Not Clear", old_wdt_status);
-
-#ifdef CONFIG_OF
-	if (of_chosen) {
-		struct boot_tag_lastpc *tags = (struct boot_tag_lastpc *)
-			of_get_property(of_chosen, "atag,lastpc", NULL);
-
-		if (tags) {
-			int i, j;
-
-			for (i = 0; i < 4; i++) {
-				seq_printf(m, "LASTPC CORE%d: ", i);
-				for (j = 0; j < 8; j++)
-					seq_printf(m, "0x%08X ",
-							tags->lastpc[i][j]);
-				seq_puts(m, "\n");
-			}
-		}
-	}
-#endif
 
 #ifdef CONFIG_PSTORE_CONSOLE
 	pstore_console_show(PSTORE_TYPE_CONSOLE, m, v);
@@ -955,8 +933,8 @@ static void ram_console_init_val(void)
 #else
 	LAST_RR_SET(kaslr_offset, 0xd15ab1e);
 #endif
-	LAST_RR_SET(ram_console_buffer_addr,
-		(unsigned long)&ram_console_buffer);
+	LAST_RR_SET(oops_in_progress_addr,
+		(unsigned long)&oops_in_progress);
 }
 
 void aee_rr_rec_fiq_step(u8 step)
@@ -1001,6 +979,8 @@ void aee_rr_rec_last_irq_enter(int cpu, int irq, u64 jiffies)
 	if (cpu >= 0 && cpu < num_possible_cpus()) {
 		LAST_RR_SET_WITH_ID(last_irq_enter, cpu, irq);
 		LAST_RR_SET_WITH_ID(jiffies_last_irq_enter, cpu, jiffies);
+	} else {
+		pr_notice("%s invalid cpu= %d\n", __func__, cpu);
 	}
 	mb();			/*TODO:need add comments */
 }
@@ -1012,6 +992,8 @@ void aee_rr_rec_last_irq_exit(int cpu, int irq, u64 jiffies)
 	if (cpu >= 0 && cpu < num_possible_cpus()) {
 		LAST_RR_SET_WITH_ID(last_irq_exit, cpu, irq);
 		LAST_RR_SET_WITH_ID(jiffies_last_irq_exit, cpu, jiffies);
+	} else {
+		pr_notice("%s invalid cpu= %d\n", __func__, cpu);
 	}
 	mb();			/*TODO:need add comments */
 }
@@ -1022,6 +1004,8 @@ void aee_rr_rec_hotplug_footprint(int cpu, u8 fp)
 		return;
 	if (cpu >= 0 && cpu < num_possible_cpus())
 		LAST_RR_SET_WITH_ID(hotplug_footprint, cpu, fp);
+	else
+		pr_notice("%s invalid cpu= %d\n", __func__, cpu);
 }
 
 void aee_rr_rec_hotplug_cpu_event(u8 val)
@@ -1146,7 +1130,10 @@ void aee_rr_rec_clk(int id, u32 val)
 {
 	if (!ram_console_init_done || !ram_console_buffer)
 		return;
-	LAST_RR_SET_WITH_ID(clk_data, id, val);
+	if (id >= 0 && id < ARRAY_LEN_8)
+		LAST_RR_SET_WITH_ID(clk_data, id, val);
+	else
+		pr_notice("%s invalid id= %d\n", __func__, id);
 }
 
 void aee_rr_rec_deepidle_val(u32 val)
@@ -1165,7 +1152,10 @@ void aee_rr_rec_mcdi_val(int id, u32 val)
 {
 	if (!ram_console_init_done || !ram_console_buffer)
 		return;
-	LAST_RR_SET_WITH_ID(mcdi_footprint, id, val);
+	if (id >= 0 && id < num_possible_cpus())
+		LAST_RR_SET_WITH_ID(mcdi_footprint, id, val);
+	else
+		pr_notice("%s invalid id= %d\n", __func__, id);
 }
 
 void aee_rr_rec_mcdi_wfi_val(u32 val)
@@ -1352,7 +1342,10 @@ void aee_rr_rec_ppm_cluster_limit(int id, u32 val)
 {
 	if (!ram_console_init_done || !ram_console_buffer)
 		return;
-	LAST_RR_SET_WITH_ID(ppm_cluster_limit, id, val);
+	if (id >= 0 && id < ARRAY_LEN_8)
+		LAST_RR_SET_WITH_ID(ppm_cluster_limit, id, val);
+	else
+		pr_notice("%s invalid id= %d\n", __func__, id);
 }
 
 void aee_rr_rec_ppm_step(u8 val)
@@ -1517,6 +1510,13 @@ void aee_rr_rec_gpu_dvfs_status(u8 val)
 u8 aee_rr_curr_gpu_dvfs_status(void)
 {
 	return LAST_RR_VAL(gpu_dvfs_status);
+}
+
+void aee_rr_rec_gpu_dvfs_power_count(int val)
+{
+	if (!ram_console_init_done || !ram_console_buffer)
+		return;
+	LAST_RR_SET(gpu_dvfs_power_count, val);
 }
 
 void aee_rr_rec_drcc_0(u32 val)
@@ -1880,7 +1880,7 @@ int aee_rr_init_thermal_temp(int num)
 	return 0;
 }
 
-int aee_rr_rec_thermal_temp(int index, s8 val)
+int aee_rr_rec_thermal_temp(int index, s16 val)
 {
 	if (!ram_console_init_done || !ram_console_buffer)
 		return -1;
@@ -1983,7 +1983,7 @@ void aee_rr_rec_ocp_target_limit(int id, u32 val)
 	if (!ram_console_init_done || !ram_console_buffer)
 		return;
 
-	if (id < 0 || id >= 4) {
+	if (id < 0 || id >= ARRAY_LEN_4) {
 		pr_notice("%s: Invalid ocp id = %d\n", __func__, id);
 		return;
 	}
@@ -2248,7 +2248,7 @@ u8 aee_rr_curr_etc_mode(void)
 	return LAST_RR_VAL(etc_mode);
 }
 
-s8 aee_rr_curr_thermal_temp(int index)
+s16 aee_rr_curr_thermal_temp(int index)
 {
 	if (index < 0 || index >= thermal_num)
 		return -127;
@@ -2318,10 +2318,12 @@ u8 aee_rr_curr_idvfs_state_manchine(void)
 
 u32 aee_rr_curr_ocp_target_limit(int id)
 {
-	if (id < 0 || id >= 4)
+	if (id < 0 || id >= ARRAY_LEN_4) {
+		pr_notice("%s invalid id= %d\n", __func__, id);
 		return 0;
-	else
-		return LAST_RR_VAL(ocp_target_limit[id]);
+	}
+
+	return LAST_RR_VAL(ocp_target_limit[id]);
 }
 
 u8 aee_rr_curr_ocp_enable(void)
@@ -2493,10 +2495,10 @@ void aee_rr_show_kaslr_offset(struct seq_file *m)
 
 void aee_rr_show_ram_console_buffer_addr(struct seq_file *m)
 {
-	uint64_t ram_console_buffer_addr;
+	uint64_t oops_in_progress_addr;
 
-	ram_console_buffer_addr = LAST_RRR_VAL(ram_console_buffer_addr);
-	seq_printf(m, "&ram_console_buffer: 0x%llx\n", ram_console_buffer_addr);
+	oops_in_progress_addr = LAST_RRR_VAL(oops_in_progress_addr);
+	seq_printf(m, "&oops_in_progress: 0x%llx\n", oops_in_progress_addr);
 }
 
 void aee_rr_show_last_irq_enter(struct seq_file *m, int cpu)
@@ -2659,7 +2661,7 @@ void aee_rr_show_clk(struct seq_file *m)
 {
 	int i = 0;
 
-	for (i = 0; i < 8; i++)
+	for (i = 0; i < ARRAY_LEN_8; i++)
 		seq_printf(m, "clk_data: 0x%x\n", LAST_RRR_VAL(clk_data[i]));
 }
 
@@ -2683,7 +2685,7 @@ void aee_rr_show_ppm_cluster_limit(struct seq_file *m)
 {
 	int i = 0;
 
-	for (i = 0; i < 8; i++)
+	for (i = 0; i < ARRAY_LEN_8; i++)
 		seq_printf(m, "ppm_cluster_limit: 0x%08x\n",
 				LAST_RRR_VAL(ppm_cluster_limit[i]));
 }
@@ -2779,6 +2781,12 @@ void aee_rr_show_gpu_dvfs_oppidx(struct seq_file *m)
 void aee_rr_show_gpu_dvfs_status(struct seq_file *m)
 {
 	seq_printf(m, "gpu_dvfs_status: 0x%x\n", LAST_RRR_VAL(gpu_dvfs_status));
+}
+
+void aee_rr_show_gpu_dvfs_power_count(struct seq_file *m)
+{
+	seq_printf(m, "gpu_dvfs_power_count: %d\n",
+		LAST_RRR_VAL(gpu_dvfs_power_count));
 }
 
 void aee_rr_show_drcc_0(struct seq_file *m)
@@ -3241,7 +3249,7 @@ void aee_rr_show_ocp_target_limit(struct seq_file *m)
 {
 	int i = 0;
 
-	for (i = 0; i < 4; i++)
+	for (i = 0; i < ARRAY_LEN_4; i++)
 		seq_printf(m, "ocp_target_limit[%d]: %d\n", i,
 				LAST_RRR_VAL(ocp_target_limit[i]));
 }
@@ -3461,6 +3469,7 @@ last_rr_show_t aee_rr_show[] = {
 	aee_rr_show_gpu_dvfs_vgpu,
 	aee_rr_show_gpu_dvfs_oppidx,
 	aee_rr_show_gpu_dvfs_status,
+	aee_rr_show_gpu_dvfs_power_count,
 	aee_rr_show_drcc_0,
 	aee_rr_show_drcc_1,
 	aee_rr_show_drcc_2,

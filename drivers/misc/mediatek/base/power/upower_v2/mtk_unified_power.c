@@ -32,6 +32,8 @@
 /* local include */
 #include "mtk_upower.h"
 
+#define EARLY_PORTING_EEM
+
 #ifndef EARLY_PORTING_EEM
 #include "mtk_eem.h"
 #endif
@@ -48,9 +50,6 @@
 #if UPOWER_ENABLE_TINYSYS_SSPM
 #include <mtk_spm_vcore_dvfs_ipi.h>
 #include <mtk_vcorefs_governor.h>
-#if defined(CONFIG_MACH_MT6768)
-#include <helio-dvfsrc-ipi.h>
-#endif
 #endif
 #endif
 
@@ -357,7 +356,7 @@ static void upower_init_rownum(void)
 
 static unsigned int eem_is_enabled(void)
 {
-#ifndef EEM_DISABLE
+#if 0
 	return mt_eem_is_enabled();
 #else
 	return 0;
@@ -451,10 +450,9 @@ static int upower_update_tbl_ref(void)
 	return ret;
 }
 
+#ifndef CONFIG_MACH_MT8168
 static void get_L_pwr_efficiency(void)
 {
-
-#ifndef DISABLE_TP
 	int i;
 	unsigned int max = 0;
 	unsigned int min = ~0U;
@@ -489,13 +487,11 @@ static void get_L_pwr_efficiency(void)
 
 	tbl->max_efficiency = max;
 	tbl->min_efficiency = min;
-#endif
 }
+#endif
 
 static void get_LL_pwr_efficiency(void)
 {
-
-#ifndef DISABLE_TP
 	int i;
 	unsigned int max = 0;
 	unsigned int min = ~0U;
@@ -536,54 +532,40 @@ static void get_LL_pwr_efficiency(void)
 
 	tbl->max_efficiency = max;
 	tbl->min_efficiency = min;
-#endif
 }
-
 
 static int upower_cal_turn_point(void)
 {
+#ifndef CONFIG_MACH_MT8168
 	int i;
-#ifndef DISABLE_TP
 	struct upower_tbl *L_tbl, *LL_tbl;
 	int tempLL;
-	int find_flag = 0;
 
 	L_tbl = &upower_tbl_ref[UPOWER_BANK_L];
 	LL_tbl = &upower_tbl_ref[UPOWER_BANK_LL];
 	/* calculate turn point */
-	for (i = UPOWER_OPP_NUM - 1; i >= 0 ; i--) {
+	for (i = 0; i < UPOWER_OPP_NUM ; i++) {
 		tempLL = LL_tbl->row[i].pwr_efficiency;
 		upower_debug("@@LL_effi[%d] = %d , L_min_effi = %d\n",
 				i, tempLL, L_tbl->min_efficiency);
-		if (tempLL <= L_tbl->min_efficiency) {
-			L_tbl->turn_point = i + 1;
-			LL_tbl->turn_point = i + 1;
-			find_flag = 1;
+		if (tempLL > L_tbl->min_efficiency) {
+			L_tbl->turn_point = i;
+			LL_tbl->turn_point = i;
 			break;
 		}
 
 	}
-	if (!find_flag) {
-		L_tbl->turn_point = UPOWER_OPP_NUM;
-		LL_tbl->turn_point = UPOWER_OPP_NUM;
-		i = UPOWER_OPP_NUM;
-	}
-#else
-	i = -1;
-#endif
 	return i;
-
+#else
+	return 0;
+#endif
 }
 
 #ifdef UPOWER_USE_QOS_IPI
 #if UPOWER_ENABLE_TINYSYS_SSPM
 void upower_send_data_ipi(phys_addr_t phy_addr, unsigned long long size)
 {
-#if defined(CONFIG_MACH_MT6771)
 	struct qos_data qos_d;
-#else
-	struct qos_ipi_data qos_d;
-#endif
 
 	qos_d.cmd = QOS_IPI_UPOWER_DATA_TRANSFER;
 	qos_d.u.upower_data.arg[0] = phy_addr;
@@ -593,11 +575,7 @@ void upower_send_data_ipi(phys_addr_t phy_addr, unsigned long long size)
 
 void upower_dump_data_ipi(void)
 {
-#if defined(CONFIG_MACH_MT6771)
 	struct qos_data qos_d;
-#else
-	struct qos_ipi_data qos_d;
-#endif
 
 	qos_d.cmd = QOS_IPI_UPOWER_DUMP_TABLE;
 	qos_ipi_to_sspm_command(&qos_d, 1);
@@ -832,7 +810,9 @@ static int __init upower_init(void)
 
 	upower_update_dyn_pwr();
 	upower_update_lkg_pwr();
+#ifndef CONFIG_MACH_MT8168
 	get_L_pwr_efficiency();
+#endif
 	get_LL_pwr_efficiency();
 	turn = upower_cal_turn_point();
 	set_sched_turn_point_cap();
