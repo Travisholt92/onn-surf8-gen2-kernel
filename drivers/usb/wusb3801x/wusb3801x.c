@@ -2077,6 +2077,7 @@ static int wusb3801_probe(struct i2c_client *client,
 		}
 	}
 
+	if (&client->dev.of_node) {
 		 data = devm_kzalloc(cdev,
 				sizeof(struct wusb3801_data), GFP_KERNEL);
 
@@ -2093,6 +2094,7 @@ static int wusb3801_probe(struct i2c_client *client,
 			dev_err(cdev, "can't parse dt\n");
 			goto err2;
 		}
+	}
 
 
 	ret = wusb3801_init_gpio(chip);

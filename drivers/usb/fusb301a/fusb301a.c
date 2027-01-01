@@ -203,10 +203,11 @@ static int fusb301_write_masked_byte(struct i2c_client *client,
 		goto out;
 	}
 	rc = i2c_smbus_read_byte_data(client, addr);
-	if (rc>=0) {
-		rc = i2c_smbus_write_byte_data(client,
-			addr, BITS_SET((u8)rc, mask, val));
+	if (IS_ERR_VALUE(rc)) {
+		goto out;
 	}
+	rc = i2c_smbus_write_byte_data(client,
+		addr, BITS_SET((u8)rc, mask, val));
 out:
 	return rc;
 }
@@ -1505,6 +1506,7 @@ static int fusb301_probe(struct i2c_client *client,
 		goto err1;
 	}
 
+	if (&client->dev.of_node) {
 		data = devm_kzalloc(cdev,
 				sizeof(struct fusb301_data), GFP_KERNEL);
 		if (!data) {
@@ -1518,6 +1520,7 @@ static int fusb301_probe(struct i2c_client *client,
 			dev_err(cdev, "can't parse dt\n");
 			goto err2;
 		}
+	}
 
 	ret = fusb301_init_gpio(chip);
 	if (ret) {
@@ -1597,7 +1600,8 @@ err3:
 	wakeup_source_trash(&chip->wlock);
 	fusb301_free_gpio(chip);
 err2:
-	devm_kfree(cdev, chip->pdata);
+	if (&client->dev.of_node)
+		devm_kfree(cdev, chip->pdata);
 err1:
 	i2c_set_clientdata(client, NULL);
 	devm_kfree(cdev, chip);
