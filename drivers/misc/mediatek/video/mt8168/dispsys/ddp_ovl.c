@@ -1375,10 +1375,10 @@ static int get_ext_num(struct disp_ddp_path_config *pConfig, int layer)
 {
 	int j;
 	int ext_num = 0;
+	struct OVL_CONFIG_STRUCT *ext_cfg;
 
-	for (j = 0; j < 3; j++) {
-		struct OVL_CONFIG_STRUCT *ext_cfg =
-					&pConfig->ovl_config[layer + j + 1];
+	for (j = 0; ((j < 3) && (layer + j + 1) < TOTAL_OVL_LAYER_NUM); j++) {
+		ext_cfg = &pConfig->ovl_config[layer + j + 1];
 
 		if (pConfig->ovl_config[layer].phy_layer ==
 			ext_cfg->ext_sel_layer &&
@@ -1528,6 +1528,10 @@ static unsigned long long sbch_calc(enum DISP_MODULE_ENUM module,
 
 	for (i = 0; i < TOTAL_OVL_LAYER_NUM; i++) {
 		struct OVL_CONFIG_STRUCT *ovl_cfg = &pConfig->ovl_config[i];
+		int enable = ovl_cfg->layer_en;
+
+		if (enable == 0)
+			continue;
 
 		/*1. limit 18:9 */
 		if (ovl_cfg->dst_h > SBCH_HEIGHT ||

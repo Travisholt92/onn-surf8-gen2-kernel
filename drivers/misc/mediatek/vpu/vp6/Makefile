@@ -17,10 +17,6 @@ ccflags-y += -I$(srctree)/drivers/misc/mediatek/include/mt-plat
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/vpu/vp6/$(MTK_PLATFORM)/
 ccflags-$(CONFIG_MTK_PSEUDO_M4U) += -I$(srctree)/drivers/misc/mediatek/pseudo_m4u/
 
-ifeq ($(CONFIG_MTK_PERF_OBSERVER),y)
-subdir-ccflags-y += -DMTK_PERF_OBSERVER
-endif
-
 ifeq ($(CONFIG_MTK_QOS_SUPPORT), y)
 ccflags-y += -I$(srctree)/drivers/devfreq/
 endif
