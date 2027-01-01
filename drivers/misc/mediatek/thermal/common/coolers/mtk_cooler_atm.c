@@ -20,7 +20,9 @@
 #include <linux/proc_fs.h>
 #include "mt-plat/mtk_thermal_monitor.h"
 #include "mach/mtk_thermal.h"
+#ifdef CONFIG_MACH_MT8168
 #include "mtk_power_throttle.h"
+#endif
 #include "mt-plat/mtk_thermal_platform.h"
 #if defined(CONFIG_MTK_CLKMGR)
 #include <mach/mtk_clkmgr.h>
@@ -33,10 +35,14 @@
 #include <mt-plat/aee.h>
 #include <linux/uidgid.h>
 #include <ap_thermal_limit.h>
-#ifndef CONFIG_MACH_MT8168
+#if (CONFIG_THERMAL_AEE_RR_REC == 1)
+#include <mtk_ram_console.h>
+#endif
 #ifdef ATM_USES_PPM
 #include "mtk_ppm_api.h"
+#include "mtk_ppm_platform.h"
 #else
+#ifndef CONFIG_MACH_MT8168
 #include "mt_cpufreq.h"
 #endif
 #endif
@@ -52,18 +58,21 @@
 #include "linux/delay.h"
 #endif
 #if defined(THERMAL_VPU_SUPPORT)
-#if defined(CONFIG_MTK_VPU_SUPPORT)
+#if defined(CONFIG_MTK_APUSYS_SUPPORT)
+#include "apu_power_table.h"
+#else
 #include "vpu_dvfs.h"
+#endif
+#endif
+#if defined(THERMAL_MDLA_SUPPORT)
+#if defined(CONFIG_MTK_APUSYS_SUPPORT)
+#include "apu_power_table.h"
+#else
+#include "mdla_dvfs.h"
 #endif
 #endif
 #if defined(CATM_TPCB_EXTEND)
 #include <mt-plat/mtk_devinfo.h>
-#endif
-
-#if defined(CONFIG_AMZN_METRICS_LOG) || defined(CONFIG_AMZN_MINERVA_METRICS_LOG)
-#include <linux/amzn_metricslog.h>
-#define TSCPU_METRICS_STR_LEN 320
-#define PREFIX "thermaltscpu:def"
 #endif
 
 /*****************************************************************************
@@ -92,10 +101,16 @@ unsigned int adaptive_gpu_power_limit = 0x7FFFFFFF;
 #if defined(THERMAL_VPU_SUPPORT)
 unsigned int adaptive_vpu_power_limit = 0x7FFFFFFF;
 #endif
+#if defined(THERMAL_MDLA_SUPPORT)
+unsigned int adaptive_mdla_power_limit = 0x7FFFFFFF;
+#endif
 static unsigned int prv_adp_cpu_pwr_lim;
 static unsigned int prv_adp_gpu_pwr_lim;
 #if defined(THERMAL_VPU_SUPPORT)
 static unsigned int prv_adp_vpu_pwr_lim;
+#endif
+#if defined(THERMAL_MDLA_SUPPORT)
+static unsigned int prv_adp_mdla_pwr_lim;
 #endif
 unsigned int gv_cpu_power_limit = 0x7FFFFFFF;
 unsigned int gv_gpu_power_limit = 0x7FFFFFFF;
@@ -118,6 +133,10 @@ static int FIRST_STEP_TOTAL_POWER_BUDGET = 1750;
 static int MINIMUM_VPU_POWER = 300;
 static int MAXIMUM_VPU_POWER = 1000;
 #endif
+#if defined(THERMAL_MDLA_SUPPORT)
+static int MINIMUM_MDLA_POWER = 300;
+static int MAXIMUM_MDLA_POWER = 1000;
+#endif
 
 /* 1. MINIMUM_BUDGET_CHANGE = 0 ==> thermal equilibrium
  * maybe at higher than TARGET_TJ_HIGH
@@ -125,7 +144,7 @@ static int MAXIMUM_VPU_POWER = 1000;
 /* 2. Set MINIMUM_BUDGET_CHANGE > 0 if to keep Tj at TARGET_TJ */
 static int MINIMUM_BUDGET_CHANGE = 50;
 static int g_total_power;
-#if defined(THERMAL_VPU_SUPPORT)
+#if defined(THERMAL_VPU_SUPPORT) || defined(THERMAL_MDLA_SUPPORT)
 static int g_delta_power;
 #endif
 #endif
@@ -135,20 +154,12 @@ static struct thermal_cooling_device
 	*cl_dev_adp_cpu[MAX_CPT_ADAPTIVE_COOLERS] = { NULL };
 static unsigned int cl_dev_adp_cpu_state[MAX_CPT_ADAPTIVE_COOLERS] = { 0 };
 #if defined(CLATM_SET_INIT_CFG)
-#if defined(CONFIG_CLATM_CHOOSE_HIGHER_TARGET_TJ)
-int TARGET_TJS[MAX_CPT_ADAPTIVE_COOLERS] = { 50000, 50000, 50000 };
-#else
 int TARGET_TJS[MAX_CPT_ADAPTIVE_COOLERS] = {
 			CLATM_INIT_CFG_0_TARGET_TJ,
 			CLATM_INIT_CFG_1_TARGET_TJ,
 			CLATM_INIT_CFG_2_TARGET_TJ };
-#endif
-#else
-#if defined(CONFIG_CLATM_CHOOSE_HIGHER_TARGET_TJ)
-int TARGET_TJS[MAX_CPT_ADAPTIVE_COOLERS] = { 55000, 0 };
 #else
 int TARGET_TJS[MAX_CPT_ADAPTIVE_COOLERS] = { 85000, 0 };
-#endif
 #endif
 
 static unsigned int cl_dev_adp_cpu_state_active;
@@ -174,9 +185,9 @@ static int PACKAGE_THETA_JA_FALLS[MAX_CPT_ADAPTIVE_COOLERS] = {
 					CLATM_INIT_CFG_2_THETA_FALL };
 
 static int MINIMUM_BUDGET_CHANGES[MAX_CPT_ADAPTIVE_COOLERS] = {
-	CLATM_INIT_CFG_0_MIN_BUDGET_CHG,
-	CLATM_INIT_CFG_1_MIN_BUDGET_CHG,
-	CLATM_INIT_CFG_2_MIN_BUDGET_CHG };
+					CLATM_INIT_CFG_0_MIN_BUDGET_CHG,
+					CLATM_INIT_CFG_1_MIN_BUDGET_CHG,
+					CLATM_INIT_CFG_2_MIN_BUDGET_CHG };
 
 static int MINIMUM_CPU_POWERS[MAX_CPT_ADAPTIVE_COOLERS] = {
 					CLATM_INIT_CFG_0_MIN_CPU_PWR,
@@ -208,6 +219,29 @@ static int MINIMUM_CPU_POWERS[MAX_CPT_ADAPTIVE_COOLERS] = { 1200, 0 };
 static int MAXIMUM_CPU_POWERS[MAX_CPT_ADAPTIVE_COOLERS] = { 4400, 0 };
 static int MINIMUM_GPU_POWERS[MAX_CPT_ADAPTIVE_COOLERS] = { 350, 0 };
 static int MAXIMUM_GPU_POWERS[MAX_CPT_ADAPTIVE_COOLERS] = { 960, 0 };
+#endif
+static int is_max_gpu_power_specified[MAX_CPT_ADAPTIVE_COOLERS] = { 0, 0 };
+
+#ifndef CLATM_USE_MIN_CPU_OPP
+#define CLATM_USE_MIN_CPU_OPP			(0)
+#endif
+
+#if CLATM_USE_MIN_CPU_OPP
+struct atm_cpu_min_opp {
+	/* mode is
+	 * 0: Didn't initialize or Some errors occurred
+	 * 1: Use a min CPU power budget to guarantee minimum performance
+	 * 2: Use a set of CPU OPPs to gurantee minimum performance
+	 */
+	int mode[MAX_CPT_ADAPTIVE_COOLERS];
+	/* To keep original min CPU power budgets */
+	int min_CPU_power[MAX_CPT_ADAPTIVE_COOLERS];
+	/* To keep min CPU power budgets calculated from a set of CPU OPP */
+	int min_CPU_power_from_opp[MAX_CPT_ADAPTIVE_COOLERS];
+	struct ppm_cluster_status
+		cpu_opp_set[MAX_CPT_ADAPTIVE_COOLERS][NR_PPM_CLUSTERS];
+};
+static struct atm_cpu_min_opp g_c_min_opp;
 #endif
 
 #if defined(CLATM_SET_INIT_CFG)
@@ -330,7 +364,7 @@ static int CATMP_STEADY_TTJ_DELTA = 10000;
 
 #define TS_MS_TO_NS(x) (x * 1000 * 1000)
 #if KRTATM_TIMER == KRTATM_HR
-	static struct hrtimer atm_hrtimer;
+static struct hrtimer atm_hrtimer;
 static unsigned long atm_hrtimer_polling_delay =
 				TS_MS_TO_NS(CLATM_INIT_HRTIMER_POLLING_DELAY);
 
@@ -349,7 +383,7 @@ static unsigned long atm_hrtimer_polling_delay =
 	static int polling_trip_temp0 = 75000;
 	static int polling_trip_temp1 = 65000;
 	static int polling_trip_temp2 = 40000;
-	static int polling_factor0 = 2;
+	static int polling_factor0 = 10;
 	static int polling_factor1 = 2;
 	static int polling_factor2 = 4;
 #endif
@@ -357,6 +391,8 @@ static int atm_curr_maxtj;
 static int atm_prev_maxtj;
 static int krtatm_curr_maxtj;
 static int krtatm_prev_maxtj;
+static u64 atm_curr_maxtj_time;
+static u64 atm_prev_maxtj_time;
 static struct task_struct *krtatm_thread_handle;
 #endif
 
@@ -386,6 +422,10 @@ s64 gpu_pwr_lmt_latest_delay;
 unsigned int gpu_pwr_lmt_cnt = 1;
 #endif
 
+
+#if defined(THERMAL_APU_UNLIMIT)
+static unsigned long total_apu_polling_time;
+#endif
 /*=============================================================
  *Local function prototype
  *=============================================================
@@ -410,6 +450,15 @@ mt_cpufreq_thermal_protect(unsigned int limited_power)
 }
 #endif
 #endif
+
+int __attribute__((weak))
+mtk_eara_thermal_pb_handle(int total_pwr_budget,
+			   int max_cpu_power, int max_gpu_power,
+			   int max_vpu_power,  int max_mdla_power)
+{
+	pr_notice("E_WF: %s doesn't exist\n", __func__);
+	return 0;
+}
 
 bool __attribute__((weak))
 mtk_get_gpu_loading(unsigned int *pLoading)
@@ -514,6 +563,9 @@ static DEFINE_MUTEX(atm_cpu_lmt_mutex);
 static DEFINE_MUTEX(atm_gpu_lmt_mutex);
 #if defined(THERMAL_VPU_SUPPORT)
 static DEFINE_MUTEX(atm_vpu_lmt_mutex);
+#endif
+#if defined(THERMAL_MDLA_SUPPORT)
+static DEFINE_MUTEX(atm_mdla_lmt_mutex);
 #endif
 
 static int atm_update_atm_param_to_sspm(void)
@@ -785,8 +837,9 @@ static void set_adaptive_cpu_power_limit(unsigned int limit)
 		print_cunt++;
 		if (print_cunt == 5) {
 			tscpu_warn(
-				"%s %d T=%d, %d T=%d, %d T=%d, %d T=%d, %d T=%d\n",
+				"%s (0x%x) %d T=%d, %d T=%d, %d T=%d, %d T=%d, %d T=%d\n",
 				__func__,
+				tscpu_get_temperature_range(),
 				adaptive_limit[4][0], adaptive_limit[4][1],
 				adaptive_limit[3][0], adaptive_limit[3][1],
 				adaptive_limit[2][0], adaptive_limit[2][1],
@@ -921,6 +974,43 @@ static void set_adaptive_vpu_power_limit(unsigned int limit)
 }
 #endif
 
+#if defined(THERMAL_MDLA_SUPPORT)
+static void set_adaptive_mdla_power_limit(unsigned int limit)
+{
+#ifdef CONFIG_MTK_TINYSYS_SSPM_SUPPORT
+#if THERMAL_ENABLE_TINYSYS_SSPM && CPT_ADAPTIVE_AP_COOLER &&	\
+	PRECISE_HYBRID_POWER_BUDGET && CONTINUOUS_TM
+		mutex_lock(&atm_mdla_lmt_mutex);
+#endif
+#endif
+
+	prv_adp_mdla_pwr_lim = adaptive_mdla_power_limit;
+	adaptive_mdla_power_limit = (limit != 0) ? limit : 0x7FFFFFFF;
+#ifdef CONFIG_MTK_TINYSYS_SSPM_SUPPORT
+#if THERMAL_ENABLE_TINYSYS_SSPM && CPT_ADAPTIVE_AP_COOLER &&	\
+	PRECISE_HYBRID_POWER_BUDGET && CONTINUOUS_TM
+	if (atm_sspm_enabled)
+		adaptive_mdla_power_limit = 0x7FFFFFFF;
+#endif
+#endif
+
+	if (prv_adp_mdla_pwr_lim != adaptive_mdla_power_limit) {
+		tscpu_dprintk("%s %d\n", __func__,
+		     (adaptive_mdla_power_limit != 0x7FFFFFFF) ?
+						adaptive_mdla_power_limit : 0);
+		apthermolmt_set_mdla_power_limit(&ap_atm,
+			adaptive_mdla_power_limit);
+	}
+
+#ifdef CONFIG_MTK_TINYSYS_SSPM_SUPPORT
+#if THERMAL_ENABLE_TINYSYS_SSPM && CPT_ADAPTIVE_AP_COOLER &&	\
+	PRECISE_HYBRID_POWER_BUDGET && CONTINUOUS_TM
+	mutex_unlock(&atm_mdla_lmt_mutex);
+#endif
+#endif
+}
+#endif
+
 #if CPT_ADAPTIVE_AP_COOLER
 int is_cpu_power_unlimit(void)
 {
@@ -963,6 +1053,36 @@ int tscpu_get_min_gpu_pwr(void)
 	return MINIMUM_GPU_POWER;
 }
 EXPORT_SYMBOL(tscpu_get_min_gpu_pwr);
+
+#if defined(THERMAL_VPU_SUPPORT)
+int tscpu_get_min_vpu_pwr(void)
+{
+#if defined(THERMAL_APU_UNLIMIT)
+	if (cl_get_apu_status() == 1)
+		return MAXIMUM_VPU_POWER;
+	else
+		return MINIMUM_VPU_POWER;
+#else
+	return MINIMUM_VPU_POWER;
+#endif
+}
+EXPORT_SYMBOL(tscpu_get_min_vpu_pwr);
+#endif
+
+#if defined(THERMAL_MDLA_SUPPORT)
+int tscpu_get_min_mdla_pwr(void)
+{
+#if defined(THERMAL_APU_UNLIMIT)
+	if (cl_get_apu_status() == 1)
+		return MAXIMUM_MDLA_POWER;
+	else
+		return MINIMUM_MDLA_POWER;
+#else
+	return MINIMUM_MDLA_POWER;
+#endif
+}
+EXPORT_SYMBOL(tscpu_get_min_mdla_pwr);
+#endif
 
 #if CONTINUOUS_TM
 /**
@@ -1008,7 +1128,7 @@ static int _get_current_gpu_power(void)
 {
 	unsigned int cur_gpu_freq = mt_gpufreq_get_cur_freq();
 	unsigned int cur_gpu_power = 0;
-	int i = 0;
+	int i = gpu_max_opp;
 
 	if (mtk_gpu_power != NULL) {
 		for (; i < Num_of_GPU_OPP; i++)
@@ -1061,7 +1181,7 @@ static int adjust_gpu_power(int power)
 	gpu_power_history_idx = (gpu_power_history_idx + 1) % gpu_power_sma_len;
 	sma_power = total / gpu_power_sma_len;
 
-	for (i = 0; i < Num_of_GPU_OPP; i++) {
+	for (i = gpu_max_opp; i < Num_of_GPU_OPP; i++) {
 		if (mtk_gpu_power[i].gpufreq_power <= sma_power)
 			break;
 	}
@@ -1077,6 +1197,50 @@ static int adjust_gpu_power(int power)
 #endif
 #endif
 
+/*
+ *Pass ATM total power budget to EARA for C/G/... allocation
+ *ATM follow up if ERAR bypass
+ */
+static int EARA_handled(int total_power)
+{
+#if defined(EARA_THERMAL_SUPPORT)
+	int ret = 0;
+	int total_power_eara;
+
+#if defined(CATM_TPCB_EXTEND)
+	if (!g_turbo_bin)
+		return 0;
+#endif
+#if defined(THERMAL_APU_UNLIMIT)
+	if (cl_get_apu_status() == 1) {/*APU hint*/
+		total_power = 0;/*let EARA unlimit VPU/MDLA freq*/
+	}
+#endif
+
+#if defined(THERMAL_VPU_SUPPORT) && defined(THERMAL_MDLA_SUPPORT)
+	if (total_power == 0)
+		total_power_eara = 0;
+	else if (is_cpu_power_unlimit())
+		total_power_eara = total_power +
+			MAXIMUM_VPU_POWER + MAXIMUM_MDLA_POWER;
+	else
+		total_power_eara = total_power +
+			MINIMUM_VPU_POWER + MINIMUM_MDLA_POWER;
+	ret = mtk_eara_thermal_pb_handle(total_power_eara,
+		MAXIMUM_CPU_POWER, MAXIMUM_GPU_POWER,
+		MAXIMUM_VPU_POWER, MAXIMUM_MDLA_POWER);
+#else
+	total_power_eara = total_power;
+	ret = mtk_eara_thermal_pb_handle(total_power_eara,
+		MAXIMUM_CPU_POWER, MAXIMUM_GPU_POWER, -1, -1);
+#endif
+		return ret;
+
+#else
+		return 0;
+#endif
+}
+
 static int P_adaptive(int total_power, unsigned int gpu_loading)
 {
 	/*
@@ -1090,6 +1254,9 @@ static int P_adaptive(int total_power, unsigned int gpu_loading)
 #if defined(THERMAL_VPU_SUPPORT)
 	static int vpu_power, last_vpu_power;
 #endif
+#if defined(THERMAL_MDLA_SUPPORT)
+	static int mdla_power, last_mdla_power;
+#endif
 #if defined(DDR_STRESS_WORKAROUND)
 	static int opp0_cool;
 #endif
@@ -1099,12 +1266,18 @@ static int P_adaptive(int total_power, unsigned int gpu_loading)
 #if defined(THERMAL_VPU_SUPPORT)
 	last_vpu_power = vpu_power;
 #endif
+#if defined(THERMAL_MDLA_SUPPORT)
+	last_mdla_power = mdla_power;
+#endif
 	g_total_power = total_power;
 
-	if (total_power == 0) {
+	if (EARA_handled(total_power) || (total_power == 0)) {
 		cpu_power = gpu_power = 0;
 #if defined(THERMAL_VPU_SUPPORT)
 		vpu_power = 0;
+#endif
+#if defined(THERMAL_MDLA_SUPPORT)
+		mdla_power = 0;
 #endif
 
 #if THERMAL_HEADROOM
@@ -1121,8 +1294,11 @@ static int P_adaptive(int total_power, unsigned int gpu_loading)
 #if defined(THERMAL_VPU_SUPPORT)
 		set_adaptive_vpu_power_limit(0);
 #endif
+#if defined(THERMAL_MDLA_SUPPORT)
+		set_adaptive_mdla_power_limit(0);
+#endif
 #if (CONFIG_THERMAL_AEE_RR_REC == 1)
-			aee_rr_rec_thermal_ATM_status(ATM_DONE);
+		aee_rr_rec_thermal_ATM_status(ATM_DONE);
 #endif
 		return 0;
 	}
@@ -1145,7 +1321,7 @@ static int P_adaptive(int total_power, unsigned int gpu_loading)
 							(max_gpu_power+1) : -1;
 
 			/* int highest_possible_gpu_power_idx = 0; */
-			int i = 0;
+			int i = gpu_max_opp;
 
 			unsigned int cur_gpu_freq = mt_gpufreq_get_cur_freq();
 			/* int cur_idx = 0; */
@@ -1159,10 +1335,10 @@ static int P_adaptive(int total_power, unsigned int gpu_loading)
 				if ((mtk_gpu_power[i].gpufreq_power <=
 					max_allowed_gpu_power) &&
 					(-1 == highest_possible_gpu_power)) {
-				/* choose OPP with power "<=" limit */
+					/* choose OPP with power "<=" limit */
 					highest_possible_gpu_power =
 					mtk_gpu_power[i].gpufreq_power + 1;
-				/* highest_possible_gpu_power_idx = i; */
+					/* highest_possible_gpu_power_idx = i;*/
 				}
 
 				if (mtk_gpu_power[i].gpufreq_khz ==
@@ -1236,12 +1412,24 @@ static int P_adaptive(int total_power, unsigned int gpu_loading)
 #endif
 #endif
 
+#if defined(THERMAL_VPU_SUPPORT) && defined(THERMAL_MDLA_SUPPORT)
+	g_delta_power = g_delta_power / 2;
+#endif
+
 #if defined(THERMAL_VPU_SUPPORT)
 	if (total_power <= MINIMUM_TOTAL_POWER)
 		vpu_power = MAX(last_vpu_power + g_delta_power,
-						MINIMUM_VPU_POWER);
+			MINIMUM_VPU_POWER);
 	else
 		vpu_power = MAXIMUM_VPU_POWER;
+#endif
+
+#if defined(THERMAL_MDLA_SUPPORT)
+	if (total_power <= MINIMUM_TOTAL_POWER)
+		mdla_power = MAX(last_mdla_power + g_delta_power,
+			MINIMUM_MDLA_POWER);
+	else
+		mdla_power = MAXIMUM_MDLA_POWER;
 #endif
 
 #if 0
@@ -1260,23 +1448,61 @@ static int P_adaptive(int total_power, unsigned int gpu_loading)
 
 	if ((gpu_power != last_gpu_power) && (mtk_gpu_power != NULL)) {
 		/* Work-around for unsync GPU power table problem 1. */
-		if (gpu_power > mtk_gpu_power[0].gpufreq_power)
+		if (gpu_power >= mtk_gpu_power[gpu_max_opp].gpufreq_power)
 			set_adaptive_gpu_power_limit(0);
 		else
 			set_adaptive_gpu_power_limit(gpu_power);
 	}
 
+	tscpu_dprintk("%s cpu %d, gpu %d\n", __func__, cpu_power, gpu_power);
+
 #if defined(THERMAL_VPU_SUPPORT)
+	/*APU hint*/
+#if defined(THERMAL_APU_UNLIMIT)
+	if (cl_get_apu_status() == 1) {
+		set_adaptive_vpu_power_limit(0);
+	} else {
+		if (vpu_power != last_vpu_power) {
+			if (vpu_power >= MAXIMUM_VPU_POWER)
+				set_adaptive_vpu_power_limit(0);
+			else
+				set_adaptive_vpu_power_limit(vpu_power);
+		}
+	}
+#else
 	if (vpu_power != last_vpu_power) {
 		if (vpu_power >= MAXIMUM_VPU_POWER)
 			set_adaptive_vpu_power_limit(0);
 		else
 			set_adaptive_vpu_power_limit(vpu_power);
 	}
-	tscpu_dprintk("%s cpu %d, gpu %d, vpu %d\n",
-		__func__, cpu_power, gpu_power, vpu_power);
+#endif
+	tscpu_dprintk("%s vpu %d\n",
+		__func__, vpu_power);
+#endif
+#if defined(THERMAL_MDLA_SUPPORT)
+	/*APU hint*/
+#if defined(THERMAL_APU_UNLIMIT)
+	if (cl_get_apu_status() == 1) {
+		set_adaptive_mdla_power_limit(0);
+	} else {
+		if (mdla_power != last_mdla_power) {
+			if (mdla_power >= MAXIMUM_MDLA_POWER)
+				set_adaptive_mdla_power_limit(0);
+			else
+				set_adaptive_mdla_power_limit(mdla_power);
+		}
+	}
 #else
-	tscpu_dprintk("%s cpu %d, gpu %d\n", __func__, cpu_power, gpu_power);
+	if (mdla_power != last_mdla_power) {
+		if (mdla_power >= MAXIMUM_MDLA_POWER)
+			set_adaptive_mdla_power_limit(0);
+		else
+			set_adaptive_mdla_power_limit(mdla_power);
+	}
+#endif
+	tscpu_dprintk("%s mdla %d\n",
+		__func__, mdla_power);
 #endif
 
 #if (CONFIG_THERMAL_AEE_RR_REC == 1)
@@ -1398,13 +1624,13 @@ static int phpb_calc_total(int prev_total_power, long curr_temp, long prev_temp)
 	 * calculated based on current opp
 	 */
 	int delta_power, total_power, curr_power;
-#if 0
+#if 0 /* Just use previous total power to avoid conflict with fpsgo */
 	int tt = TARGET_TJ - curr_temp;
 	int tp = prev_temp - curr_temp;
 #endif
 
 	delta_power = phpb_calc_delta(curr_temp, prev_temp);
-#if defined(THERMAL_VPU_SUPPORT)
+#if defined(THERMAL_VPU_SUPPORT) || defined(THERMAL_MDLA_SUPPORT)
 	g_delta_power = delta_power;
 #endif
 	if (delta_power == 0)
@@ -1495,6 +1721,10 @@ static int _adaptive_power_ppb
 			triggered = 0;
 			tscpu_dprintk("%s Tp %ld, Tc %ld, Pt %d\n", __func__,
 					prev_temp, curr_temp, total_power);
+
+			if (curr_temp > current_ETJ)
+				tscpu_printk("exit but Tc(%ld) > cetj(%d)\n",
+					curr_temp, current_ETJ);
 
 			return P_adaptive(0, 0);
 #if THERMAL_HEADROOM
@@ -1773,12 +2003,11 @@ static int decide_ttj(void)
 {
 	int i = 0;
 	int active_cooler_id = -1;
-#if defined(CONFIG_CLATM_CHOOSE_HIGHER_TARGET_TJ)
-	int ret = 50000;	/* lowest allowable TJ */
-#else
-	int ret = 117000;       /* highest allowable TJ */
-#endif
+	int ret = 117000;	/* highest allowable TJ */
 	int temp_cl_dev_adp_cpu_state_active = 0;
+	int cur_min_gpu_pwr = (int)mt_gpufreq_get_min_power() + 1;
+	int cur_max_gpu_pwr = (int)mt_gpufreq_get_max_power() + 1;
+
 #ifdef CONFIG_MTK_TINYSYS_SSPM_SUPPORT
 #if THERMAL_ENABLE_TINYSYS_SSPM && CPT_ADAPTIVE_AP_COOLER &&	\
 	PRECISE_HYBRID_POWER_BUDGET && CONTINUOUS_TM
@@ -1790,11 +2019,7 @@ static int decide_ttj(void)
 
 	for (; i < MAX_CPT_ADAPTIVE_COOLERS; i++) {
 		if (cl_dev_adp_cpu_state[i]) {
-#if defined(CONFIG_CLATM_CHOOSE_HIGHER_TARGET_TJ)
-			ret = MAX(ret, TARGET_TJS[i]);
-#else
 			ret = MIN(ret, TARGET_TJS[i]);
-#endif
 			temp_cl_dev_adp_cpu_state_active = 1;
 
 			if (ret == TARGET_TJS[i])
@@ -1805,17 +2030,13 @@ static int decide_ttj(void)
 	TARGET_TJ = ret;
 #if CONTINUOUS_TM
 	if (ctm_on) {
-#ifdef CONFIG_COOLER_ADAPTIVE_BTS
-		int curr_tpcb = mtk_thermal_get_temp(MTK_THERMAL_SENSOR_BTS0);
-#else
 		int curr_tpcb = mtk_thermal_get_temp(MTK_THERMAL_SENSOR_AP);
-#endif
 
 		if (ctm_on == 1) {
 			TARGET_TJ = MIN(MAX_TARGET_TJ,
 					MAX(STEADY_TARGET_TJ,
-						(COEF_AE - COEF_BE * curr_tpcb
-								/ 1000)));
+						(COEF_AE - COEF_BE * (curr_tpcb
+								/ 1000))));
 
 		} else if (ctm_on == 2) {
 			/* +++ cATM+ +++ */
@@ -1825,8 +2046,8 @@ static int decide_ttj(void)
 
 		current_ETJ = MIN(MAX_EXIT_TJ,
 				MAX(STEADY_EXIT_TJ,
-					(COEF_AX - COEF_BX * curr_tpcb
-								/ 1000)));
+					(COEF_AX - COEF_BX * (curr_tpcb
+								/ 1000))));
 
 		/* tscpu_printk("cttj %d cetj %d tpcb %d\n",
 		 *			TARGET_TJ, current_ETJ, curr_tpcb);
@@ -1866,6 +2087,10 @@ static int decide_ttj(void)
 		}
 #else
 		MINIMUM_GPU_POWER = MINIMUM_GPU_POWERS[active_cooler_id];
+		if (!is_max_gpu_power_specified[active_cooler_id])
+			MAXIMUM_GPU_POWERS[active_cooler_id] = cur_max_gpu_pwr;
+		else if (MAXIMUM_GPU_POWERS[active_cooler_id] < cur_min_gpu_pwr)
+			MAXIMUM_GPU_POWERS[active_cooler_id] = cur_min_gpu_pwr;
 		MAXIMUM_GPU_POWER = MAXIMUM_GPU_POWERS[active_cooler_id];
 #endif
 		MINIMUM_TOTAL_POWER = MINIMUM_CPU_POWER + MINIMUM_GPU_POWER;
@@ -1881,6 +2106,10 @@ static int decide_ttj(void)
 		MINIMUM_CPU_POWER = MINIMUM_CPU_POWERS[0];
 		MAXIMUM_CPU_POWER = MAXIMUM_CPU_POWERS[0];
 		MINIMUM_GPU_POWER = MINIMUM_GPU_POWERS[0];
+		if (!is_max_gpu_power_specified[0])
+			MAXIMUM_GPU_POWERS[0] = cur_max_gpu_pwr;
+		else if (MAXIMUM_GPU_POWERS[0] < cur_min_gpu_pwr)
+			MAXIMUM_GPU_POWERS[0] = cur_min_gpu_pwr;
 		MAXIMUM_GPU_POWER = MAXIMUM_GPU_POWERS[0];
 	}
 
@@ -1947,16 +2176,8 @@ static int adp_cpu_get_max_state
 static int adp_cpu_get_cur_state
 (struct thermal_cooling_device *cdev, unsigned long *state)
 {
-	int adp_cooler_id = cdev->type[strlen(cdev->type) - 1] - '0';
-
 	/* tscpu_dprintk("adp_cpu_get_cur_state\n"); */
-	if (adp_cooler_id >= MAX_CPT_ADAPTIVE_COOLERS
-		|| adp_cooler_id < 0) {
-		pr_err("%s: adaptive cooler index ERROR.\n", __func__);
-		return -EINVAL;
-	}
-
-	*state = cl_dev_adp_cpu_state[adp_cooler_id];
+	*state = cl_dev_adp_cpu_state[(cdev->type[13] - '0')];
 	/* *state = cl_dev_adp_cpu_state; */
 	return 0;
 }
@@ -1965,35 +2186,9 @@ static int adp_cpu_set_cur_state
 (struct thermal_cooling_device *cdev, unsigned long state)
 {
 	int ttj = 117000;
-	int adp_cooler_id = cdev->type[strlen(cdev->type) - 1] - '0';
-#if defined(CONFIG_AMZN_METRICS_LOG) || defined(CONFIG_AMZN_MINERVA_METRICS_LOG)
-	char buf[TSCPU_METRICS_STR_LEN];
+	unsigned int prev_active_state = cl_dev_adp_cpu_state_active;
 
-	if (adp_cooler_id >= MAX_CPT_ADAPTIVE_COOLERS
-		|| adp_cooler_id < 0) {
-		pr_err("%s: adaptive cooler index ERROR.\n", __func__);
-		return -EINVAL;
-	}
-#endif
-
-#ifdef CONFIG_AMZN_MINERVA_METRICS_LOG
-	if (cl_dev_adp_cpu_state[adp_cooler_id] != state) {
-		minerva_metrics_log(buf, TSCPU_METRICS_STR_LEN,
-			"%s:%s:100:%s,cooler_name=cpumonitor_%s_cooler;SY,"
-			"target_state=%ld;IN:us-east-1",
-			METRICS_THERMAL_GROUP_ID, METRICS_THERMAL_COOLER_SCHEMA_ID,
-			PREDEFINED_ESSENTIAL_KEY, cdev->type, state);
-	}
-#elif defined(CONFIG_AMZN_METRICS_LOG)
-	if (cl_dev_adp_cpu_state[adp_cooler_id] != state) {
-		snprintf(buf, TSCPU_METRICS_STR_LEN,
-			"%s:cpumonitor_%s_cooler_state=%ld;CT;1:NR",
-			PREFIX, cdev->type, state);
-		log_to_metrics(ANDROID_LOG_INFO, "ThermalEvent", buf);
-	}
-#endif
-
-	cl_dev_adp_cpu_state[adp_cooler_id] = state;
+	cl_dev_adp_cpu_state[(cdev->type[13] - '0')] = state;
 
 	/* TODO: no exit point can be obtained in mtk_ts_cpu.c */
 	ttj = decide_ttj();
@@ -2001,6 +2196,13 @@ static int adp_cpu_set_cur_state
 	/* tscpu_dprintk("adp_cpu_set_cur_state[%d] =%d, ttj=%d\n",
 	 *				(cdev->type[13] - '0'), state, ttj);
 	 */
+
+	if (prev_active_state && !cl_dev_adp_cpu_state_active
+		&& tscpu_g_curr_temp > current_ETJ)
+		tscpu_printk("[Warning] active 1 -> 0 but Tc(%d) > cetj(%d)\n",
+			tscpu_g_curr_temp, current_ETJ);
+
+
 #ifdef CONFIG_MTK_TINYSYS_SSPM_SUPPORT
 #if THERMAL_ENABLE_TINYSYS_SSPM && CPT_ADAPTIVE_AP_COOLER &&	\
 	PRECISE_HYBRID_POWER_BUDGET && CONTINUOUS_TM
@@ -2010,7 +2212,7 @@ static int adp_cpu_set_cur_state
 #endif
 
 #ifndef FAST_RESPONSE_ATM
-	if (active_adp_cooler == adp_cooler_id) {
+	if (active_adp_cooler == (int)(cdev->type[13] - '0')) {
 		/* = (NULL == mtk_thermal_get_gpu_loading_fp) ?
 		 *			0 : mtk_thermal_get_gpu_loading_fp();
 		 */
@@ -2067,6 +2269,15 @@ static int tscpu_read_atm_setting(struct seq_file *m, void *v)
 		seq_printf(m, " M gpu = %d\n", MAXIMUM_GPU_POWERS[i]);
 	}
 
+#if defined(THERMAL_VPU_SUPPORT)
+	seq_printf(m, " m vpu = %d\n", MINIMUM_VPU_POWER);
+	seq_printf(m, " M vpu = %d\n", MAXIMUM_VPU_POWER);
+#endif
+#if defined(THERMAL_MDLA_SUPPORT)
+	seq_printf(m, " m mdla = %d\n", MINIMUM_MDLA_POWER);
+	seq_printf(m, " M mdla = %d\n", MAXIMUM_MDLA_POWER);
+#endif
+
 	return 0;
 }
 
@@ -2083,8 +2294,22 @@ static ssize_t tscpu_write_atm_setting
 		i_min_gpu_pwr = -1, i_max_gpu_pwr = -1;
 
 #if defined(THERMAL_VPU_SUPPORT)
+#ifdef CONFIG_MTK_APUSYS_SUPPORT
+	MINIMUM_VPU_POWER = vpu_power_table[APU_OPP_NUM - 1].power;
+	MAXIMUM_VPU_POWER = vpu_power_table[APU_OPP_0].power;
+#else
 	MINIMUM_VPU_POWER = vpu_power_table[VPU_OPP_NUM - 1].power;
 	MAXIMUM_VPU_POWER = vpu_power_table[VPU_OPP_0].power;
+#endif
+#endif
+#if defined(THERMAL_MDLA_SUPPORT)
+#ifdef CONFIG_MTK_APUSYS_SUPPORT
+	MINIMUM_MDLA_POWER = mdla_power_table[APU_OPP_NUM - 1].power;
+	MAXIMUM_MDLA_POWER = mdla_power_table[APU_OPP_0].power;
+#else
+	MINIMUM_MDLA_POWER = mdla_power_table[MDLA_OPP_NUM - 1].power;
+	MAXIMUM_MDLA_POWER = mdla_power_table[MDLA_OPP_0].power;
+#endif
 #endif
 
 	len = (count < (sizeof(desc) - 1)) ? count : (sizeof(desc) - 1);
@@ -2208,12 +2433,13 @@ static ssize_t tscpu_write_atm_setting
 
 				MAXIMUM_GPU_POWERS[i_id] =
 					MAX(i_max_gpu_pwr, min_gpuopp_power);
-
-			} else if (i_max_gpu_pwr == 0)
+				is_max_gpu_power_specified[i_id] = 1;
+			} else if (i_max_gpu_pwr == 0) {
+				/* choose OPP with power "<=" limit */
 				MAXIMUM_GPU_POWERS[i_id] =
 					(int) mt_gpufreq_get_max_power() + 1;
-				/* choose OPP with power "<=" limit */
-			else {
+				is_max_gpu_power_specified[i_id] = 0;
+			} else {
 				#ifdef CONFIG_MTK_AEE_FEATURE
 				aee_kernel_warning_api(__FILE__, __LINE__,
 						DB_OPT_DEFAULT,
@@ -2232,7 +2458,7 @@ static ssize_t tscpu_write_atm_setting
 						MINIMUM_GPU_POWERS[i_id];
 
 			tscpu_printk(
-				"tscpu_write_dtm_setting applied %d %d %d %d %d %d %d %d %d\n",
+				"tscpu_write_atm_setting applied %d %d %d %d %d %d %d %d %d\n",
 					i_id,
 					FIRST_STEP_TOTAL_POWER_BUDGETS[i_id],
 					PACKAGE_THETA_JA_RISES[i_id],
@@ -2253,7 +2479,7 @@ static ssize_t tscpu_write_atm_setting
 
 		return count;
 	}
-	tscpu_dprintk("tscpu_write_dtm_setting bad argument\n");
+	tscpu_dprintk("tscpu_write_atm_setting bad argument\n");
 	return -EINVAL;
 }
 
@@ -2321,8 +2547,9 @@ static int tscpu_read_atm(struct seq_file *m, void *v)
 	seq_printf(m, "tp_ratio_low_rise = %d\n", tp_ratio_low_rise);
 	seq_printf(m, "tp_ratio_low_fall = %d\n", tp_ratio_low_fall);
 
+#ifdef CONFIG_MACH_MT8168
 	dump_power_table();
-
+#endif
 	return 0;
 }
 
@@ -2784,6 +3011,10 @@ static ssize_t atm_sspm_write
 			atm_sspm_enabled = 0;
 		} else if (t_enabled == 1) {
 			int ret = 0;
+			int cur_min_gpu_pwr =
+				(int)mt_gpufreq_get_min_power() + 1;
+			int cur_max_gpu_pwr =
+				(int)mt_gpufreq_get_max_power() + 1;
 
 			/* Fix the problem that mMc mMg not updated
 			 * when trip point is not reached.
@@ -2791,6 +3022,10 @@ static ssize_t atm_sspm_write
 			MINIMUM_CPU_POWER = MINIMUM_CPU_POWERS[0];
 			MAXIMUM_CPU_POWER = MAXIMUM_CPU_POWERS[0];
 			MINIMUM_GPU_POWER = MINIMUM_GPU_POWERS[0];
+			if (!is_max_gpu_power_specified[0])
+				MAXIMUM_GPU_POWERS[0] = cur_max_gpu_pwr;
+			else if (MAXIMUM_GPU_POWERS[0] < cur_min_gpu_pwr)
+				MAXIMUM_GPU_POWERS[0] = cur_min_gpu_pwr;
 			MAXIMUM_GPU_POWER = MAXIMUM_GPU_POWERS[0];
 
 			ret = atm_update_atm_param_to_sspm();
@@ -2834,6 +3069,162 @@ static const struct file_operations mtktscpu_atm_setting_fops = {
 	.write = tscpu_write_atm_setting,
 	.release = single_release,
 };
+
+#if CLATM_USE_MIN_CPU_OPP
+static int tscpu_atm_cpu_min_opp_read(struct seq_file *m, void *v)
+{
+	int i, j;
+
+	for (i = 0; i < MAX_CPT_ADAPTIVE_COOLERS; i++) {
+		seq_printf(m, "%s%02d\n", adaptive_cooler_name, i);
+		seq_printf(m, "mode = %d\n", g_c_min_opp.mode[i]);
+
+		seq_printf(m, "min CPU power = %d\n",
+			g_c_min_opp.min_CPU_power[i]);
+
+		seq_printf(m, "min CPU power from opp = %d\n",
+			g_c_min_opp.min_CPU_power_from_opp[i]);
+
+		seq_printf(m, "current min cpu power = %d\n",
+			MINIMUM_CPU_POWERS[i]);
+
+		for (j = 0; j < NR_PPM_CLUSTERS; j++) {
+			seq_printf(m, "cluster%02d core %d, freq_idx %d\n",
+				j, g_c_min_opp.cpu_opp_set[i][j].core_num,
+				g_c_min_opp.cpu_opp_set[i][j].freq_idx);
+		}
+
+		seq_puts(m, "\n");
+	}
+
+	seq_puts(m, "Two commands\n");
+	seq_puts(m, "1. Set a set of min cpu opp\n");
+	seq_puts(m, "   echo [ATM_ID] [N_CLUSTER] [CORE_0] [F_IDX0] [CORE_1] [F_IDX1]");
+	seq_puts(m, " [CORE_2] [F_IDX2] > /proc/driver/thermal/clatm_cpu_min_opp\n");
+	seq_puts(m, "   ATM_ID: 0:cpu_adaptive_00, 1: cpu_adaptive_01, 2: cpu_adaptive_02\n");
+	seq_puts(m, "   N_CLUSTER: number of clusters in this platform\n");
+	seq_puts(m, "   CORE_0: number of cores in cluster 0\n");
+	seq_puts(m, "   F_IDX_0: frequency opp index in cluster 0\n");
+	seq_puts(m, "   and etc.\n");
+	seq_puts(m, "2. Change mode\n");
+	seq_puts(m, "   echo chmod [MODE_ID] > /proc/driver/thermal/clatm_cpu_min_opp\n");
+	seq_puts(m, "   MODE_ID:\n");
+	seq_puts(m, "      1: Use a conventional min cpu power budget\n");
+	seq_puts(m, "      2: Use a set of min cpu opp\n");
+
+	return 0;
+}
+
+static ssize_t tscpu_atm_cpu_min_opp_write
+(struct file *file, const char __user *buffer, size_t count, loff_t *data)
+{
+	char desc[128], cmd[20];
+	int i, len = 0, arg;
+	int atm_id, num_cluster, core[3],
+		freq_idx[3];
+
+	len = (count < (sizeof(desc) - 1)) ? count : (sizeof(desc) - 1);
+	if (copy_from_user(desc, buffer, len))
+		return 0;
+
+	desc[len] = '\0';
+	if (sscanf(desc, "%d %d %d %d %d %d %d %d", &atm_id, &num_cluster,
+		&core[0], &freq_idx[0], &core[1], &freq_idx[1],
+		&core[2], &freq_idx[2]) == 8) {
+		if (atm_id < 0 || atm_id >= MAX_CPT_ADAPTIVE_COOLERS) {
+			tscpu_printk("Bad arg: atm_id error\n");
+			goto BAD_ARG;
+		}
+
+		if (num_cluster != NR_PPM_CLUSTERS) {
+			g_c_min_opp.mode[atm_id] = 0;
+			tscpu_printk("Bad arg: Total number of clusters doesn't match\n");
+			goto BAD_ARG;
+		}
+
+		for (i = 0; i < NR_PPM_CLUSTERS; i++) {
+			g_c_min_opp.cpu_opp_set[atm_id][i].core_num = core[i];
+			g_c_min_opp.cpu_opp_set[atm_id][i].freq_idx
+				= freq_idx[i];
+		}
+
+		if (g_c_min_opp.min_CPU_power[atm_id] == 0)
+			g_c_min_opp.min_CPU_power[atm_id] =
+				MINIMUM_CPU_POWERS[atm_id];
+
+		g_c_min_opp.min_CPU_power_from_opp[atm_id] =
+			ppm_find_pwr_idx(g_c_min_opp.cpu_opp_set[atm_id]);
+
+		if (g_c_min_opp.min_CPU_power_from_opp[atm_id] == -1) {
+			g_c_min_opp.mode[atm_id] = 0;
+			tscpu_printk("Error: When transfer a CPU opp to a power budget\n");
+			goto BAD_ARG;
+		}
+
+		g_c_min_opp.min_CPU_power_from_opp[atm_id] += 1;
+		MINIMUM_CPU_POWERS[atm_id] =
+			g_c_min_opp.min_CPU_power_from_opp[atm_id];
+		thermal_spa_t.t_spa_Tpolicy_info.min_cpu_power[atm_id] =
+			g_c_min_opp.min_CPU_power_from_opp[atm_id];
+
+		g_c_min_opp.mode[atm_id] = 2;
+
+		return count;
+	} else if (sscanf(desc, "%19s %d", cmd, &arg) == 2) {
+		if ((strncmp(cmd, "chmod", 5) == 0)) {
+			if (arg != 1 && arg != 2) {
+				tscpu_printk("Bad arg: mode should only be 1 and 2\n");
+				goto BAD_ARG;
+			}
+
+			for (i = 0; i < MAX_CPT_ADAPTIVE_COOLERS; i++) {
+				if (g_c_min_opp.mode[i] == 0) {
+					tscpu_printk("Skip cpu_adaptive_%d, because didn't initialized\n",
+						i);
+					continue;
+				}
+				if (arg == 1) {
+					if (g_c_min_opp.min_CPU_power[i] == 0)
+						continue;
+
+					MINIMUM_CPU_POWERS[i] =
+						g_c_min_opp.min_CPU_power[i];
+			thermal_spa_t.t_spa_Tpolicy_info.min_cpu_power[i] =
+					g_c_min_opp.min_CPU_power[i];
+				} else if (arg == 2) {
+					MINIMUM_CPU_POWERS[i] =
+					g_c_min_opp.min_CPU_power_from_opp[i];
+			thermal_spa_t.t_spa_Tpolicy_info.min_cpu_power[i] =
+					g_c_min_opp.min_CPU_power_from_opp[i];
+				}
+
+				g_c_min_opp.mode[i] = arg;
+			}
+			return count;
+		}
+
+		tscpu_printk("Bad arg: No this command\n");
+		goto BAD_ARG;
+	}
+BAD_ARG:
+	tscpu_printk("%s,%d: bad argument, %s\n", __func__, __LINE__, desc);
+	return -EINVAL;
+}
+
+static int tscpu_atm_cpu_min_opp_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, tscpu_atm_cpu_min_opp_read, NULL);
+}
+
+static const struct file_operations mtktscpu_atm_cpu_min_opp_fops = {
+	.owner = THIS_MODULE,
+	.open = tscpu_atm_cpu_min_opp_open,
+	.read = seq_read,
+	.llseek = seq_lseek,
+	.write = tscpu_atm_cpu_min_opp_write,
+	.release = single_release,
+};
+#endif
 
 static int tscpu_gpu_threshold_open(struct inode *inode, struct file *file)
 {
@@ -2968,6 +3359,15 @@ static void tscpu_cooler_create_fs(void)
 		if (entry)
 			proc_set_user(entry, uid, gid);
 
+#if CLATM_USE_MIN_CPU_OPP
+		entry = proc_create("clatm_cpu_min_opp",
+				0664,
+				mtktscpu_dir, &mtktscpu_atm_cpu_min_opp_fops);
+
+		if (entry)
+			proc_set_user(entry, uid, gid);
+#endif
+
 		entry = proc_create("clatm_gpu_threshold",
 				0664,
 				mtktscpu_dir, &mtktscpu_gpu_threshold_fops);
@@ -3096,7 +3496,7 @@ static enum hrtimer_restart atm_loop(struct hrtimer *timer)
 {
 	ktime_t ktime;
 #elif KRTATM_TIMER == KRTATM_NORMAL
-static int atm_loop(void)
+static void atm_loop(unsigned long data)
 {
 #endif
 	int temp;
@@ -3111,11 +3511,18 @@ static int atm_loop(void)
 	unsigned long polling_time_s;
 	unsigned long polling_time_ns;
 #endif
+	ktime_t now;
+
+	now = ktime_get();
 
 	tscpu_workqueue_start_timer();
 
 	atm_prev_maxtj = atm_curr_maxtj;
 	atm_curr_maxtj = tscpu_get_curr_temp();
+
+
+	atm_prev_maxtj_time = atm_curr_maxtj_time;
+	atm_curr_maxtj_time = ktime_to_us(now);
 
 #ifdef CONFIG_MTK_TINYSYS_SSPM_SUPPORT
 #if THERMAL_ENABLE_TINYSYS_SSPM && CPT_ADAPTIVE_AP_COOLER &&	\
@@ -3129,10 +3536,11 @@ static int atm_loop(void)
 #endif
 #endif
 
-	temp = sprintf(buffer, "%s c %d p %d l %d ", __func__,
+	temp = sprintf(buffer, "%s c %d p %d l %d ct %lld pt %lld ", __func__,
 						atm_curr_maxtj, atm_prev_maxtj,
-		adaptive_cpu_power_limit);
-
+						adaptive_cpu_power_limit,
+						atm_curr_maxtj_time,
+						atm_prev_maxtj_time);
 #if 0
 	if (atm_curr_maxtj >= 100000
 		|| (atm_curr_maxtj - atm_prev_maxtj >= 15000))
@@ -3181,6 +3589,25 @@ exit:
 
 	polling_time = atm_get_timeout_time(atm_curr_maxtj);
 
+#if defined(THERMAL_APU_UNLIMIT)
+	if (cl_get_apu_status() == 1) {/*flag not be cleared*/
+		total_apu_polling_time =
+			total_apu_polling_time + polling_time;
+	} else {
+		/*flag is cleared, clear timer*/
+		total_apu_polling_time = 0;
+	}
+
+	/*count till 10 sec(10000ms) timeout*/
+	if (total_apu_polling_time >= 10000) {
+		total_apu_polling_time = 0;
+		cl_set_apu_status(0);//clear apu flag
+
+		tscpu_printk("%s ainr: total_apu_polling_time = 0\n",
+			__func__);
+	}
+#endif
+
 #if KRTATM_TIMER == KRTATM_HR
 
 	/*avoid overflow*/
@@ -3205,7 +3632,6 @@ exit:
 	atm_timer.expires = jiffies + msecs_to_jiffies(polling_time);
 	add_timer(&atm_timer);
 
-	return 0;
 #endif
 
 }
@@ -3239,7 +3665,7 @@ static void atm_timer_init(void)
 		atm_timer_polling_delay : 100;
 
 	init_timer_deferrable(&atm_timer);
-	atm_timer.function = (void *)&atm_loop;
+	atm_timer.function = &atm_loop;
 	atm_timer.data = (unsigned long)&atm_timer;
 	atm_timer.expires =
 		jiffies + msecs_to_jiffies(atm_timer_polling_delay);
@@ -3319,13 +3745,39 @@ static int krtatm_thread(void *arg)
 
 			/* To confirm if krtatm kthread is really running. */
 			if (krtatm_curr_maxtj >= 100000 ||
-			(krtatm_curr_maxtj - krtatm_prev_maxtj >= 20000))
+			(krtatm_curr_maxtj - krtatm_prev_maxtj >= 20000)) {
 				tscpu_warn("%s c %d p %d cl %d gl %d s %d\n",
 				__func__, krtatm_curr_maxtj,
 				krtatm_prev_maxtj,
 				adaptive_cpu_power_limit,
 				adaptive_gpu_power_limit,
 				cl_dev_adp_cpu_state_active);
+				/* dump more info when atm is deactivated */
+				if (!cl_dev_adp_cpu_state_active) {
+#ifdef CONFIG_MTK_TINYSYS_SSPM_SUPPORT
+					pr_info_ratelimited(TSCPU_LOG_TAG
+					"tjs %d ttj %d %d on %d sspm %d %d\n",
+					TARGET_TJS[0], TARGET_TJ,
+					current_ETJ, ctm_on,
+#ifdef THERMAL_SSPM_THERMAL_THROTTLE_SWITCH
+					tscpu_sspm_thermal_throttle,
+#else
+					1, /* disabled */
+#endif
+#if THERMAL_ENABLE_TINYSYS_SSPM &&	\
+	CPT_ADAPTIVE_AP_COOLER && PRECISE_HYBRID_POWER_BUDGET && CONTINUOUS_TM
+					atm_sspm_enabled);
+#else
+					0);
+#endif
+#else /* !CONFIG_MTK_TINYSYS_SSPM_SUPPORT */
+					pr_info_ratelimited(TSCPU_LOG_TAG
+					"tjs %d ttj %d %d on %d\n",
+					TARGET_TJS[0], TARGET_TJ,
+					current_ETJ, ctm_on);
+#endif
+				}
+			}
 
 #ifdef ATM_CFG_PROFILING
 			end = ktime_get();
