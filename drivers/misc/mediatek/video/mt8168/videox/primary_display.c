@@ -4654,11 +4654,6 @@ int primary_suspend_release_fence(void)
 	return 0;
 }
 
-/*
- * The code of the stock kernel is 5 lines longer up to here.
- *
- * This comment only keeps its line numbers.
- */
 /* Need full roi when suspend */
 int suspend_to_full_roi(void)
 {
@@ -4889,6 +4884,11 @@ done:
 	return ret;
 }
 
+/*
+ * The code of the stock kernel is 5 lines longer up to here.
+ *
+ * This comment only keeps its line numbers.
+ */
 int primary_display_get_lcm_index(void)
 {
 	int index = 0;
