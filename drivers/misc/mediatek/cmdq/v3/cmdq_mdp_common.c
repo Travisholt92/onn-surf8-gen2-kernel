@@ -1199,8 +1199,7 @@ s32 cmdq_mdp_handle_sec_setup(struct cmdqSecDataStruct *secData,
 			CMDQ_ERR("copy_from_user failed src:%#llx size:%#llx\n",
 				secData->ispMeta.ispBufs[i].va,
 				handle->secData.ispMeta.ispBufs[i].size);
-			kfree(CMDQ_U32_PTR(
-				handle->secData.ispMeta.ispBufs[i].va));
+			kfree(CMDQ_U32_PTR(handle->secData.ispMeta.ispBufs[i].va));
 			handle->secData.ispMeta.ispBufs[i].size = 0;
 			return -ENOMEM;
 		}
@@ -1306,8 +1305,6 @@ s32 cmdq_mdp_handle_flush(struct cmdqRecStruct *handle)
 	if (handle->profile_exec)
 		cmdq_pkt_perf_end(handle->pkt);
 
-#ifndef CONFIG_MTK_IN_HOUSE_TEE_SUPPORT
-
 #if defined(CONFIG_MTK_SEC_VIDEO_PATH_SUPPORT) || \
 	defined(CONFIG_MTK_CAM_SECURITY_SUPPORT)
 	if (handle->secData.is_secure) {
@@ -1317,8 +1314,6 @@ s32 cmdq_mdp_handle_flush(struct cmdqRecStruct *handle)
 		/* prevent flush directly since engine conflict with normal */
 		handle->thread = CMDQ_INVALID_THREAD;
 	}
-#endif
-
 #endif
 
 	/* finalize it */
@@ -1416,8 +1411,6 @@ s32 cmdq_mdp_flush_async(struct cmdqCommandStruct *desc, bool user_space,
 		}
 	}
 
-#ifndef CONFIG_MTK_IN_HOUSE_TEE_SUPPORT
-
 #if defined(CONFIG_MTK_SEC_VIDEO_PATH_SUPPORT) || \
 	defined(CONFIG_MTK_CAM_SECURITY_SUPPORT)
 	if (handle->secData.is_secure) {
@@ -1427,8 +1420,6 @@ s32 cmdq_mdp_flush_async(struct cmdqCommandStruct *desc, bool user_space,
 		/* prevent flush directly since engine conflict with normal */
 		handle->thread = CMDQ_INVALID_THREAD;
 	}
-#endif
-
 #endif
 
 	if (handle->profile_exec)
