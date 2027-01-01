@@ -27,14 +27,6 @@ config MTK_COMBO_CHIP_MT6628
 	  is
 	  MT6628
 
-config MTK_COMBO_CHIP_MT7668
-	bool "MT7668"
-	help
-	  this config is used to decided combo chip version
-	  in current platform
-	  is
-	  MT7668
-
 config MTK_COMBO_CHIP_MT7663
 	bool "MT7663"
 	help
@@ -42,6 +34,14 @@ config MTK_COMBO_CHIP_MT7663
 	  in current platform
 	  is
 	  MT7663
+
+config MTK_COMBO_CHIP_MT7668
+	bool "MT7668"
+	help
+	  this config is used to decided combo chip version
+	  in current platform
+	  is
+	  MT7668
 
 config MTK_COMBO_CHIP_MT6630
 	bool "MT6630"
@@ -139,69 +139,6 @@ config MTK_COMBO_CHIP_CONSYS_6771
 	  is
 	  MT6771(BT/WIFI/GPS/FM combo chip)
 
-config MTK_COMBO_CHIP_CONSYS_6739
-	bool "MTK MT6739 combo chip support"
-	help
-	  this config is used to decided SOC consys version
-	  in current platform
-	  is
-	  MT6739(BT/WIFI/GPS/FM combo chip)
-
-config MTK_COMBO_CHIP_CONSYS_6768
-	bool "MTK MT6768 combo chip support"
-	help
-	  this config is used to decided SOC consys version
-	  in current platform
-	  is
-	  MT6768(BT/WIFI/GPS/FM combo chip)
-
-config MTK_COMBO_CHIP_CONSYS_6785
-	bool "MTK MT6785 combo chip support"
-	help
-	  this config is used to decided SOC consys version
-	  in current platform
-	  is
-	  MT6785(BT/WIFI/GPS/FM combo chip)
-
-config MTK_COMBO_CHIP_CONSYS_6833
-	bool "MTK MT6833 combo chip support"
-	help
-	  this config is used to decided SOC consys version
-	  in current platform
-	  is
-	  MT6833(BT/WIFI/GPS/FM combo chip)
-
-config MTK_COMBO_CHIP_CONSYS_6853
-	bool "MTK MT6853 combo chip support"
-	help
-	  this config is used to decided SOC consys version
-	  in current platform
-	  is
-	  MT6853(BT/WIFI/GPS/FM combo chip)
-
-config MTK_COMBO_CHIP_CONSYS_6873
-	bool "MTK MT6873 combo chip support"
-	help
-	  this config is used to decided SOC consys version
-	  in current platform
-	  is
-	  MT6873(BT/WIFI/GPS/FM combo chip)
-
-config MTK_COMBO_CHIP_CONSYS_6885
-	bool "MTK MT6885 combo chip support"
-	help
-	  this config is used to decided SOC consys version
-	  in current platform
-	  is
-	  MT6885(BT/WIFI/GPS/FM combo chip)
-
-config MTK_COMBO_CHIP_CONSYS_6893
-	bool "MTK MT6893 combo chip support"
-	help
-	  this config is used to decided SOC consys version
-	  in current platform
-	  is
-	  MT6893(BT/WIFI/GPS/FM combo chip)
 endchoice
 
 config MTK_COMBO_CHIP
@@ -221,15 +158,7 @@ config MTK_COMBO_CHIP
 	default "CONSYS_8167" if MTK_COMBO_CHIP_CONSYS_8167
 	default "CONSYS_3967" if MTK_COMBO_CHIP_CONSYS_3967
 	default "CONSYS_6771" if MTK_COMBO_CHIP_CONSYS_6771
-	default "CONSYS_6739" if MTK_COMBO_CHIP_CONSYS_6739
-	default "CONSYS_6768" if MTK_COMBO_CHIP_CONSYS_6768
-	default "CONSYS_6785" if MTK_COMBO_CHIP_CONSYS_6785
-	default "CONSYS_6833" if MTK_COMBO_CHIP_CONSYS_6833
-	default "CONSYS_6853" if MTK_COMBO_CHIP_CONSYS_6853
-	default "CONSYS_6873" if MTK_COMBO_CHIP_CONSYS_6873
-	default "CONSYS_6885" if MTK_COMBO_CHIP_CONSYS_6885
 	default "CONSYS_8168" if MTK_COMBO_CHIP_CONSYS_8168
-	default "CONSYS_6893" if MTK_COMBO_CHIP_CONSYS_6893
 	help
 	  this feature is used to identify combo chip version or SOC chip
 	  consys version.
@@ -293,6 +222,14 @@ config MTK_COMBO_BT
 	help
 	  MTK BT /dev/stpbt driver for Bluedroid
 
+config MTK_COMBO_PEREGRINE
+	tristate "MediaTek Combo Chip PEREGRINE"
+	depends on MTK_COMBO
+	help
+	  MTK Combo Chip for PEREGRINE
+	  set MTK_COMBO_PEREGRINE=y for PEREGRINE project
+	  unset MTK_COMBO_PEREGRINE for internal platform
+
 config MTK_COMBO_ANT
 	tristate "MediaTek Combo Chip ANT driver"
 	depends on MTK_COMBO
@@ -316,6 +253,14 @@ config MTK_COMBO_WIFI
 	depends on MTK_COMBO
 	select WIRELESS_EXT
 	select WEXT_PRIV
+
+config MTK_WAPI_SUPPORT
+	bool "MTK_WAPI_SUPPORT"
+	depends on MTK_COMBO_WIFI
+	default y
+	help
+	  if it is set to TRUE: Support WAPI (WLAN Authentication and
+	  Privacy Infrastructure)
 
 config MTK_PASSPOINT_R1_SUPPORT
 	bool "MTK_PASSPOINT_R1_SUPPORT"
@@ -345,8 +290,6 @@ config MTK_DHCPV6C_WIFI
 config MTK_CONN_LTE_IDC_SUPPORT
 	bool "MediaTek CONN LTE IDC support"
 	select MTK_CONN_MD
-	default n if MTK_COMBO_CHIP_CONSYS_6885
-	default n if MTK_COMBO_CHIP_CONSYS_6893
 	default y if MTK_ECCCI_DRIVER
 	help
 	  This option enables CONN LTE IDC support

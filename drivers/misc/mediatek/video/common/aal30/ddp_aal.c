@@ -11,7 +11,6 @@
  * GNU General Public License for more details.
  */
 
-#include <linux/module.h>
 #include <linux/sched.h>
 #include <linux/time.h>
 #include <linux/wait.h>
@@ -26,12 +25,7 @@
 #include <linux/delay.h>
 #if defined(CONFIG_MACH_MT6758) || defined(CONFIG_MACH_MT6765) || \
 	defined(CONFIG_MACH_MT6761) || defined(CONFIG_MACH_MT6771) || \
-	defined(CONFIG_MACH_MT3967) || defined(CONFIG_MACH_MT6768) || \
-	defined(CONFIG_MACH_MT6739) || defined(CONFIG_MACH_MT6885) || \
-	defined(CONFIG_MACH_MT6785) || defined(CONFIG_MACH_MT8168) || \
-	defined(CONFIG_MACH_MT8167) || defined(CONFIG_MACH_MT6873) || \
-	defined(CONFIG_MACH_MT6893)
-
+	defined(CONFIG_MACH_MT3967) || defined(CONFIG_MACH_MT8168)
 #include <mtk_leds_drv.h>
 #else
 #define backlight_brightness_set(x) do { } while (0)
@@ -44,9 +38,6 @@
 #include <ddp_path.h>
 #include <primary_display.h>
 #include <disp_drv_platform.h>
-#ifdef CONFIG_MTK_DRE30_SUPPORT
-#include <disp_lowpower.h>
-#endif
 #ifdef CONFIG_MTK_SMI_EXT
 #include <mtk_smi.h>
 #include <smi_public.h>
@@ -60,11 +51,7 @@
 	defined(CONFIG_MACH_MT6763) || defined(CONFIG_MACH_MT6739) || \
 	defined(CONFIG_MACH_MT6765) || defined(CONFIG_MACH_MT6761) || \
 	defined(CONFIG_MACH_MT6771) || defined(CONFIG_MACH_MT3967) || \
-	defined(CONFIG_MACH_MT8168) || defined(CONFIG_MACH_MT6768) || \
-	defined(CONFIG_MACH_MT6885) || defined(CONFIG_MACH_MT6785) || \
-	defined(CONFIG_MACH_MT6873) || defined(CONFIG_MACH_MT6853) | \
-	defined(CONFIG_MACH_MT6893) || defined(CONFIG_MACH_MT6833)
-
+	defined(CONFIG_MACH_MT8168)
 #include <ddp_clkmgr.h>
 #endif
 #endif
@@ -85,11 +72,7 @@
 	defined(CONFIG_MACH_MT6763) || defined(CONFIG_MACH_MT6758) || \
 	defined(CONFIG_MACH_MT6739) || defined(CONFIG_MACH_MT6765) || \
 	defined(CONFIG_MACH_MT6761) || defined(CONFIG_MACH_MT6771) || \
-	defined(CONFIG_MACH_MT3967) || defined(CONFIG_MACH_MT6768) || \
-	defined(CONFIG_MACH_MT8168) || defined(CONFIG_MACH_MT6885) || \
-	defined(CONFIG_MACH_MT6785) || defined(CONFIG_MACH_MT6873) || \
-	defined(CONFIG_MACH_MT6853) || defined(CONFIG_MACH_MT6893) || \
-	defined(CONFIG_MACH_MT6833)
+	defined(CONFIG_MACH_MT3967) || defined(CONFIG_MACH_MT8168)
 #define AAL0_MODULE_NAMING (DISP_MODULE_AAL0)
 #else
 #define AAL0_MODULE_NAMING (DISP_MODULE_AAL)
@@ -98,11 +81,7 @@
 #if defined(CONFIG_MACH_MT6799) || defined(CONFIG_MACH_MT6763) || \
 	defined(CONFIG_MACH_MT6739) || defined(CONFIG_MACH_MT6765) || \
 	defined(CONFIG_MACH_MT6761) || defined(CONFIG_MACH_MT6771) || \
-	defined(CONFIG_MACH_MT3967) || defined(CONFIG_MACH_MT6768) || \
-	defined(CONFIG_MACH_MT8168) || defined(CONFIG_MACH_MT6885) || \
-	defined(CONFIG_MACH_MT6785) || defined(CONFIG_MACH_MT6873) || \
-	defined(CONFIG_MACH_MT6853) || defined(CONFIG_MACH_MT6893) || \
-	defined(CONFIG_MACH_MT6833)
+	defined(CONFIG_MACH_MT3967) || defined(CONFIG_MACH_MT8168)
 #define AAL0_CLK_NAMING (DISP0_DISP_AAL0)
 #else
 #define AAL0_CLK_NAMING (DISP0_DISP_AAL)
@@ -113,10 +92,7 @@
 	defined(CONFIG_MACH_MT6758) || defined(CONFIG_MACH_MT6739) || \
 	defined(CONFIG_MACH_MT6765) || defined(CONFIG_MACH_MT6761) || \
 	defined(CONFIG_MACH_MT6771) || defined(CONFIG_MACH_MT3967) || \
-	defined(CONFIG_MACH_MT6768) || defined(CONFIG_MACH_MT8168) || \
-	defined(CONFIG_MACH_MT6885) || defined(CONFIG_MACH_MT6785) || \
-	defined(CONFIG_MACH_MT6873) || defined(CONFIG_MACH_MT6853) || \
-	defined(CONFIG_MACH_MT6893) || defined(CONFIG_MACH_MT6833)
+	defined(CONFIG_MACH_MT8168)
 #define AAL_SUPPORT_PARTIAL_UPDATE
 #endif
 
@@ -211,7 +187,7 @@ enum AAL_UPDATE_HIST {
 static DEFINE_SPINLOCK(g_aal_dre3_gain_lock);
 static atomic_t g_aal_force_hist_apb = ATOMIC_INIT(0);
 static atomic_t g_aal_dre_halt = ATOMIC_INIT(0);
-static atomic_t g_aal_dre_hw_init = ATOMIC_INIT(0);
+static atomic_t g_aal_change_to_dre30 = ATOMIC_INIT(0);
 static struct DISP_DRE30_INIT g_aal_init_dre30;
 static struct DISP_DRE30_PARAM g_aal_gain;
 static struct DISP_DRE30_PARAM g_aal_gain_db;
@@ -221,18 +197,6 @@ static struct DISP_DRE30_HIST g_aal_dre30_hist_db;
 static DECLARE_WAIT_QUEUE_HEAD(g_aal_size_wq);
 static bool g_aal_get_size_available;
 static struct DISP_AAL_DISPLAY_SIZE g_aal_size;
-
-static atomic_t g_aal_dre_config = ATOMIC_INIT(0);
-#define AAL_SRAM_SOF 1
-#define AAL_SRAM_EOF 0
-#if defined(CONFIG_MACH_MT6785)
-static u32 aal_sram_method = AAL_SRAM_SOF;
-#else
-static u32 aal_sram_method = AAL_SRAM_EOF;
-#endif
-module_param(aal_sram_method, uint, 0644);
-MODULE_PARM_DESC(aal_sram_method, "aal config sram method");
-
 #else
 static struct DISP_AAL_HIST g_aal_hist_multi_pipe;
 /* Locked by  g_aal#_hist_lock */
@@ -274,7 +238,7 @@ do { \
 #endif			/* CONFIG_MTK_DRE30_SUPPORT */
 
 #ifdef AAL_HAS_DRE3
-static atomic_t g_aal_change_to_dre30 = ATOMIC_INIT(0);
+static atomic_t g_aal_dre_hw_init = ATOMIC_INIT(0);
 #endif
 
 #ifdef AAL_SUPPORT_KERNEL_API
@@ -585,15 +549,6 @@ static bool disp_aal_read_single_hist(enum DISP_MODULE_ENUM module)
 		if (read_success != true)
 			break;
 	}
-#ifdef AAL_HAS_YHIST
-	for (i = 0; i < AAL_HIST_BIN; i++) {
-		read_success = disp_aal_reg_get(module,
-			DISP_Y_HISTOGRAM_00 + offset + (i << 2),
-			&g_aal_hist.yHist[i]);
-		if (read_success != true)
-			break;
-	}
-#endif
 	if (read_success == true) {
 		read_success = disp_color_reg_get(color_module,
 			DISP_COLOR_TWO_D_W1_RESULT + color_offset,
@@ -676,7 +631,7 @@ static inline bool disp_aal_reg_poll(enum DISP_MODULE_ENUM module, void *cmdq,
 			}
 
 			udelay(DRE_POLL_SLEEP_TIME_US);
-			polling_time += DRE_POLL_SLEEP_TIME_US;
+			polling_time += DRE_MAX_POLL_TIME_US;
 		} while (polling_time < DRE_MAX_POLL_TIME_US);
 	} else {
 		DISP_REG_CMDQ_POLLING(cmdq, addr, value, mask);
@@ -779,69 +734,14 @@ static bool disp_aal_write_dre3(void *cmq_handle)
 	return true;
 }
 
-static void disp_aal_update_dre3_sram(enum DISP_MODULE_ENUM module,
-	 bool check_sram)
-{
-	bool result = false;
-	unsigned long flags;
-	int dre_blk_x_num, dre_blk_y_num;
-	unsigned int read_value;
-	int hist_apb, hist_int;
-
-	if (check_sram) {
-		result = disp_aal_reg_get(module,
-			DISP_AAL_SRAM_CFG, &read_value);
-
-		if (!result) {
-			AAL_ERR("dre3 error: read SRAM config failed");
-			return;
-		}
-
-		hist_apb = (read_value >> 5) & 0x1;
-		hist_int = (read_value >> 6) & 0x1;
-		AAL_DBG("[SRAM] hist_apb(%d) hist_int(%d) 0x%08x in (SOF)",
-			hist_apb, hist_int, read_value);
-
-		if (hist_int != atomic_read(&g_aal_force_hist_apb))
-			AAL_DBG("dre3[%d]: SRAM config %d != %d CMDQ config?",
-				module, hist_int,
-				atomic_read(&g_aal_force_hist_apb));
-	}
-
-	result = disp_aal_reg_get(module,
-		DISP_AAL_DRE_BLOCK_INFO_01, &read_value);
-	if (!result) {
-		AAL_ERR("dre3 error: read DRE BINFO failed");
-		return;
-	}
-	dre_blk_x_num = aal_min(AAL_DRE_BLK_NUM, read_value & 0x1F);
-	dre_blk_y_num =	aal_min(AAL_BLK_MAX_ALLOWED_NUM/dre_blk_x_num,
-		    (read_value >> 5) & 0x1F);
-
-	if (spin_trylock_irqsave(&g_aal_hist_lock, flags)) {
-		result = disp_aal_read_dre3(dre_blk_x_num, dre_blk_y_num);
-		if (result) {
-			g_aal_dre30_hist.dre_blk_x_num = dre_blk_x_num;
-			g_aal_dre30_hist.dre_blk_y_num = dre_blk_y_num;
-			atomic_set(&g_aal_hist_available, 1);
-		}
-		spin_unlock_irqrestore(&g_aal_hist_lock, flags);
-
-		if (result)
-			wake_up_interruptible(&g_aal_hist_wq);
-	}
-
-	if (spin_trylock_irqsave(&g_aal_dre3_gain_lock, flags)) {
-		/* Write DRE 3.0 gain */
-		disp_aal_write_dre3(NULL);
-		spin_unlock_irqrestore(&g_aal_dre3_gain_lock, flags);
-	}
-}
-
 static void disp_aal_dre3_irq_handle(enum DISP_MODULE_ENUM module,
 	int update_method)
 {
 	bool config_success = false;
+	bool read_success = false;
+	unsigned long flags;
+	int dre_blk_x_num, dre_blk_y_num;
+	unsigned int read_value;
 	int hist_apb, hist_int;
 
 	/* Only process AAL0 in single module state */
@@ -862,8 +762,7 @@ static void disp_aal_dre3_irq_handle(enum DISP_MODULE_ENUM module,
 	if (atomic_read(&g_aal_change_to_dre30) != 0x3)
 		return;
 
-	if (aal_sram_method == AAL_SRAM_EOF &&
-		atomic_read(&g_aal_dre_halt) == 0) {
+	if (atomic_read(&g_aal_dre_halt) == 0) {
 		if (atomic_cmpxchg(&g_aal_force_hist_apb, 0, 1) == 0) {
 			hist_apb = 0;
 			hist_int = 1;
@@ -874,7 +773,7 @@ static void disp_aal_dre3_irq_handle(enum DISP_MODULE_ENUM module,
 			AAL_ERR("Error when get hist_apb irq_handler");
 			return;
 		}
-		AAL_DBG("[SRAM] hist_apb (%d) hist_int (%d) in (EOF)",
+		AAL_DBG("hist_apb (%d), hist_int (%d) in irq_handler",
 			hist_apb, hist_int);
 		config_success = disp_aal_reg_mask(module, NULL,
 			DISP_AAL_SRAM_CFG,
@@ -883,15 +782,42 @@ static void disp_aal_dre3_irq_handle(enum DISP_MODULE_ENUM module,
 			return;
 
 		atomic_set(&g_aal_dre_halt, 1);
-		disp_aal_update_dre3_sram(module, false);
-		atomic_set(&g_aal_dre_halt, 0);
-	} else if (aal_sram_method == AAL_SRAM_SOF) {
-		if (primary_display_is_idle()) {
-			AAL_DBG("[SRAM] when idle, operate SRAM in (EOF)");
-			disp_aal_update_dre3_sram(module, false);
+
+		read_success = disp_aal_reg_get(module,
+			DISP_AAL_DRE_BLOCK_INFO_01, &read_value);
+		if (read_success == true) {
+			dre_blk_x_num = aal_min(AAL_DRE_BLK_NUM,
+				read_value & 0x1F);
+			dre_blk_y_num =
+				aal_min(AAL_BLK_MAX_ALLOWED_NUM/dre_blk_x_num,
+				    (read_value >> 5) & 0x1F);
+
+			if (spin_trylock_irqsave(&g_aal_hist_lock, flags)) {
+				read_success = disp_aal_read_dre3(dre_blk_x_num,
+					dre_blk_y_num);
+				if (read_success == true) {
+					g_aal_dre30_hist.dre_blk_x_num =
+						dre_blk_x_num;
+					g_aal_dre30_hist.dre_blk_y_num =
+						dre_blk_y_num;
+					atomic_set(&g_aal_hist_available, 1);
+				}
+				spin_unlock_irqrestore(&g_aal_hist_lock, flags);
+
+				if (read_success == true)
+					wake_up_interruptible(&g_aal_hist_wq);
+			}
+
+			if (spin_trylock_irqsave(&g_aal_dre3_gain_lock,
+				flags)) {
+				/* Write DRE 3.0 gain */
+				config_success = disp_aal_write_dre3(NULL);
+				spin_unlock_irqrestore(&g_aal_dre3_gain_lock,
+					flags);
+			}
 		}
-		AAL_DBG("[SRAM] clean dre_config in (EOF)");
-		atomic_set(&g_aal_dre_config, 0);
+
+		atomic_set(&g_aal_dre_halt, 0);
 	}
 }
 
@@ -1334,32 +1260,6 @@ void disp_aal_on_end_of_frame(void)
 	disp_aal_on_end_of_frame_by_module(DISP_AAL0);
 }
 
-void disp_aal_on_start_of_frame(enum disp_aal_id_t id)
-{
-#ifdef CONFIG_MTK_DRE30_SUPPORT
-	enum DISP_MODULE_ENUM module = aal_get_module_from_id(id);
-
-	/* Only process AAL0 in single module state */
-	if (module != AAL0_MODULE_NAMING) {
-		AAL_ERR("dre3 error: Module(%d) in sof_irq_handler",
-			module);
-		return;
-	}
-
-	if (atomic_read(&g_aal_force_relay) == 1)
-		return;
-
-	if (atomic_read(&g_aal_change_to_dre30) != 0x3)
-		return;
-
-	if (aal_sram_method != AAL_SRAM_SOF)
-		return;
-
-	AAL_DBG("[SRAM] g_aal_dre_config(%d) in SOF", g_aal_dre_config);
-	disp_aal_update_dre3_sram(module, true);
-#endif
-}
-
 
 #define LOG_INTERVAL_TH 200
 #define LOG_BUFFER_SIZE 4
@@ -1514,7 +1414,7 @@ static int disp_aal_copy_hist_to_user(struct DISP_AAL_HIST __user *hist)
 
 #ifdef CONFIG_MTK_DRE30_SUPPORT
 		ret = copy_to_user(
-				AAL_U32_PTR(g_aal_init_dre30.dre30_hist_addr),
+				AAL_U32_PTR(hist->dre30_hist),
 				&g_aal_dre30_hist_db,
 				sizeof(struct DISP_DRE30_HIST));
 		if (ret != 0)
@@ -1564,12 +1464,6 @@ static void disp_aal_dre3_config(void *cmdq,
 	const struct DISP_AAL_INITREG *init_regs)
 {
 #ifdef CONFIG_MTK_DRE30_SUPPORT
-
-#if defined(CONFIG_MACH_MT6785)
-	int hist_int, hist_apb;
-	unsigned int reg_value;
-#endif
-
 	DISP_REG_MASK(cmdq, DISP_AAL_DRE_BLOCK_INFO_00,
 		init_regs->act_win_x_end << 13, 0x1FFF << 13);
 	DISP_REG_SET(cmdq, DISP_AAL_DRE_BLOCK_INFO_01,
@@ -1595,35 +1489,6 @@ static void disp_aal_dre3_config(void *cmdq,
 		init_regs->dre_blk_area_min);
 	DISP_REG_MASK(cmdq, DISP_AAL_SRAM_CFG,
 		init_regs->hist_bin_type, 0x1);
-
-#if defined(CONFIG_MACH_MT6785)
-	//adjust hist_int = 0 hist_apb = 1
-	//when init reg DISP_AAL_SRAM_CFG
-	//to fix bootup flash black
-	disp_aal_reg_get(DISP_MODULE_AAL0, DISP_AAL_SRAM_CFG, &reg_value);
-	hist_int = (reg_value & 0x40) >> 6;
-	hist_apb = (reg_value & 0x20) >> 5;
-	AAL_DBG("[INIT_REG] hist_int(%d), hist_apb(%d), reg_value(0x%08x)",
-		hist_int, hist_apb, reg_value);
-	if (hist_int == 1 && hist_apb == 0) {
-		hist_int = 0;
-		hist_apb = 1;
-	}
-	disp_aal_reg_mask(DISP_MODULE_AAL0, cmdq,
-		DISP_AAL_SRAM_CFG,
-		(hist_int << 6)|(hist_apb << 5)|(1 << 4), (0x7 << 4));
-#endif
-
-#if defined(CONFIG_MACH_MT6779) || defined(CONFIG_MACH_MT6785)
-	DISP_REG_SET(cmdq, DISP_AAL_DUAL_PIPE_INFO_00,
-		(0 << 13) | 0);
-	DISP_REG_SET(cmdq, DISP_AAL_DUAL_PIPE_INFO_01,
-		((init_regs->dre_blk_x_num-1) << 13) |
-		(init_regs->dre_blk_width-1));
-#endif
-
-	/* Change to Local DRE version */
-	DISP_REG_MASK(cmdq, DISP_AAL_CFG_MAIN, 1 << 4, 1 << 4);
 
 	atomic_or(0x1, &g_aal_change_to_dre30);
 #endif				/* CONFIG_MTK_DRE30_SUPPORT */
@@ -1677,38 +1542,6 @@ static int disp_aal_write_init_regs(enum DISP_MODULE_ENUM module, void *cmdq)
 	return ret;
 }
 
-void disp_aal_flip_sram(void *cmdq, const char *caller)
-{
-#ifdef CONFIG_MTK_DRE30_SUPPORT
-	u32 hist_apb, hist_int, sram_cfg;
-
-	if (aal_sram_method != AAL_SRAM_SOF)
-		return;
-
-	if (atomic_read(&g_aal_dre_config) == 1) {
-		AAL_DBG("[SRAM] g_aal_dre_config not 0 in %s", caller);
-		return;
-	}
-
-	atomic_set(&g_aal_dre_config, 1);
-
-	if (atomic_cmpxchg(&g_aal_force_hist_apb, 0, 1) == 0) {
-		hist_apb = 0;
-		hist_int = 1;
-	} else if (atomic_cmpxchg(&g_aal_force_hist_apb, 1, 0) == 1) {
-		hist_apb = 1;
-		hist_int = 0;
-	} else {
-		AAL_ERR("[SRAM] Error when get hist_apb in %s", caller);
-	}
-	sram_cfg = (hist_int << 6)|(hist_apb << 5)|(1 << 4);
-	AAL_DBG("[SRAM] hist_apb(%d) hist_int(%d) 0x%08x in %s",
-		hist_apb, hist_int, sram_cfg, caller);
-	DISP_REG_MASK(cmdq, DISP_AAL_SRAM_CFG,
-		sram_cfg, (0x7 << 4));
-#endif
-}
-
 int disp_aal_set_param(struct DISP_AAL_PARAM __user *param,
 	enum DISP_MODULE_ENUM module, void *cmdq)
 {
@@ -1744,7 +1577,6 @@ int disp_aal_set_param(struct DISP_AAL_PARAM __user *param,
 
 	backlight_brightness_set(backlight_value);
 
-	disp_aal_flip_sram(cmdq, __func__);
 	disp_aal_trigger_refresh(g_aal_param.refreshLatency);
 
 	return ret;
@@ -1802,10 +1634,7 @@ static int disp_aal_write_dre_to_reg(enum DISP_MODULE_ENUM module,
 #if defined(CONFIG_MACH_MT6763) || defined(CONFIG_MACH_MT6758) || \
 	defined(CONFIG_MACH_MT6739) || defined(CONFIG_MACH_MT6765) || \
 	defined(CONFIG_MACH_MT6761) || defined(CONFIG_MACH_MT6771) || \
-	defined(CONFIG_MACH_MT6768) || defined(CONFIG_MACH_MT8168) || \
-	defined(CONFIG_MACH_MT6885) || defined(CONFIG_MACH_MT6873) || \
-	defined(CONFIG_MACH_MT6853) || defined(CONFIG_MACH_MT6893) || \
-	defined(CONFIG_MACH_MT6833)
+	defined(CONFIG_MACH_MT3967) || defined(CONFIG_MACH_MT8168)
 	DISP_REG_MASK(cmdq, DISP_AAL_DRE_FLT_FORCE(0) + offset,
 	    DRE_REG_2(gain[0], 0, gain[1], 14), ~0);
 	DISP_REG_MASK(cmdq, DISP_AAL_DRE_FLT_FORCE(1) + offset,
@@ -1832,8 +1661,7 @@ static int disp_aal_write_dre_to_reg(enum DISP_MODULE_ENUM module,
 	DISP_REG_MASK(cmdq, DISP_AAL_DRE_FLT_FORCE_11 + offset,
 		DRE_REG_3(gain[25], 0, gain[26], 9, gain[27], 18), ~0);
 	DISP_REG_MASK(cmdq, DISP_AAL_DRE_FLT_FORCE_12 + offset, gain[28], ~0);
-#elif defined(CONFIG_MACH_MT6799) || defined(CONFIG_MACH_MT3967) || \
-	defined(CONFIG_MACH_MT6779) || defined(CONFIG_MACH_MT6785)
+#elif defined(CONFIG_MACH_MT6799)
 	DISP_REG_MASK(cmdq, DISP_AAL_DRE_FLT_FORCE(0) + offset,
 	    DRE_REG_2(gain[0], 0, gain[1], 14), ~0);
 	DISP_REG_MASK(cmdq, DISP_AAL_DRE_FLT_FORCE(1) + offset,
@@ -1858,10 +1686,8 @@ static int disp_aal_write_dre_to_reg(enum DISP_MODULE_ENUM module,
 		DRE_REG_3(gain[24], 0, gain[25], 9, gain[26], 18), ~0);
 	if (g_aal_dre_offset_separate == true) {
 		/* Write dre curve to different register */
-#if defined(CONFIG_MACH_MT6799)
 		DISP_REG_MASK(cmdq, DISP_AAL_DRE_FLT_FORCE_11 + offset,
 		    DRE_REG_2(gain[27], 0, gain[28], 9), ~0);
-#endif
 	} else {
 		/* Write dre curve to different register */
 		DISP_REG_MASK(cmdq, DISP_AAL_DRE_FLT_FORCE(11) + offset,
@@ -1895,7 +1721,7 @@ static int disp_aal_write_dre_to_reg(enum DISP_MODULE_ENUM module,
 	return 0;
 }
 #endif				/* CONFIG_MTK_DRE30_SUPPORT */
-#if defined(CONFIG_MTK_DRE30_SUPPORT) || !defined(NOT_SUPPORT_CABC_HW)
+#ifndef NOT_SUPPORT_CABC_HW
 static int disp_aal_write_cabc_to_reg(enum DISP_MODULE_ENUM module,
 	struct cmdqRecStruct *cmdq, const struct DISP_AAL_PARAM *param)
 {
@@ -1905,7 +1731,7 @@ static int disp_aal_write_cabc_to_reg(enum DISP_MODULE_ENUM module,
 
 	DISP_REG_MASK(cmdq, DISP_AAL_CABC_00 + offset, 1 << 31, 1 << 31);
 	DISP_REG_MASK(cmdq, DISP_AAL_CABC_02 + offset,
-		param->cabc_fltgain_force, 0x3ff);
+	((1 << 26) | param->cabc_fltgain_force), ((1 << 26) | 0x3ff));
 
 	gain = param->cabc_gainlmt;
 	if (g_aal_hw_offset == true) {
@@ -1950,11 +1776,6 @@ static int aal_config(enum DISP_MODULE_ENUM module,
 	struct disp_ddp_path_config *pConfig, void *cmdq)
 {
 	bool should_update = (module == AAL0_MODULE_NAMING ? true : false);
-#ifdef AAL_HAS_DRE3
-	int dre_alg_mode = 0;
-#endif
-	int width, height;
-	const int offset = aal_get_offset(module);
 
 	if (disp_aal_check_module(module, __func__, __LINE__) == false)
 		return 0;
@@ -1964,9 +1785,13 @@ static int aal_config(enum DISP_MODULE_ENUM module,
 		should_update = true;
 #endif
 
-	width = pConfig->dst_w;
-	height = pConfig->dst_h;
 	if (pConfig->dst_dirty) {
+		int width, height;
+		const int offset = aal_get_offset(module);
+
+		width = pConfig->dst_w;
+		height = pConfig->dst_h;
+
 #ifdef DISP_PLATFORM_HAS_SHADOW_REG
 		if (disp_helper_get_option(DISP_OPT_SHADOW_REGISTER)) {
 			unsigned long aal_shadow_ctl;
@@ -2008,21 +1833,7 @@ static int aal_config(enum DISP_MODULE_ENUM module,
 
 		DISP_REG_SET(cmdq, DISP_AAL_SIZE + offset,
 			(width << 16) | height);
-#if defined(CONFIG_MACH_MT6779) || defined(CONFIG_MACH_MT6785)
-		DISP_REG_SET(cmdq, DISP_AAL_OUTPUT_SIZE + offset,
-			(width << 16) | height);
-		DISP_REG_SET(cmdq, DISP_AAL_OUTPUT_OFFSET + offset,
-			(0 << 16) | 0);
-#endif
-#ifdef AAL_HAS_DRE3
-		if (atomic_read(&g_aal_change_to_dre30) & 0x1)
-			dre_alg_mode = 1;
-		if (module == AAL0_MODULE_NAMING) {
-			DISP_REG_MASK(cmdq,
-				DISP_AAL_CFG_MAIN + aal_get_offset(module),
-				dre_alg_mode << 4, 1 << 4);
-		}
-#endif
+
 		if (atomic_read(&g_aal_force_relay) == 1) {
 			/* Set relay mode */
 			DISP_REG_MASK(cmdq, DISP_AAL_CFG + offset, 1, 0x1);
@@ -2035,11 +1846,10 @@ static int aal_config(enum DISP_MODULE_ENUM module,
 
 		DISP_REG_MASK(cmdq, DISP_AAL_EN + offset, 0x1, 0x1);
 
-		AAL_DBG("module:(%d), AAL_CFG=0x%x, AAL_SIZE=0x%x(%d, %d)",
+		AAL_DBG("module:(%d), AAL_CFG = 0x%x, AAL_SIZE = 0x%x(%d, %d)",
 			module, DISP_REG_GET(DISP_AAL_CFG + offset),
 			DISP_REG_GET(DISP_AAL_SIZE + offset), width, height);
 	}
-	disp_aal_flip_sram(cmdq, __func__);
 
 	if ((pConfig->ovl_dirty || pConfig->rdma_dirty) &&
 		should_update == true)
@@ -2055,13 +1865,9 @@ static int aal_config(enum DISP_MODULE_ENUM module,
 #if defined(CONFIG_MACH_MT6763) || defined(CONFIG_MACH_MT6758) || \
 	defined(CONFIG_MACH_MT6739) || defined(CONFIG_MACH_MT6765) || \
 	defined(CONFIG_MACH_MT6761) || defined(CONFIG_MACH_MT6771) || \
-	defined(CONFIG_MACH_MT6768) || defined(CONFIG_MACH_MT8168) || \
-	defined(CONFIG_MACH_MT6885) || defined(CONFIG_MACH_MT6785) || \
-	defined(CONFIG_MACH_MT6873) || defined(CONFIG_MACH_MT6853) || \
-	defined(CONFIG_MACH_MT6893) || defined(CONFIG_MACH_MT6833)
+	defined(CONFIG_MACH_MT3967) || defined(CONFIG_MACH_MT8168)
 #define DRE_FLT_NUM	(13)
-#elif defined(CONFIG_MACH_MT6799) || defined(CONFIG_MACH_MT3967) || \
-	defined(CONFIG_MACH_MT6779)
+#elif defined(CONFIG_MACH_MT6799)
 #define DRE_FLT_NUM	(12)
 #else
 #define DRE_FLT_NUM	(11)
@@ -2069,6 +1875,7 @@ static int aal_config(enum DISP_MODULE_ENUM module,
 #define LEGACY_DRE_FLT_NUM_MAX (11)
 
 struct aal_backup { /* structure for backup AAL register value */
+	unsigned int CFG_MAIN;
 	unsigned int DRE_MAPPING;
 	unsigned int DRE_FLT_FORCE[DRE_FLT_NUM];
 	unsigned int CABC_00;
@@ -2085,10 +1892,6 @@ struct aal_backup { /* structure for backup AAL register value */
 	unsigned int DRE_CHROMA_HIST_01;
 	unsigned int DRE_ALPHA_BLEND_00;
 	unsigned int SRAM_CFG;
-#if defined(CONFIG_MACH_MT6779) || defined(CONFIG_MACH_MT6785)
-	unsigned int DUAL_PIPE_INFO_00;
-	unsigned int DUAL_PIPE_INFO_01;
-#endif
 #endif
 };
 struct aal_backup g_aal_backup;
@@ -2116,12 +1919,6 @@ static void ddp_aal_dre3_backup(void)
 	g_aal_backup.DRE_BLOCK_INFO_06 =
 		DISP_REG_GET(DISP_AAL_DRE_BLOCK_INFO_06);
 	g_aal_backup.SRAM_CFG = DISP_REG_GET(DISP_AAL_SRAM_CFG);
-#if defined(CONFIG_MACH_MT6779) || defined(CONFIG_MACH_MT6785)
-	g_aal_backup.DUAL_PIPE_INFO_00 =
-		DISP_REG_GET(DISP_AAL_DUAL_PIPE_INFO_00);
-	g_aal_backup.DUAL_PIPE_INFO_01 =
-		DISP_REG_GET(DISP_AAL_DUAL_PIPE_INFO_01);
-#endif
 #endif				/* CONFIG_MTK_DRE30_SUPPORT */
 }
 
@@ -2147,33 +1944,24 @@ static void ddp_aal_dre_backup(void)
 #if defined(CONFIG_MACH_MT6799)
 		g_aal_backup.DRE_FLT_FORCE[11] =
 		    DISP_REG_GET(DISP_AAL_DRE_FLT_FORCE_11);
-
-		return;
 #endif
 	}
 
 #if defined(CONFIG_MACH_MT6763) || defined(CONFIG_MACH_MT6758) || \
 	defined(CONFIG_MACH_MT6739) || defined(CONFIG_MACH_MT6765) || \
 	defined(CONFIG_MACH_MT6761) || defined(CONFIG_MACH_MT6771) || \
-	defined(CONFIG_MACH_MT6768) || defined(CONFIG_MACH_MT8168) || \
-	defined(CONFIG_MACH_MT6885) || defined(CONFIG_MACH_MT6873) || \
-	defined(CONFIG_MACH_MT6853) || defined(CONFIG_MACH_MT6893) || \
-	defined(CONFIG_MACH_MT6833)
+	defined(CONFIG_MACH_MT3967) || defined(CONFIG_MACH_MT8168)
 	g_aal_backup.DRE_FLT_FORCE[11] =
 		DISP_REG_GET(DISP_AAL_DRE_FLT_FORCE_11);
 	g_aal_backup.DRE_FLT_FORCE[12] =
 		DISP_REG_GET(DISP_AAL_DRE_FLT_FORCE_12);
-#elif defined(CONFIG_MACH_MT6799) || defined(CONFIG_MACH_MT3967) || \
-		defined(CONFIG_MACH_MT6779) || defined(CONFIG_MACH_MT6785)
-	g_aal_backup.DRE_FLT_FORCE[11] =
-		DISP_REG_GET(DISP_AAL_DRE_FLT_FORCE(11));
 #endif
 
 }
 
 static void ddp_aal_cabc_backup(void)
 {
-#if defined(CONFIG_MTK_DRE30_SUPPORT) || !defined(NOT_SUPPORT_CABC_HW)
+#ifndef NOT_SUPPORT_CABC_HW
 	int i;
 
 	g_aal_backup.CABC_00 = DISP_REG_GET(DISP_AAL_CABC_00);
@@ -2198,6 +1986,10 @@ static void ddp_aal_backup(void)
 	ddp_aal_cabc_backup();
 	ddp_aal_dre_backup();
 	ddp_aal_dre3_backup();
+
+#if defined(CONFIG_MACH_MT6799)
+	g_aal_backup.CFG_MAIN = DISP_REG_GET(DISP_AAL_CFG_MAIN);
+#endif
 
 	atomic_set(&g_aal_initialed, 1);
 }
@@ -2228,13 +2020,6 @@ static void ddp_aal_dre3_restore(void *cmq_handle)
 	DISP_REG_MASK(cmq_handle, DISP_AAL_SRAM_CFG,
 		g_aal_backup.SRAM_CFG, 0x1);
 
-#if defined(CONFIG_MACH_MT6779) || defined(CONFIG_MACH_MT6785)
-	DISP_REG_SET(cmq_handle, DISP_AAL_DUAL_PIPE_INFO_00,
-		g_aal_backup.DUAL_PIPE_INFO_00);
-	DISP_REG_SET(cmq_handle, DISP_AAL_DUAL_PIPE_INFO_01,
-		g_aal_backup.DUAL_PIPE_INFO_01);
-#endif
-
 	spin_lock_irqsave(&g_aal_dre3_gain_lock, flags);
 	ddp_aal_dre3_write_curve_full(cmq_handle);
 	spin_unlock_irqrestore(&g_aal_dre3_gain_lock, flags);
@@ -2264,32 +2049,23 @@ static void ddp_aal_dre_restore(enum DISP_MODULE_ENUM module, void *cmq_handle)
 #if defined(CONFIG_MACH_MT6799)
 		DISP_REG_SET(cmq_handle, DISP_AAL_DRE_FLT_FORCE_11 + offset,
 		    g_aal_backup.DRE_FLT_FORCE[11]);
-
-		return;
 #endif
 	}
 
 #if defined(CONFIG_MACH_MT6763) || defined(CONFIG_MACH_MT6758) || \
 	defined(CONFIG_MACH_MT6739) || defined(CONFIG_MACH_MT6765) || \
 	defined(CONFIG_MACH_MT6761) || defined(CONFIG_MACH_MT6771) || \
-	defined(CONFIG_MACH_MT6761) || defined(CONFIG_MACH_MT6768) || \
-	defined(CONFIG_MACH_MT6885) || defined(CONFIG_MACH_MT8168) || \
-	defined(CONFIG_MACH_MT6873) || defined(CONFIG_MACH_MT6853) || \
-	defined(CONFIG_MACH_MT6893) || defined(CONFIG_MACH_MT6833)
+	defined(CONFIG_MACH_MT3967) || defined(CONFIG_MACH_MT8168)
 	DISP_REG_SET(cmq_handle, DISP_AAL_DRE_FLT_FORCE_11 + offset,
 	    g_aal_backup.DRE_FLT_FORCE[11]);
 	DISP_REG_SET(cmq_handle, DISP_AAL_DRE_FLT_FORCE_12 + offset,
 		g_aal_backup.DRE_FLT_FORCE[12]);
-#elif defined(CONFIG_MACH_MT6799) || defined(CONFIG_MACH_MT3967) || \
-	defined(CONFIG_MACH_MT6779) || defined(CONFIG_MACH_MT6785)
-	DISP_REG_SET(cmq_handle, DISP_AAL_DRE_FLT_FORCE(11) + offset,
-	    g_aal_backup.DRE_FLT_FORCE[11]);
 #endif
 }
 
 static void ddp_aal_cabc_restore(enum DISP_MODULE_ENUM module, void *cmq_handle)
 {
-#if defined(CONFIG_MTK_DRE30_SUPPORT) || !defined(NOT_SUPPORT_CABC_HW)
+#ifndef NOT_SUPPORT_CABC_HW
 	int i;
 	const int offset = aal_get_offset(module);
 
@@ -2325,6 +2101,11 @@ static void ddp_aal_restore(enum DISP_MODULE_ENUM module, void *cmq_handle)
 	ddp_aal_dre_restore(module, cmq_handle);
 
 	if (module == AAL0_MODULE_NAMING) {
+#if defined(CONFIG_MACH_MT6799)
+		/* set dre alg mode */
+		DISP_REG_MASK(cmq_handle, DISP_AAL_CFG_MAIN,
+		    g_aal_backup.CFG_MAIN&0x10, 1 << 4);
+#endif
 		ddp_aal_dre3_restore(cmq_handle);
 	}
 
@@ -2342,11 +2123,7 @@ static int aal_clock_on(enum DISP_MODULE_ENUM module, void *cmq_handle)
 	defined(CONFIG_MACH_MT6763) || defined(CONFIG_MACH_MT6739) || \
 	defined(CONFIG_MACH_MT6765) || defined(CONFIG_MACH_MT6761) || \
 	defined(CONFIG_MACH_MT6771) || defined(CONFIG_MACH_MT3967) || \
-	defined(CONFIG_MACH_MT6768) || defined(CONFIG_MACH_MT8168) || \
-	defined(CONFIG_MACH_MT6885) || defined(CONFIG_MACH_MT6785) || \
-	defined(CONFIG_MACH_MT6873) || defined(CONFIG_MACH_MT6853) || \
-	defined(CONFIG_MACH_MT6893) || defined(CONFIG_MACH_MT6833)
-
+	defined(CONFIG_MACH_MT8168)
 	ddp_clk_prepare_enable(ddp_get_module_clk_id(module));
 #else
 #ifdef ENABLE_CLK_MGR
@@ -2394,7 +2171,6 @@ static int aal_clock_off(enum DISP_MODULE_ENUM module, void *cmq_handle)
 #ifdef CONFIG_MTK_DRE30_SUPPORT
 	atomic_set(&g_aal_force_hist_apb, 0);
 	atomic_set(&g_aal_dre_halt, 0);
-	atomic_set(&g_aal_dre_config, 0);
 #endif			/* CONFIG_MTK_DRE30_SUPPORT */
 
 #if defined(CONFIG_MACH_ELBRUS) || defined(CONFIG_MACH_MT6757) || \
@@ -2404,11 +2180,7 @@ static int aal_clock_off(enum DISP_MODULE_ENUM module, void *cmq_handle)
 	defined(CONFIG_MACH_MT6763) || defined(CONFIG_MACH_MT6739) || \
 	defined(CONFIG_MACH_MT6765) || defined(CONFIG_MACH_MT6761) || \
 	defined(CONFIG_MACH_MT6771) || defined(CONFIG_MACH_MT3967) || \
-	defined(CONFIG_MACH_MT8168) || defined(CONFIG_MACH_MT6768) || \
-	defined(CONFIG_MACH_MT6885) || defined(CONFIG_MACH_MT6785) || \
-	defined(CONFIG_MACH_MT6873) || defined(CONFIG_MACH_MT6853) || \
-	defined(CONFIG_MACH_MT6893) || defined(CONFIG_MACH_MT6833)
-
+	defined(CONFIG_MACH_MT8168)
 	ddp_clk_disable_unprepare(ddp_get_module_clk_id(module));
 #else
 #ifdef ENABLE_CLK_MGR
@@ -2451,10 +2223,18 @@ static int aal_init(enum DISP_MODULE_ENUM module, void *cmq_handle)
 		g_aal_dre_offset_separate = true;
 #endif
 
+#ifdef AAL_HAS_DRE3
+	if (module == AAL0_MODULE_NAMING) {
+		if (atomic_cmpxchg(&g_aal_dre_hw_init, 0, 1) == 0) {
 #ifdef CONFIG_MTK_DRE30_SUPPORT
-	if (module == AAL0_MODULE_NAMING)
-		if (atomic_cmpxchg(&g_aal_dre_hw_init, 0, 1) == 0)
 			disp_aal_dre3_init(NULL);
+#else
+			DISP_REG_MASK(NULL,
+				DISP_AAL_CFG_MAIN + aal_get_offset(module),
+				0 << 4, 1 << 4);
+#endif
+		}
+	}
 #endif
 
 	return 0;
@@ -2532,10 +2312,6 @@ static int _aal_partial_update(enum DISP_MODULE_ENUM module, void *arg,
 
 	DISP_REG_SET(cmdq, DISP_AAL_SIZE + aal_get_offset(module),
 		(width << 16) | height);
-#if defined(CONFIG_MACH_MT6779) || defined(CONFIG_MACH_MT6785)
-	DISP_REG_SET(cmdq, DISP_AAL_OUTPUT_SIZE + aal_get_offset(module),
-		(width << 16) | height);
-#endif
 	AAL_DBG("Module(%d) w=%d h=%d", module, width, height);
 	return 0;
 }
@@ -2672,11 +2448,8 @@ static int aal_io(enum DISP_MODULE_ENUM module, unsigned int msg,
 		disp_aal_set_interrupt_by_module(module, enabled);
 		spin_unlock_irqrestore(&g_aal_irq_en_lock, flags);
 
-		if (enabled) {
-			AAL_DBG("DISP_IOCTL_AAL_EVENTCTL: enabled");
-			disp_aal_flip_sram(cmdq, __func__);
+		if (enabled)
 			disp_aal_trigger_refresh(AAL_REFRESH_33MS);
-		}
 
 		break;
 
@@ -2849,17 +2622,6 @@ static void aal_dump_histogram(void)
 		}
 		for (; i < AAL_HIST_BIN; i++)
 			AAL_TLOG("Hist[%d] = %6d", i, hist->maxHist[i]);
-#ifdef AAL_HAS_YHIST
-		for (i = 0; i + 8 < AAL_HIST_BIN; i += 8) {
-			AAL_TLOG("yHis[%d..%d]=%6d %6d %6d %6d %6d %6d %6d %6d",
-			i, i + 7, hist->yHist[i], hist->yHist[i + 1],
-			hist->yHist[i + 2], hist->yHist[i + 3],
-			hist->yHist[i + 4], hist->yHist[i + 5],
-			hist->yHist[i + 6], hist->yHist[i + 7]);
-		}
-		for (; i < AAL_HIST_BIN; i++)
-			AAL_TLOG("yHist[%d] = %6d", i, hist->yHist[i]);
-#endif
 
 		kfree(hist);
 	}

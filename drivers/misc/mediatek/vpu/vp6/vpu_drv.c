@@ -1136,7 +1136,7 @@ static long vpu_ioctl(struct file *flip, unsigned int cmd, unsigned long arg)
 	{
 		struct vpu_request *req;
 		struct vpu_request *u_req;
-		int plane_count;
+		uint8_t plane_count;
 
 		u_req = (struct vpu_request *) arg;
 
@@ -1230,9 +1230,12 @@ static long vpu_ioctl(struct file *flip, unsigned int cmd, unsigned long arg)
 			goto out;
 		}
 
-		if (ret)
+		if (ret) {
 			LOG_ERR("[ENQUE] get params failed, ret=%d\n", ret);
-		else if (req->buffer_count > VPU_MAX_NUM_PORTS) {
+			vpu_free_request(req);
+			ret = -EINVAL;
+			goto out;
+		} else if (req->buffer_count > VPU_MAX_NUM_PORTS) {
 			LOG_ERR("[ENQUE] %s, count=%d\n",
 				"wrong buffer count", req->buffer_count);
 			vpu_free_request(req);
@@ -1268,9 +1271,9 @@ static long vpu_ioctl(struct file *flip, unsigned int cmd, unsigned long arg)
 		} else if (vpu_put_request_to_pool(user, req)) {
 			LOG_ERR("[ENQUE] %s, ret=%d\n",
 				"push to user's queue failed", ret);
-		} else
+		} else {
 			break;
-
+		}
 		/* free the request, error happened here*/
 		vpu_free_request(req);
 		if (vpu_device->vpu_log_level > VpuLogThre_PERFORMANCE)
@@ -1658,9 +1661,9 @@ static long vpu_ioctl(struct file *flip, unsigned int cmd, unsigned long arg)
 		LOG_WRN("SDSP_SEC_LOCK mutex-m lock\n");
 		ret = vpu_sdsp_get_power(vpu_device);
 		LOG_WRN("SDSP_POWER_ON %s\n", ret == 0?"done":"fail");
-		if (!vpu_is_available(vpu_device))
+		if (!vpu_is_available(vpu_device)) {
 			LOG_WRN("vpu_queue is not empty!!\n");
-
+		}
 		/* Disable IRQ */
 		vpu_device->in_sec_world = true;
 

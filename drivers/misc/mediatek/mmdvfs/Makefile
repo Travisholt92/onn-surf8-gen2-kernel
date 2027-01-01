@@ -13,121 +13,45 @@
 
 ccflags-y += -I$(srctree)/drivers/clk/mediatek
 ccflags-y += -I$(srctree)/drivers/devfreq
-ccflags-y += -I$(srctree)/drivers/gpu/drm/mediatek/
-ccflags-y += -I$(srctree)/drivers/misc/mediatek/base/power/include/swpm_v1/
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/include/mt-plat
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/freqhopping/
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/freqhopping/$(MTK_PLATFORM)/
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/smi/
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/smi/$(MTK_PLATFORM)/
+ccflags-y += -I$(srctree)/drivers/misc/mediatek/include/mt-plat/
 
-obj-y += swpm_me.o
 
 FORCE_STEP0 := true
 SKIP_SMI_CONFIG := true
+PLL_HOPPING_READY := false
 
 ifneq (,$(filter $(CONFIG_MTK_PLATFORM), "mt6771"))
 ccflags-y += -DDYNAMIC_DISP_HRT
 SUPPORT_USE_DDR_TYPE := true
 SUPPORT_MMP := true
 FORCE_STEP0 := false
-BUILD_MMDVFS := true
-ccflags-y += -DAUTOK_FORCE_LOW
-else ifneq (,$(filter $(CONFIG_MTK_PLATFORM), "mt6765"))
-SUPPORT_MMP := true
-FORCE_STEP0 := false
-BUILD_MMDVFS := true
 else ifneq (,$(filter $(CONFIG_MTK_PLATFORM), "mt8168"))
 ccflags-y += -DSMI_AQU
 ENABLE_SCENARIO := true
 FORCE_STEP0 := false
 PLL_HOPPING_READY := true
-else ifneq (,$(filter $(CONFIG_MTK_PLATFORM), "mt6768"))
-ccflags-y += -DSMI_TAL
-SUPPORT_MMP := true
-FORCE_STEP0 := false
-BUILD_MMDVFS := true
-ccflags-y += -DAUTOK_FORCE_LOW
-else ifneq (,$(filter $(CONFIG_MTK_PLATFORM), "mt6739"))
-BUILD_MMDVFS := true
-else ifneq (,$(filter $(CONFIG_MTK_PLATFORM), "mt6785"))
-BUILD_MMDVFS := true
-HRT_MECHANISM := true
-BLOCKING_MECHANISM := true
-SUPPORT_MMP := true
-SKIP_SMI_CONFIG := false
-QOS_BOUND_DETECT := true
-FORCE_STEP0 := false
-ccflags-y += -DCHECK_VOLTAGE
-else ifneq (,$(filter $(CONFIG_MTK_PLATFORM), "mt6885" "mt6893"))
-BUILD_MMDVFS := true
-HRT_MECHANISM := true
-BLOCKING_MECHANISM := true
-SUPPORT_MMP := true
-SKIP_SMI_CONFIG := false
-QOS_BOUND_DETECT := true
-FORCE_STEP0 := false
-ccflags-y += -DCHECK_VOLTAGE
-ccflags-y += -DPMQOS_USE_IOMMU_PORT
-else ifneq (,$(filter $(CONFIG_MTK_PLATFORM), "mt6873"))
-BUILD_MMDVFS := true
-HRT_MECHANISM := true
-BLOCKING_MECHANISM := true
-SUPPORT_MMP := true
-SKIP_SMI_CONFIG := false
-QOS_BOUND_DETECT := true
-ccflags-y += -DPMQOS_USE_IOMMU_PORT
-FORCE_STEP0 := false
-ccflags-y += -DCHECK_VOLTAGE
-ccflags-y += -DCHECK_OSTD_UPDATE
-ccflags-y += -DPLL_HOPPING_READY
-else ifneq (,$(filter $(CONFIG_MTK_PLATFORM), "mt6853"))
-BUILD_MMDVFS := true
-SUPPORT_MMP := true
-ccflags-y += -DPMQOS_USE_IOMMU_PORT
-FORCE_STEP0 := false
-ccflags-y += -DCHECK_VOLTAGE
-HRT_MECHANISM := true
-BLOCKING_MECHANISM := true
-SKIP_SMI_CONFIG := false
-QOS_BOUND_DETECT := true
-ccflags-y += -DCHECK_OSTD_UPDATE
-ccflags-y += -DPLL_HOPPING_READY
 endif
 
 MMDVFS_PLATFORM_DIR=$(srctree)/drivers/misc/mediatek/mmdvfs/$(MTK_PLATFORM)
-platformdir_exists=$(shell if [ -d $(MMDVFS_PLATFORM_DIR) ]; then echo "y"; else echo "n"; fi;)
 
-ifeq ($(CONFIG_MACH_MT6833),y)
-platformdir_exists := n
-BUILD_MMDVFS := false
-endif
-
-ifeq (true, $(BUILD_MMDVFS))
 obj-y += mmdvfs_pmqos.o
-endif
+obj-y += mmdvfs_ioctl.o
+
 ifeq (true, $(FORCE_STEP0))
 ccflags-y += -DMMDVFS_FORCE_STEP0
+endif
+ifeq (true, $(PLL_HOPPING_READY))
+ccflags-y += -DPLL_HOPPING_READY
 endif
 ifeq (true, $(SKIP_SMI_CONFIG))
 ccflags-y += -DMMDVFS_SKIP_SMI_CONFIG
 endif
-ifeq (true, $(HRT_MECHANISM))
-ccflags-y += -DHRT_MECHANISM
-endif
-ifeq (true, $(SIMULATE_DVFSRC))
-ccflags-y += -DSIMULATE_DVFSRC
-endif
-ifeq (true, $(BLOCKING_MECHANISM))
-ccflags-y += -DBLOCKING_MECHANISM
-endif
-ifeq (true, $(AEE_CAM_BW_MISMATCH))
-ccflags-y += -DAEE_CAM_BW_MISMATCH
-endif
-ifeq (true, $(MMDVFS_LIMIT))
-ccflags-y += -DMMDVFS_LIMIT
-endif
-ifeq ($(platformdir_exists), y)
+ifneq ($(wildcard $(MMDVFS_PLATFORM_DIR)),)
 obj-y += $(subst ",,$(MTK_PLATFORM))/
 else
 obj-y += mmdvfs_plat_default.o
@@ -136,11 +60,17 @@ ifeq (true, $(APPLY_CLK_LOG))
 ccflags-y += -DAPPLY_CLK_LOG
 endif
 
-ifeq ($(CONFIG_MTK_QOS_V2),y)
+ifeq (true, $(ENABLE_SCENARIO))
+ccflags-y += -DENABLE_SCENARIO
+obj-y += mmdvfs_scenario.o
+obj-y += mmdvfs_mgr_v3.o
+obj-y += mmdvfs_mgr_util.o
+obj-y += mmdvfs_profile_adaptor.o
+endif
+
 ifeq (true, $(QOS_BOUND_DETECT))
 ccflags-y += -DQOS_BOUND_DETECT
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/base/power/qos/$(MTK_PLATFORM)/
-endif
 endif
 
 ifeq ($(CONFIG_MMPROFILE),y)
@@ -153,10 +83,6 @@ endif
 ifeq ($(CONFIG_MTK_DRAMC),y)
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/dramc/$(MTK_PLATFORM)/
 ccflags-y += -DUSE_MTK_DRAMC
-endif
-
-ifeq ($(CONFIG_MEDIATEK_EMI),y)
-ccflags-y += -DUSE_MEDIATEK_EMI
 endif
 
 ifeq (true, $(SUPPORT_USE_DDR_TYPE))

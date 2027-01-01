@@ -42,35 +42,45 @@
 #include <mt-plat/mtk_io.h>
 #include <mt-plat/aee.h>
 #include <trace/events/mtk_events.h>
-#ifdef MET_SUPPORT
 #include <mt-plat/met_drv.h>
-#endif /* MET_SUPPORT */
 
 #include <mtk_cm_mgr.h>
 #include <mtk_cm_mgr_platform_data.h>
-#ifdef CONFIG_MTK_CPU_FREQ
+#if defined(CONFIG_MTK_CPU_FREQ) || defined(CONFIG_CPU_FREQ)
 #include <mtk_cpufreq_api.h>
 #endif /* CONFIG_MTK_CPU_FREQ */
 
 #include <linux/pm_qos.h>
 #include <helio-dvfsrc.h>
-#if defined(CONFIG_MACH_MT6771)
-#include <mtk_spm_vcore_dvfs.h>
-#endif /* defined(CONFIG_MACH_MT6771) */
 
 #if defined(CONFIG_MTK_TINYSYS_SSPM_SUPPORT) && defined(USE_CM_MGR_AT_SSPM)
-#if defined(USE_SSMP_VER_V2)
-#include <sspm_ipi_id.h>
-#include <sspm_define.h>
-static int cm_sspm_ready;
-int cm_ipi_ackdata;
-#else
 #include <sspm_ipi.h>
-#endif
 #endif /* CONFIG_MTK_TINYSYS_SSPM_SUPPORT */
 
-__attribute__((weak))
-void cm_mgr_update_dram_by_cpu_opp(int cpu_opp) {};
+int cm_debug_log;
+int cm_max_opp = CM_MGR_EMI_OPP;
+int cm_min_opp;
+
+#define cm_bw_printk(fmt, args...)   \
+	do {                                    \
+		if (cm_debug_log & 0x4) {                \
+			pr_info("CM_MGR:" fmt, ##args); \
+		}                                   \
+	} while (0)
+
+#define cm_dprintk(fmt, args...)   \
+	do {                                    \
+		if (cm_debug_log & 0x2) {                \
+			pr_info("CM_MGR:" fmt, ##args); \
+		}                                   \
+	} while (0)
+
+#define cm_printk(fmt, args...) \
+	do {                                    \
+		if (cm_debug_log & 0x1) {                \
+			pr_info("CM_MGR:" fmt, ##args); \
+		}                                   \
+	} while (0)
 
 spinlock_t cm_mgr_lock;
 
@@ -79,6 +89,11 @@ static unsigned long long cnt;
 static unsigned int test_max;
 static unsigned int prev_freq_idx[CM_MGR_CPU_CLUSTER];
 static unsigned int prev_freq[CM_MGR_CPU_CLUSTER];
+#ifdef CM_EMI_API
+static unsigned int total_emi_count;
+static unsigned int total_emi_avg_bw;
+static ktime_t cm_emi_start, cm_emi_end;
+#endif
 /* 0: < 50us */
 /* 1: 50~100us */
 /* 2: 100~200us */
@@ -119,16 +134,23 @@ static void update_v2f(int update, int debug)
 
 	for (j = 0; j < CM_MGR_CPU_CLUSTER; j++) {
 		for (i = 0; i < 16; i++) {
-#ifdef CONFIG_MTK_CPU_FREQ
-			_f = mt_cpufreq_get_freq_by_idx(j, i) / 1000;
-			_v = mt_cpufreq_get_volt_by_idx(j, i) / 100;
-#else
-			_f = 0;
-			_v = 0;
-#endif /* CONFIG_MTK_CPU_FREQ */
+#if defined(CONFIG_MACH_MT8168)
+			_f = mt_cpufreq_get_freq_by_idx(j,
+				CM_CPUFREQ_MAX_OPP - i) / 1000;
+			_v = mt_cpufreq_get_volt_by_idx(j,
+				CM_CPUFREQ_MAX_OPP - i) / 1000;
 			_v2f = (_v / 10) * (_v / 10) * _f / 100000;
+
 			if (update)
 				_v2f_all[i][j] = _v2f;
+#else
+			_f = mt_cpufreq_get_freq_by_idx(j, i) / 1000;
+			_v = mt_cpufreq_get_volt_by_idx(j, i) / 100;
+			_v2f = (_v / 10) * (_v / 10) * _f / 100000;
+
+			if (update)
+				_v2f_all[i][j] = _v2f;
+#endif
 			if (debug)
 				pr_debug("%d-i %.2d v %.8d f %.8d v2f %.8d\n",
 						j, i, _v, _f, _v2f);
@@ -173,6 +195,11 @@ static int cm_mgr_check_up_status(int level, int *cpu_ratio_idx)
 	for (i = 0; i < CM_MGR_CPU_CLUSTER; i++) {
 		cpu_power_up[i] = cpu_power_up_array[i] * v2f[i] / 100;
 		cpu_power_total += cpu_power_up[i];
+		cm_printk("%s cpu_power_up_array[%d] = %d\n", __func__,
+			i, cpu_power_up_array[i]);
+		cm_printk("%s v2f[%d] = %d\n", __func__, i, v2f[i]);
+		cm_printk("%s cpu_power_total = %d\n", __func__,
+				cpu_power_total);
 	}
 #else
 	for (i = 0; i < CM_MGR_CPU_CLUSTER; i++) {
@@ -190,7 +217,7 @@ static int cm_mgr_check_up_status(int level, int *cpu_ratio_idx)
 		if (vcore_dram_opp != CM_MGR_EMI_OPP) {
 			vcore_dram_opp = CM_MGR_EMI_OPP;
 #ifdef DEBUG_CM_MGR
-			pr_info("#@# %s(%d) vcore_dram_opp %d->%d\n",
+			cm_printk("#@# %s(%d) vcore_dram_opp %d->%d\n",
 					__func__, __LINE__,
 					vcore_dram_opp_cur, vcore_dram_opp);
 #endif /* DEBUG_CM_MGR */
@@ -204,7 +231,7 @@ static int cm_mgr_check_up_status(int level, int *cpu_ratio_idx)
 	idx = level;
 	vcore_power_up = vcore_power_gain(vcore_power_gain, total_bw, idx);
 #ifdef DEBUG_CM_MGR
-	pr_info("#@# vcore_power_up %d < cpu_power_total %d\n",
+	cm_printk("#@# vcore_power_up %d < cpu_power_total %d\n",
 			vcore_power_up, cpu_power_total);
 #endif /* DEBUG_CM_MGR */
 	if ((vcore_power_up * vcore_power_ratio_up[idx]) <
@@ -215,7 +242,7 @@ static int cm_mgr_check_up_status(int level, int *cpu_ratio_idx)
 				debounce_times_up = 0;
 			vcore_dram_opp = vcore_dram_opp_cur - 1;
 #ifdef DEBUG_CM_MGR
-			pr_info("#@# %s(%d) vcore_dram_opp up %d->%d\n",
+			cm_printk("#@# %s(%d) vcore_dram_opp up %d->%d\n",
 					__func__, __LINE__,
 					vcore_dram_opp_cur, vcore_dram_opp);
 #endif /* DEBUG_CM_MGR */
@@ -259,6 +286,11 @@ static int cm_mgr_check_down_status(int level, int *cpu_ratio_idx)
 	for (i = 0; i < CM_MGR_CPU_CLUSTER; i++) {
 		cpu_power_down[i] = cpu_power_down_array[i] * v2f[i] / 100;
 		cpu_power_total += cpu_power_down[i];
+		cm_printk("%s cpu_power_down_array[%d] = %d\n", __func__,
+			i, cpu_power_down_array[i]);
+		cm_printk("%s v2f[%d] = %d\n", __func__, i, v2f[i]);
+		cm_printk("%s cpu_power_total = %d\n", __func__,
+				cpu_power_total);
 	}
 #else
 	for (i = 0; i < CM_MGR_CPU_CLUSTER; i++) {
@@ -276,7 +308,7 @@ static int cm_mgr_check_down_status(int level, int *cpu_ratio_idx)
 		if (vcore_dram_opp != CM_MGR_EMI_OPP) {
 			vcore_dram_opp = CM_MGR_EMI_OPP;
 #ifdef DEBUG_CM_MGR
-			pr_info("#@# %s(%d) vcore_dram_opp %d->%d\n",
+			cm_printk("#@# %s(%d) vcore_dram_opp %d->%d\n",
 					__func__, __LINE__,
 					vcore_dram_opp_cur, vcore_dram_opp);
 #endif /* DEBUG_CM_MGR */
@@ -290,7 +322,7 @@ static int cm_mgr_check_down_status(int level, int *cpu_ratio_idx)
 	idx = level - 1;
 	vcore_power_down = vcore_power_gain(vcore_power_gain, total_bw, idx);
 #ifdef DEBUG_CM_MGR
-	pr_info("#@# vcore_power_down %d > cpu_power_total %d\n",
+	cm_printk("#@# vcore_power_down %d > cpu_power_total %d\n",
 			vcore_power_down, cpu_power_total);
 #endif /* DEBUG_CM_MGR */
 	if ((vcore_power_down * vcore_power_ratio_down[idx]) >
@@ -301,7 +333,7 @@ static int cm_mgr_check_down_status(int level, int *cpu_ratio_idx)
 				debounce_times_down = 0;
 			vcore_dram_opp = vcore_dram_opp_cur + 1;
 #ifdef DEBUG_CM_MGR
-			pr_info("#@# %s(%d) vcore_dram_opp down %d->%d\n",
+			cm_printk("#@# %s(%d) vcore_dram_opp down %d->%d\n",
 					__func__, __LINE__,
 					vcore_dram_opp_cur, vcore_dram_opp);
 #endif /* DEBUG_CM_MGR */
@@ -329,15 +361,6 @@ static void cm_mgr_perf_timer_fn(unsigned long data)
 
 void cm_mgr_perf_set_status(int enable)
 {
-#ifdef CM_PERF_HINT_OFFSET
-	qos_sram_write(CM_PERF_HINT_OFFSET,
-			(qos_sram_read(CM_PERF_HINT_OFFSET) & ~0x1) |
-			(enable & 0x1));
-#endif /* CM_PERF_HINT_OFFSET */
-
-	if (cm_mgr_disable_fb == 1 && cm_mgr_blank_status == 1)
-		enable = 0;
-
 	cm_mgr_perf_platform_set_force_status(enable);
 
 	if (cm_mgr_perf_force_enable)
@@ -376,6 +399,95 @@ void cm_mgr_perf_set_force_status(int enable)
 	}
 }
 
+#ifdef CM_EMI_API
+static void cm_emi_counter_pause(void)
+{
+	unsigned int value = readl(EMI_BMEN);
+
+	/* BW monitor */
+	writel(value | BUS_MON_PAUSE, EMI_BMEN);
+}
+
+static void cm_emi_counter_continue(void)
+{
+	unsigned int value = readl(EMI_BMEN);
+
+	/* BW monitor */
+	writel(value & (~BUS_MON_PAUSE), EMI_BMEN);
+}
+
+static void cm_emi_counter_enable(const unsigned int enable)
+{
+	unsigned int value = readl(EMI_BMEN);
+
+	if (enable == 0) {
+		/* disable monitor circuit */
+		/*bit3 =1	bit0 = 0-> clear*/
+		writel(value | BUS_MON_IDLE, EMI_BMEN);
+		writel(((value) | (BUS_MON_IDLE)) & ~(BUS_MON_EN), EMI_BMEN);
+		writel(((value) & ~(BUS_MON_IDLE)) & ~(BUS_MON_EN), EMI_BMEN);
+	} else {
+		/* enable monitor circuit */
+		/* bit3 =0	&	bit0=1 */
+		writel((value & ~(BUS_MON_IDLE)), EMI_BMEN);
+		writel((value & ~(BUS_MON_IDLE)) | (BUS_MON_EN), EMI_BMEN);
+	}
+}
+
+#define EMI_BMEN_DEFAULT_VALUE	  (0x00010000)
+
+static void cm_emi_counter_reset(void)
+{
+	writel(EMI_BMEN_DEFAULT_VALUE, EMI_BMEN);
+}
+
+void cm_emi_mon_init(void)
+{
+	cm_emi_counter_enable(0);
+	cm_emi_counter_reset();
+	cm_emi_counter_enable(1);
+}
+
+void cm_emi_mon_restart(void)
+{
+	cm_emi_counter_enable(0);
+	cm_emi_counter_continue();
+	cm_emi_counter_enable(1);
+}
+
+static int cm_get_total_emi_bw(void)
+{
+	unsigned long long result;
+
+	/* stop to counter for access amount for EMI */
+	cm_emi_counter_pause();
+
+	/* measure emi count of end time */
+	cm_emi_end = ktime_get();
+
+	/* delta time between start to end */
+	result = ktime_to_us(ktime_sub(cm_emi_end, cm_emi_start));
+
+	/* EMI count */
+	total_emi_count = readl(EMI_WSCT);
+
+	/* Count average bw */
+	total_emi_avg_bw = (total_emi_count * 8) / (unsigned int) result;
+
+	cm_bw_printk("%s total_emi_count = %d\n", __func__, total_emi_count);
+	cm_bw_printk("%s total_emi_avg_bw = %d, diff time = %lld us\n",
+		__func__, total_emi_avg_bw, result);
+
+	/* restart emi monitor */
+	cm_emi_mon_restart();
+
+	/* measure emi count of start time */
+	cm_emi_start = ktime_get();
+
+	return total_emi_avg_bw;
+}
+#endif
+
 void check_cm_mgr_status_internal(void)
 {
 	unsigned long long result = 0;
@@ -384,10 +496,8 @@ void check_cm_mgr_status_internal(void)
 	int level;
 	unsigned long flags;
 
-#if !defined(CONFIG_MACH_MT6771)
 	if (!is_dvfsrc_enabled())
 		return;
-#endif /* defined(CONFIG_MACH_MT6771) */
 
 	if (cm_mgr_enable == 0)
 		return;
@@ -403,10 +513,10 @@ void check_cm_mgr_status_internal(void)
 	if (cm_mgr_perf_force_enable)
 		return;
 
-	if (!cm_mgr_check_bw_status()) {
-		cm_mgr_set_dram_level(0);
+	vcore_dram_opp_cur = cm_mgr_get_dram_opp();
+
+	if (vcore_dram_opp_cur > CM_MGR_EMI_OPP)
 		return;
-	}
 
 	if (spin_trylock_irqsave(&cm_mgr_lock, flags)) {
 		int ret;
@@ -419,12 +529,6 @@ void check_cm_mgr_status_internal(void)
 		int cpu_ratio_idx[CM_MGR_CPU_COUNT];
 #endif /* PER_CPU_STALL_RATIO */
 		int i;
-
-		vcore_dram_opp_cur = cm_mgr_get_dram_opp();
-		if (vcore_dram_opp_cur > CM_MGR_EMI_OPP) {
-			spin_unlock_irqrestore(&cm_mgr_lock, flags);
-			return;
-		}
 
 		if (--cm_mgr_loop > 0)
 			goto cm_mgr_opp_end;
@@ -439,26 +543,38 @@ void check_cm_mgr_status_internal(void)
 
 			if (cpu >= CM_MGR_CPU_COUNT)
 				break;
-
-#ifdef CONFIG_MTK_CPU_FREQ
+#if defined(CONFIG_MACH_MT8168)
+			tmp = mt_cpufreq_get_cur_freq(
+				cpu / CM_MGR_CPU_LIMIT) / 100000;
+#else
 			tmp = mt_cpufreq_get_cur_phy_freq_no_lock(
 					cpu / CM_MGR_CPU_LIMIT) /
 				100000;
-#else
-			tmp = 0;
-#endif /* CONFIG_MTK_CPU_FREQ */
+#endif
 			sched_get_percpu_load2(cpu, 1, &rel_load, &abs_load);
+
 			cm_mgr_abs_load += abs_load * tmp;
 			cm_mgr_rel_load += rel_load * tmp;
 
 			cpu_load[cpu] = rel_load;
 			loading_acc[cpu] += rel_load;
+
+			cm_dprintk("%s cpufreq_cur_phy_freq = %d, cpu = %d\n",
+					__func__, tmp, cpu);
+			cm_dprintk("%s rel_load = %d, abs_load = %d\n",
+					__func__, rel_load, abs_load);
+			cm_dprintk("%s cm_rel_load = %d, cm_abs_load = %d\n",
+					__func__,
+					cm_mgr_rel_load,
+					cm_mgr_abs_load);
+
 		}
 		loading_cnt++;
 
 		if ((cm_mgr_abs_load < light_load_cps) &&
 				(vcore_dram_opp_cur == CM_MGR_EMI_OPP)) {
 			cps_valid = 0;
+			now = ktime_get();
 			goto cm_mgr_opp_end;
 		}
 #endif /* defined(LIGHT_LOAD) && defined(CONFIG_MTK_SCHED_RQAVG_US) */
@@ -477,7 +593,6 @@ void check_cm_mgr_status_internal(void)
 				prev_freq[1] / 1000);
 #endif /* USE_SINGLE_CLUSTER */
 #else
-#ifdef CONFIG_MTK_CPU_FREQ
 #ifdef USE_AVG_PMU
 #ifdef USE_SINGLE_CLUSTER
 		ret = cm_mgr_check_stall_ratio(
@@ -499,11 +614,17 @@ void check_cm_mgr_status_internal(void)
 				mt_cpufreq_get_cur_freq(1) / 1000);
 #endif /* USE_SINGLE_CLUSTER */
 #endif /* USE_AVG_PMU */
-#else
-		ret = 0;
-#endif /* CONFIG_MTK_CPU_FREQ */
 #endif /* USE_NEW_CPU_OPP */
-		total_bw = cm_mgr_get_bw() / 512;
+#if defined(CONFIG_MACH_MT6775) || defined(CONFIG_MACH_MT6771)
+		total_bw = dvfsrc_get_bw(QOS_TOTAL) / 512;
+#else
+
+#ifdef CM_EMI_API
+		total_bw = cm_get_total_emi_bw() / 512;
+#else
+		total_bw = dvfsrc_get_emi_bw(QOS_EMI_BW_TOTAL) / 512;
+#endif
+#endif /* defined(CONFIG_MACH_MT6775) || defined(CONFIG_MACH_MT6771) */
 		memset(count_ack, 0, ARRAY_SIZE(count_ack));
 
 		if (total_bw_value)
@@ -512,6 +633,8 @@ void check_cm_mgr_status_internal(void)
 			total_bw = vcore_power_array_size(cm_mgr_get_idx()) - 1;
 		if (total_bw < 0)
 			total_bw = 0;
+
+		cm_bw_printk("%s total_bw unit = %d\n", __func__, total_bw);
 
 		if (update_v2f_table == 1) {
 			update_v2f(1, 0);
@@ -544,15 +667,14 @@ void check_cm_mgr_status_internal(void)
 #ifdef USE_NEW_CPU_OPP
 			cpu_opp_cur[i] = prev_freq_idx[i];
 #else
-#ifdef CONFIG_MTK_CPU_FREQ
 			cpu_opp_cur[i] = mt_cpufreq_get_cur_freq_idx(i);
-#else
-			cpu_opp_cur[i] = 0;
-#endif /* CONFIG_MTK_CPU_FREQ */
 #endif /* USE_NEW_CPU_OPP */
 			v2f[i] = _v2f_all[cpu_opp_cur[i]][i];
 			cpu_power_up_array[i] = cpu_power_up[i] = 0;
 			cpu_power_down_array[i] = cpu_power_down[i] = 0;
+
+			cm_dprintk("%s cpu_opp_cur[%d] = %d\n",
+					__func__, i, cpu_opp_cur[i]);
 
 			/* calc scaled ratio */
 			ratio_scale[i] = (max_load[i] > 0) ?
@@ -562,8 +684,11 @@ void check_cm_mgr_status_internal(void)
 				ratio_scale[i] = 100;
 		}
 #ifdef DEBUG_CM_MGR
-		print_hex_dump(KERN_INFO, "cpu_opp_cur: ", DUMP_PREFIX_NONE, 16,
-				1, &cpu_opp_cur[0], sizeof(cpu_opp_cur), 0);
+		if (cm_debug_log & 0x8)
+			print_hex_dump(KERN_INFO, "cpu_opp_cur: ",
+					DUMP_PREFIX_NONE, 16,
+					1, &cpu_opp_cur[0],
+					sizeof(cpu_opp_cur), 0);
 #endif /* DEBUG_CM_MGR */
 
 		vcore_power_up = 0;
@@ -576,12 +701,15 @@ void check_cm_mgr_status_internal(void)
 				cpu_ratio_idx[i] = RATIO_COUNT;
 		}
 #ifdef DEBUG_CM_MGR
-		print_hex_dump(KERN_INFO, "ratio: ", DUMP_PREFIX_NONE, 16,
-				1, &ratio[0], sizeof(ratio), 0);
-		print_hex_dump(KERN_INFO, "cpu_ratio_idx: ",
-				DUMP_PREFIX_NONE, 16,
-				1, &cpu_ratio_idx[0],
-				sizeof(cpu_ratio_idx), 0);
+		if (cm_debug_log & 0x8) {
+			print_hex_dump(KERN_INFO, "ratio: ",
+					DUMP_PREFIX_NONE, 16,
+					1, &ratio[0], sizeof(ratio), 0);
+			print_hex_dump(KERN_INFO, "cpu_ratio_idx: ",
+					DUMP_PREFIX_NONE, 16,
+					1, &cpu_ratio_idx[0],
+					sizeof(cpu_ratio_idx), 0);
+		}
 #endif /* DEBUG_CM_MGR */
 
 		level = CM_MGR_EMI_OPP - vcore_dram_opp_cur;
@@ -649,25 +777,35 @@ cm_mgr_opp_end:
 
 void check_cm_mgr_status(unsigned int cluster, unsigned int freq)
 {
-#ifdef CONFIG_MTK_CPU_FREQ
 	int freq_idx = 0;
+
+#if defined(CONFIG_MACH_MT8168)
+	struct mtk_cpu_dvfs *p;
+
+	p = id_to_cpu_dvfs(cluster);
+	if (p)
+		freq_idx = search_available_freq_idx(p, freq, 0);
+#else
 	struct mt_cpu_dvfs *p;
 
 	p = id_to_cpu_dvfs(cluster);
 	if (p)
 		freq_idx = _search_available_freq_idx(p, freq, 0);
+#endif
 
 	if (freq_idx == prev_freq_idx[cluster])
 		return;
 
-	prev_freq_idx[cluster] = freq_idx;
-	prev_freq[cluster] = freq;
+#if defined(CONFIG_MACH_MT8168)
+	prev_freq_idx[cluster] = CM_CPUFREQ_MAX_OPP - freq_idx;
 #else
-	prev_freq_idx[cluster] = 0;
-	prev_freq[cluster] = 0;
-#endif /* CONFIG_MTK_CPU_FREQ */
+	prev_freq_idx[cluster] = freq_idx;
+#endif
 
-	cm_mgr_update_dram_by_cpu_opp(prev_freq_idx[CM_MGR_CPU_CLUSTER - 1]);
+	prev_freq[cluster] = freq;
+
+	cm_dprintk("%s prev_freq_idx =%d, prev_freq = %d\n", __func__,
+		prev_freq_idx[cluster], prev_freq[cluster]);
 
 	check_cm_mgr_status_internal();
 }
@@ -675,8 +813,10 @@ void check_cm_mgr_status(unsigned int cluster, unsigned int freq)
 void cm_mgr_enable_fn(int enable)
 {
 	cm_mgr_enable = enable;
+
 	if (!cm_mgr_enable)
-		cm_mgr_set_dram_level(-1);
+		cm_mgr_set_dram_level(0);
+
 #if defined(CONFIG_MTK_TINYSYS_SSPM_SUPPORT) && defined(USE_CM_MGR_AT_SSPM)
 	cm_mgr_to_sspm_command(IPI_CM_MGR_ENABLE,
 			cm_mgr_enable);
@@ -684,66 +824,6 @@ void cm_mgr_enable_fn(int enable)
 }
 
 #if defined(CONFIG_MTK_TINYSYS_SSPM_SUPPORT) && defined(USE_CM_MGR_AT_SSPM)
-#if defined(USE_SSMP_VER_V2)
-int cm_mgr_to_sspm_command(u32 cmd, int val)
-{
-	unsigned int ret = 0;
-	struct cm_mgr_data cm_mgr_d;
-
-	if (cm_sspm_ready != 1) {
-		pr_info("#@# %s(%d) sspm not ready(%d) to receive cmd(%d)\n",
-			__func__, __LINE__, cm_sspm_ready, cmd);
-		ret = -1;
-		return ret;
-	}
-	cm_ipi_ackdata = 0;
-
-	switch (cmd) {
-	case IPI_CM_MGR_INIT:
-	case IPI_CM_MGR_ENABLE:
-	case IPI_CM_MGR_OPP_ENABLE:
-	case IPI_CM_MGR_SSPM_ENABLE:
-	case IPI_CM_MGR_BLANK:
-	case IPI_CM_MGR_DISABLE_FB:
-	case IPI_CM_MGR_DRAM_TYPE:
-	case IPI_CM_MGR_CPU_POWER_RATIO_UP:
-	case IPI_CM_MGR_CPU_POWER_RATIO_DOWN:
-	case IPI_CM_MGR_VCORE_POWER_RATIO_UP:
-	case IPI_CM_MGR_VCORE_POWER_RATIO_DOWN:
-	case IPI_CM_MGR_DEBOUNCE_UP:
-	case IPI_CM_MGR_DEBOUNCE_DOWN:
-	case IPI_CM_MGR_DEBOUNCE_TIMES_RESET_ADB:
-	case IPI_CM_MGR_DRAM_LEVEL:
-	case IPI_CM_MGR_LIGHT_LOAD_CPS:
-	case IPI_CM_MGR_LOADING_ENABLE:
-	case IPI_CM_MGR_LOADING_LEVEL:
-	case IPI_CM_MGR_EMI_DEMAND_CHECK:
-	case IPI_CM_MGR_OPP_FREQ_SET:
-	case IPI_CM_MGR_OPP_VOLT_SET:
-	case IPI_CM_MGR_BCPU_WEIGHT_MAX_SET:
-	case IPI_CM_MGR_BCPU_WEIGHT_MIN_SET:
-		cm_mgr_d.cmd = cmd;
-		cm_mgr_d.arg = val;
-		ret = mtk_ipi_send_compl(&sspm_ipidev, IPIS_C_CM,
-		IPI_SEND_POLLING, &cm_mgr_d, CM_MGR_D_LEN, 2000);
-		if (ret != 0) {
-			pr_info("#@# %s(%d) cmd(%d) error, return %d\n",
-					__func__, __LINE__, cmd, ret);
-		} else if (!cm_ipi_ackdata) {
-			ret = cm_ipi_ackdata;
-			pr_info("#@# %s(%d) cmd(%d) ack fail %d\n",
-					__func__, __LINE__, cmd, ret);
-		}
-	break;
-	default:
-		pr_info("#@# %s(%d) wrong cmd(%d)!!!\n",
-			__func__, __LINE__, cmd);
-	break;
-	}
-
-	return ret;
-}
-#else
 int cm_mgr_to_sspm_command(u32 cmd, int val)
 {
 	unsigned int ret = 0;
@@ -769,9 +849,6 @@ int cm_mgr_to_sspm_command(u32 cmd, int val)
 	case IPI_CM_MGR_LIGHT_LOAD_CPS:
 	case IPI_CM_MGR_LOADING_ENABLE:
 	case IPI_CM_MGR_LOADING_LEVEL:
-	case IPI_CM_MGR_EMI_DEMAND_CHECK:
-	case IPI_CM_MGR_BCPU_WEIGHT_MAX_SET:
-	case IPI_CM_MGR_BCPU_WEIGHT_MIN_SET:
 		cm_mgr_d.cmd = cmd;
 		cm_mgr_d.arg = val;
 		ret = sspm_ipi_send_sync(IPI_ID_CM, IPI_OPT_POLLING,
@@ -793,7 +870,6 @@ int cm_mgr_to_sspm_command(u32 cmd, int val)
 
 	return ret;
 }
-#endif
 #endif /* CONFIG_MTK_TINYSYS_SSPM_SUPPORT */
 
 static int dbg_cm_mgr_status_proc_show(struct seq_file *m, void *v)
@@ -810,6 +886,12 @@ static int dbg_cm_mgr_status_proc_show(struct seq_file *m, void *v)
 	seq_printf(m, "100~199us = %d\n", time_cnt_data[2]);
 	seq_printf(m, "200~299us = %d\n", time_cnt_data[3]);
 	seq_printf(m, ">= 300us  = %d\n", time_cnt_data[4]);
+
+#ifdef CM_EMI_API
+	seq_printf(m, "total_emi_count = %d\n", total_emi_count);
+	seq_printf(m, "total_emi_avg_bw = %d\n", total_emi_avg_bw);
+#endif
+
 	time_cnt_data[0] = 0;
 	time_cnt_data[1] = 0;
 	time_cnt_data[2] = 0;
@@ -823,27 +905,6 @@ static int dbg_cm_mgr_status_proc_show(struct seq_file *m, void *v)
 }
 
 PROC_FOPS_RO(dbg_cm_mgr_status);
-
-void __weak dbg_cm_mgr_platform_show(struct seq_file *m) {}
-
-void __weak dbg_cm_mgr_platform_write(int len, const char *cmd, u32 val_1,
-	u32 val_2)
-{}
-
-#ifdef USE_CPU_TO_DRAM_MAP_NEW
-void cm_mgr_cpu_map_update_table(void)
-{
-	int i;
-
-	for (i = 0; i < CM_MGR_CPU_OPP_SIZE; i++) {
-		if (i < cm_mgr_cpu_map_skip_cpu_opp)
-			cm_mgr_cpu_opp_to_dram[i] = cm_mgr_cpu_map_emi_opp;
-		else
-			cm_mgr_cpu_opp_to_dram[i] =
-				PM_QOS_DDR_OPP_DEFAULT_VALUE;
-	}
-}
-#endif /* USE_CPU_TO_DRAM_MAP_NEW */
 
 static int dbg_cm_mgr_proc_show(struct seq_file *m, void *v)
 {
@@ -866,21 +927,6 @@ static int dbg_cm_mgr_proc_show(struct seq_file *m, void *v)
 			cm_mgr_perf_timer_enable);
 	seq_printf(m, "cm_mgr_perf_force_enable %d\n",
 			cm_mgr_perf_force_enable);
-#ifdef USE_CPU_TO_DRAM_MAP
-	seq_printf(m, "cm_mgr_cpu_map_dram_enable %d\n",
-			cm_mgr_cpu_map_dram_enable);
-#endif /* USE_CPU_TO_DRAM_MAP */
-#ifdef USE_CPU_TO_DRAM_MAP_NEW
-	seq_printf(m, "cm_mgr_cpu_map_emi_opp %d\n",
-			cm_mgr_cpu_map_emi_opp);
-	seq_printf(m, "cm_mgr_cpu_map_skip_cpu_opp %d\n",
-			cm_mgr_cpu_map_skip_cpu_opp);
-	seq_puts(m, "cm_mgr_cpu_opp_to_dram table");
-	for (i = 0; i < CM_MGR_CPU_OPP_SIZE; i++)
-		seq_printf(m, " %d", cm_mgr_cpu_opp_to_dram[i]);
-	seq_puts(m, "\n");
-#endif /* USE_CPU_TO_DRAM_MAP_NEW */
-
 	seq_printf(m, "cm_mgr_disable_fb %d\n", cm_mgr_disable_fb);
 	seq_printf(m, "light_load_cps %d\n", light_load_cps);
 	seq_printf(m, "total_bw_value %d\n", total_bw_value);
@@ -888,18 +934,8 @@ static int dbg_cm_mgr_proc_show(struct seq_file *m, void *v)
 	seq_printf(m, "cm_mgr_dram_level %d\n", cm_mgr_dram_level);
 	seq_printf(m, "cm_mgr_loading_level %d\n", cm_mgr_loading_level);
 	seq_printf(m, "cm_mgr_loading_enable %d\n", cm_mgr_loading_enable);
-	seq_printf(m, "cm_mgr_emi_demand_check %d\n", cm_mgr_emi_demand_check);
+	seq_printf(m, "cm_mgr_debug %d\n", cm_debug_log);
 
-#ifdef DEBUG_CM_PERF_OPP
-	seq_printf(m, "perfx cm_mgr_dram_opp %d (base: %d)\n",
-		cm_mgr_dram_opp_base, cm_mgr_dram_opp);
-	seq_printf(m, "perfx debounce_time_down_local %d (force: %d)\n",
-		debounce_times_perf_down_local,
-		debounce_times_perf_down_force_local);
-	seq_printf(m, "perfx pm_qos_update_request_status %d\n",
-		pm_qos_update_request_status);
-	seq_printf(m, "perfx cm_mgr_blank_status %d\n", cm_mgr_blank_status);
-#endif
 	seq_puts(m, "cpu_power_ratio_up");
 	for (i = 0; i < CM_MGR_EMI_OPP; i++)
 		seq_printf(m, " %d", cpu_power_ratio_up[i]);
@@ -920,13 +956,6 @@ static int dbg_cm_mgr_proc_show(struct seq_file *m, void *v)
 		seq_printf(m, " %d", vcore_power_ratio_down[i]);
 	seq_puts(m, "\n");
 
-#ifdef USE_BCPU_WEIGHT
-	seq_printf(m, "cpu_power_bcpu_weight_max %d\n",
-			cpu_power_bcpu_weight_max);
-	seq_printf(m, "cpu_power_bcpu_weight_min %d\n",
-			cpu_power_bcpu_weight_min);
-#endif /* USE_BCPU_WEIGHT */
-
 	seq_puts(m, "debounce_times_up_adb");
 	for (i = 0; i < CM_MGR_EMI_OPP; i++)
 		seq_printf(m, " %d", debounce_times_up_adb[i]);
@@ -945,6 +974,7 @@ static int dbg_cm_mgr_proc_show(struct seq_file *m, void *v)
 			debounce_times_perf_force_down);
 	seq_printf(m, "update_v2f_table %d\n", update_v2f_table);
 	seq_printf(m, "update %d\n", update);
+	seq_printf(m, "emi_latency %d\n", emi_latency);
 
 	for (count = 0; count < CM_MGR_MAX; count++) {
 		seq_printf(m, "vcore_power_gain_%d\n", count);
@@ -958,6 +988,10 @@ static int dbg_cm_mgr_proc_show(struct seq_file *m, void *v)
 			seq_puts(m, "\n");
 		}
 	}
+
+	seq_printf(m, "cm_debug_log %d\n", cm_debug_log);
+	seq_printf(m, "cm_max_opp %d\n", cm_max_opp);
+	seq_printf(m, "cm_min_opp %d\n", cm_min_opp);
 
 #ifdef PER_CPU_STALL_RATIO
 	for (count = 0; count < CM_MGR_MAX; count++) {
@@ -1021,8 +1055,6 @@ static int dbg_cm_mgr_proc_show(struct seq_file *m, void *v)
 
 	seq_puts(m, "\n");
 
-	dbg_cm_mgr_platform_show(m);
-
 	return 0;
 }
 
@@ -1035,7 +1067,7 @@ static struct device cm_mgr_device = {
 static void cm_mgr_update_fw(void)
 {
 	int j = 0;
-	const struct firmware *fw = NULL;
+	const struct firmware *fw;
 	int err;
 	int copy_size = 0;
 	int offset = 0;
@@ -1192,7 +1224,7 @@ static ssize_t dbg_cm_mgr_proc_write(struct file *file,
 	if (!strcmp(cmd, "cm_mgr_opp_enable")) {
 		cm_mgr_opp_enable = val_1;
 		if (!cm_mgr_opp_enable)
-			cm_mgr_set_dram_level(-1);
+			cm_mgr_set_dram_level(0);
 #if defined(CONFIG_MTK_TINYSYS_SSPM_SUPPORT) && defined(USE_CM_MGR_AT_SSPM)
 		cm_mgr_to_sspm_command(IPI_CM_MGR_OPP_ENABLE,
 				cm_mgr_opp_enable);
@@ -1200,7 +1232,7 @@ static ssize_t dbg_cm_mgr_proc_write(struct file *file,
 	} else if (!strcmp(cmd, "cm_mgr_enable")) {
 		cm_mgr_enable = val_1;
 		if (!cm_mgr_enable)
-			cm_mgr_set_dram_level(-1);
+			cm_mgr_set_dram_level(0);
 #if defined(CONFIG_MTK_TINYSYS_SSPM_SUPPORT) && defined(USE_CM_MGR_AT_SSPM)
 		cm_mgr_to_sspm_command(IPI_CM_MGR_ENABLE,
 				cm_mgr_enable);
@@ -1227,7 +1259,7 @@ static ssize_t dbg_cm_mgr_proc_write(struct file *file,
 	} else if (!strcmp(cmd, "cm_mgr_disable_fb")) {
 		cm_mgr_disable_fb = val_1;
 		if (cm_mgr_disable_fb == 1 && cm_mgr_blank_status == 1)
-			cm_mgr_set_dram_level(-1);
+			cm_mgr_set_dram_level(0);
 #if defined(CONFIG_MTK_TINYSYS_SSPM_SUPPORT) && defined(USE_CM_MGR_AT_SSPM)
 		cm_mgr_to_sspm_command(IPI_CM_MGR_DISABLE_FB,
 				cm_mgr_disable_fb);
@@ -1257,11 +1289,6 @@ static ssize_t dbg_cm_mgr_proc_write(struct file *file,
 		cm_mgr_loading_enable = val_1;
 #if defined(CONFIG_MTK_TINYSYS_SSPM_SUPPORT) && defined(USE_CM_MGR_AT_SSPM)
 		cm_mgr_to_sspm_command(IPI_CM_MGR_LOADING_ENABLE, val_1);
-#endif /* CONFIG_MTK_TINYSYS_SSPM_SUPPORT */
-	} else if (!strcmp(cmd, "cm_mgr_emi_demand_check")) {
-		cm_mgr_emi_demand_check = val_1;
-#if defined(CONFIG_MTK_TINYSYS_SSPM_SUPPORT) && defined(USE_CM_MGR_AT_SSPM)
-		cm_mgr_to_sspm_command(IPI_CM_MGR_EMI_DEMAND_CHECK, val_1);
 #endif /* CONFIG_MTK_TINYSYS_SSPM_SUPPORT */
 	} else if (!strcmp(cmd, "cpu_power_ratio_up")) {
 		if (ret == 3 && val_1 < CM_MGR_EMI_OPP)
@@ -1311,28 +1338,6 @@ static ssize_t dbg_cm_mgr_proc_write(struct file *file,
 		cm_mgr_to_sspm_command(IPI_CM_MGR_DEBOUNCE_TIMES_RESET_ADB,
 				debounce_times_reset_adb);
 #endif /* CONFIG_MTK_TINYSYS_SSPM_SUPPORT */
-#ifdef USE_BCPU_WEIGHT
-	} else if (!strcmp(cmd, "cpu_power_bcpu_weight_max")) {
-		if (cpu_power_bcpu_weight_max < cpu_power_bcpu_weight_min) {
-			ret = -1;
-		} else {
-			cpu_power_bcpu_weight_max = val_1;
-#if defined(CONFIG_MTK_TINYSYS_SSPM_SUPPORT) && defined(USE_CM_MGR_AT_SSPM)
-			cm_mgr_to_sspm_command(IPI_CM_MGR_BCPU_WEIGHT_MAX_SET,
-					val_1);
-#endif /* CONFIG_MTK_TINYSYS_SSPM_SUPPORT */
-		}
-	} else if (!strcmp(cmd, "cpu_power_bcpu_weight_min")) {
-		if (cpu_power_bcpu_weight_max < cpu_power_bcpu_weight_min) {
-			ret = -1;
-		} else {
-			cpu_power_bcpu_weight_min = val_1;
-#if defined(CONFIG_MTK_TINYSYS_SSPM_SUPPORT) && defined(USE_CM_MGR_AT_SSPM)
-			cm_mgr_to_sspm_command(IPI_CM_MGR_BCPU_WEIGHT_MIN_SET,
-					val_1);
-#endif /* CONFIG_MTK_TINYSYS_SSPM_SUPPORT */
-		}
-#endif /* USE_BCPU_WEIGHT */
 	} else if (!strcmp(cmd, "debounce_times_perf_down")) {
 		debounce_times_perf_down = val_1;
 	} else if (!strcmp(cmd, "debounce_times_perf_force_down")) {
@@ -1341,6 +1346,8 @@ static ssize_t dbg_cm_mgr_proc_write(struct file *file,
 		update_v2f_table = !!val_1;
 	} else if (!strcmp(cmd, "update")) {
 		cm_mgr_update_fw();
+	} else if (!strcmp(cmd, "emi_latency")) {
+		cm_mgr_emi_latency(val_1);
 	} else if (!strcmp(cmd, "1")) {
 		/* cm_mgr_perf_force_enable */
 		cm_mgr_perf_force_enable = 1;
@@ -1349,22 +1356,19 @@ static ssize_t dbg_cm_mgr_proc_write(struct file *file,
 		/* cm_mgr_perf_force_enable */
 		cm_mgr_perf_force_enable = 0;
 		cm_mgr_perf_set_force_status(cm_mgr_perf_force_enable);
-#ifdef USE_CPU_TO_DRAM_MAP
-	} else if (!strcmp(cmd, "cm_mgr_cpu_map_dram_enable")) {
-		cm_mgr_cpu_map_dram_enable = !!val_1;
-#endif /* USE_CPU_TO_DRAM_MAP */
-#ifdef USE_CPU_TO_DRAM_MAP_NEW
-	} else if (!strcmp(cmd, "cm_mgr_cpu_map_skip_cpu_opp")) {
-		cm_mgr_cpu_map_skip_cpu_opp = val_1;
-		cm_mgr_cpu_map_update_table();
-	} else if (!strcmp(cmd, "cm_mgr_cpu_map_emi_opp")) {
-		cm_mgr_cpu_map_emi_opp = val_1;
-		cm_mgr_cpu_map_update_table();
-#endif /* USE_CPU_TO_DRAM_MAP_NEW */
-	} else {
-		dbg_cm_mgr_platform_write(ret, cmd, val_1, val_2);
+	} else if (!strcmp(cmd, "cm_mgr_debug")) {
+#if defined(CONFIG_MACH_MT8168)
+		cm_debug_log = val_1;
+#endif
+	} else if (!strcmp(cmd, "cm_max_opp")) {
+#if defined(CONFIG_MACH_MT8168)
+		cm_max_opp = val_1;
+#endif
+	} else if (!strcmp(cmd, "cm_min_opp")) {
+#if defined(CONFIG_MACH_MT8168)
+		cm_min_opp = val_1;
+#endif
 	}
-
 out:
 	free_page((unsigned long)buf);
 
@@ -1401,7 +1405,7 @@ static int create_cm_mgr_debug_fs(void)
 
 	for (i = 0; i < ARRAY_SIZE(entries); i++) {
 		if (!proc_create_data
-		    (entries[i].name, 0660,
+		    (entries[i].name, 0640,
 		     dir, entries[i].fops, entries[i].data))
 			pr_info("%s(), create /proc/cm_mgr/%s failed\n",
 					__func__,
@@ -1413,10 +1417,9 @@ static int create_cm_mgr_debug_fs(void)
 
 int __weak cm_mgr_platform_init(void)
 {
+
 	return 0;
 }
-
-void __weak cm_mgr_setup_cpu_dvfs_info(void) {}
 
 int __init cm_mgr_module_init(void)
 {
@@ -1436,20 +1439,6 @@ int __init cm_mgr_module_init(void)
 
 	/* SW Governor Report */
 	spin_lock_init(&cm_mgr_lock);
-
-#if defined(CONFIG_MTK_TINYSYS_SSPM_SUPPORT) && defined(USE_CM_MGR_AT_SSPM)
-#if defined(USE_SSMP_VER_V2)
-	r = mtk_ipi_register(&sspm_ipidev, IPIS_C_CM, NULL, NULL,
-				(void *) &cm_ipi_ackdata);
-	if (r) {
-		pr_info("[SSPM] IPIS_C_CM ipi_register fail, ret %d\n", r);
-		cm_sspm_ready = -1;
-		return -1;
-	}
-	pr_info("SSPM is ready to service CM IPI\n");
-	cm_sspm_ready = 1;
-#endif
-#endif /* CONFIG_MTK_TINYSYS_SSPM_SUPPORT */
 
 	r = cm_mgr_platform_init();
 	if (r) {
@@ -1472,32 +1461,11 @@ int __init cm_mgr_module_init(void)
 #if defined(CONFIG_MTK_TINYSYS_SSPM_SUPPORT) && defined(USE_CM_MGR_AT_SSPM)
 	cm_mgr_to_sspm_command(IPI_CM_MGR_INIT, 0);
 
-	cm_mgr_setup_cpu_dvfs_info();
-
 	cm_mgr_to_sspm_command(IPI_CM_MGR_ENABLE,
 			cm_mgr_enable);
 
 	cm_mgr_to_sspm_command(IPI_CM_MGR_SSPM_ENABLE,
 			cm_mgr_sspm_enable);
-
-	cm_mgr_to_sspm_command(IPI_CM_MGR_EMI_DEMAND_CHECK,
-			cm_mgr_emi_demand_check);
-
-	cm_mgr_to_sspm_command(IPI_CM_MGR_LOADING_LEVEL,
-			cm_mgr_loading_level);
-
-	cm_mgr_to_sspm_command(IPI_CM_MGR_LOADING_ENABLE,
-			cm_mgr_loading_enable);
-
-	cm_mgr_to_sspm_command(IPI_CM_MGR_DEBOUNCE_TIMES_RESET_ADB,
-			debounce_times_reset_adb);
-#ifdef USE_BCPU_WEIGHT
-	cm_mgr_to_sspm_command(IPI_CM_MGR_BCPU_WEIGHT_MAX_SET,
-			cpu_power_bcpu_weight_max);
-
-	cm_mgr_to_sspm_command(IPI_CM_MGR_BCPU_WEIGHT_MIN_SET,
-			cpu_power_bcpu_weight_min);
-#endif /* USE_BCPU_WEIGHT */
 #endif /* CONFIG_MTK_TINYSYS_SSPM_SUPPORT */
 
 	return 0;

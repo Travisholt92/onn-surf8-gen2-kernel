@@ -29,7 +29,6 @@
 
 /* mt8173 */
 #define SMI_LARB_MMU_EN		0xf00
-#define SMI_LARB_MMU_EN_MT8167		0xfc0
 
 /* mt2701 */
 #define REG_SMI_SECUR_CON_BASE		0x5c0
@@ -52,9 +51,11 @@
 /* mt2712 */
 #define SMI_LARB_NONSEC_CON(id)	(0x380 + ((id) * 4))
 #define F_MMU_EN		BIT(0)
+
 #define SMI_LARB_SLP_CON		0x00c
 #define SLP_PROT_EN			BIT(0)
 #define SLP_PROT_RDY			BIT(16)
+
 /* mt8168 */
 #define MMSYS_HW_DCM_1ST_DIS_SET0	0x124
 #define MMSYS_HW_DCM_1ST_DIS_CLR0	0x128
@@ -208,13 +209,6 @@ static void mtk_smi_larb_config_port_mt8173(struct device *dev)
 	writel(*larb->mmu, larb->base + SMI_LARB_MMU_EN);
 }
 
-static void mtk_smi_larb_config_port_mt8167(struct device *dev)
-{
-	struct mtk_smi_larb *larb = dev_get_drvdata(dev);
-
-	writel(*larb->mmu, larb->base + SMI_LARB_MMU_EN_MT8167);
-}
-
 static void mtk_smi_larb_config_port_gen1(struct device *dev)
 {
 	struct mtk_smi_larb *larb = dev_get_drvdata(dev);
@@ -264,6 +258,7 @@ static void mtk_smi_larb_sleep_ctrl_mt8168(struct device *dev, bool toslp)
 	} else
 		writel_relaxed(0, base + SMI_LARB_SLP_CON);
 }
+
 static void
 mtk_smi_larb_unbind(struct device *dev, struct device *master, void *data)
 {
@@ -278,10 +273,6 @@ static const struct component_ops mtk_smi_larb_component_ops = {
 static const struct mtk_smi_larb_gen mtk_smi_larb_mt8173 = {
 	/* mt8173 do not need the port in larb */
 	.config_port = mtk_smi_larb_config_port_mt8173,
-};
-
-static const struct mtk_smi_larb_gen mtk_smi_larb_mt8167 = {
-	.config_port = mtk_smi_larb_config_port_mt8167,
 };
 
 static const struct mtk_smi_larb_gen mtk_smi_larb_mt2701 = {
@@ -311,10 +302,6 @@ static const struct of_device_id mtk_smi_larb_of_ids[] = {
 	{
 		.compatible = "mediatek,mt8173-smi-larb",
 		.data = &mtk_smi_larb_mt8173
-	},
-	{
-		.compatible = "mediatek,mt8167-smi-larb",
-		.data = &mtk_smi_larb_mt8167
 	},
 	{
 		.compatible = "mediatek,mt2701-smi-larb",
@@ -427,6 +414,7 @@ static int __maybe_unused mtk_smi_larb_resume(struct device *dev)
 
 	if (larb_gen->larb_sleep_ctrl)
 		larb_gen->larb_sleep_ctrl(dev, false);
+
 	/* Configure the basic setting for this larb */
 	larb_gen->config_port(dev);
 
@@ -500,10 +488,6 @@ static const struct of_device_id mtk_smi_common_of_ids[] = {
 		.data = &mtk_smi_common_gen2,
 	},
 	{
-		.compatible = "mediatek,mt8167-smi-common",
-		.data = &mtk_smi_common_gen2,
-	},
-	{
 		.compatible = "mediatek,mt2701-smi-common",
 		.data = &mtk_smi_common_gen1,
 	},
@@ -521,10 +505,6 @@ static const struct of_device_id mtk_smi_common_of_ids[] = {
 	},
 	{}
 };
-
-#ifdef CONFIG_MACH_MT8167
-static struct mtk_smi *gmtk_common_dev;
-#endif
 
 static int mtk_smi_common_probe(struct platform_device *pdev)
 {
@@ -585,23 +565,6 @@ static int mtk_smi_common_probe(struct platform_device *pdev)
 			return PTR_ERR(common->base);
 	}
 	pm_runtime_enable(dev);
-	platform_set_drvdata(pdev, common);
-
-#ifdef CONFIG_MACH_MT8167
-	/*
-	 * Without pm_runtime_get_sync(dev), the disp power domain
-	 * would be turn off after pm_runtime_enable, meanwhile disp
-	 * hw are still access register, this would cause system
-	 * abnormal.
-	 *
-	 * If we do not call pm_runtime_get_sync, then system would hang
-	 * in larb0's power domain attach, power domain SA and DE are
-	 * still checking that. We would like to bypass this first and
-	 * don't block the software flow.
-	 */
-	pm_runtime_get_sync(dev);
-	gmtk_common_dev = common;
-#endif
 
 	if (common->plat->support_dcm) {
 		struct device_node *mmsyscfg_node = NULL;
@@ -616,6 +579,7 @@ static int mtk_smi_common_probe(struct platform_device *pdev)
 		of_node_put(mmsyscfg_node);
 	}
 
+	platform_set_drvdata(pdev, common);
 	return 0;
 }
 
@@ -665,19 +629,10 @@ static struct platform_driver mtk_smi_common_driver = {
 		.pm             = &smi_common_pm_ops,
 	}
 };
-
-#ifdef CONFIG_MACH_MT8167
-/* put the disp power domain that we got in smi probe */
-static int __init mtk_smi_init_late(void)
-{
-	pm_runtime_put_sync(gmtk_common_dev->dev);
-	return 0;
-}
-#endif
 #else /* IS_ENABLED(CONFIG_MTK_SMI_EXT) */
 #include <linux/of_address.h>
 
-static u32 nr_larbs, nr_dev;
+static u32 nr_larbs;
 static struct mtk_smi_dev **smi_dev;
 
 s32 mtk_smi_clk_enable(struct mtk_smi_dev *smi)
@@ -714,18 +669,17 @@ void mtk_smi_clk_disable(struct mtk_smi_dev *smi)
 		pr_info("No such device or address\n");
 	else if (!smi->dev || !smi->clks)
 		pr_info("SMI%u no such device or address\n", smi->id);
-	else {
-		atomic_dec(&(smi->clk_cnts));
-		for (i = smi->nr_clks - 1; i > 0; i--)
-			clk_disable_unprepare(smi->clks[i]);
-	}
+
+	atomic_dec(&(smi->clk_cnts));
+	for (i = smi->nr_clks - 1; i > 0; i--)
+		clk_disable_unprepare(smi->clks[i]);
 }
 EXPORT_SYMBOL_GPL(mtk_smi_clk_disable);
 
 struct mtk_smi_dev *mtk_smi_dev_get(const u32 id)
 {
-	if (id > nr_dev)
-		pr_info("Invalid id: %u, nr_dev=%u\n", id, nr_dev);
+	if (id > nr_larbs)
+		pr_info("Invalid id: %u, nr_larbs=%u\n", id, nr_larbs);
 	else if (!smi_dev[id])
 		pr_info("SMI%u no such device or address\n", id);
 	else
@@ -766,7 +720,7 @@ static s32 mtk_smi_clks_get(struct mtk_smi_dev *smi)
 {
 	struct property *prop;
 	const char *name, *clk_names = "clock-names";
-	s32 i = 0, ret;
+	s32 i = 0;
 
 	if (!smi) {
 		pr_info("No such device or address\n");
@@ -776,10 +730,8 @@ static s32 mtk_smi_clks_get(struct mtk_smi_dev *smi)
 		return -ENXIO;
 	}
 
-	ret = of_property_count_strings(smi->dev->of_node, clk_names);
-	if (ret < 0)
-		return ret;
-	smi->nr_clks = (u32)ret;
+	smi->nr_clks = of_property_count_strings(smi->dev->of_node, clk_names);
+	/* MMDVFS */
 	smi->clks = devm_kcalloc(smi->dev, smi->nr_clks, sizeof(*smi->clks),
 		GFP_KERNEL);
 	if (!smi->clks)
@@ -807,9 +759,9 @@ static int mtk_smi_dev_probe(struct platform_device *pdev, const u32 id)
 	struct resource *res;
 	void __iomem *base;
 
-	if (id > nr_dev) {
+	if (id > nr_larbs) {
 		dev_dbg(&pdev->dev,
-			"Invalid id:%u, nr_dev=%u\n", id, nr_dev);
+			"Invalid id:%u, nr_larbs=%u\n", id, nr_larbs);
 		return -EINVAL;
 	}
 
@@ -829,8 +781,7 @@ static int mtk_smi_dev_probe(struct platform_device *pdev, const u32 id)
 		return PTR_ERR(base);
 	}
 	smi_dev[id]->base = base;
-	if (of_address_to_resource(smi_dev[id]->dev->of_node, 0, res))
-		return -EINVAL;
+	of_address_to_resource(smi_dev[id]->dev->of_node, 0, res);
 	dev_info(&pdev->dev,
 		"SMI%u base: VA=%p, PA=%pa\n", id, base, &res->start);
 
@@ -840,7 +791,7 @@ static int mtk_smi_dev_probe(struct platform_device *pdev, const u32 id)
 
 static int mtk_smi_larb_probe(struct platform_device *pdev)
 {
-	u32 id = 0;
+	u32 id;
 	s32 ret;
 
 	if (!pdev) {
@@ -850,7 +801,7 @@ static int mtk_smi_larb_probe(struct platform_device *pdev)
 
 	ret = of_property_read_u32(pdev->dev.of_node, "mediatek,smi-id", &id);
 	if (ret) {
-		dev_info(&pdev->dev, "LARB read failed:%d\n", ret);
+		dev_info(&pdev->dev, "LARB%u read failed:%d\n", id, ret);
 		return ret;
 	}
 	return mtk_smi_dev_probe(pdev, id);
@@ -858,7 +809,7 @@ static int mtk_smi_larb_probe(struct platform_device *pdev)
 
 static int mtk_smi_common_probe(struct platform_device *pdev)
 {
-	u32 id = 0, cnt = 0;
+	u32 id;
 	s32 ret;
 
 	if (!pdev) {
@@ -868,23 +819,13 @@ static int mtk_smi_common_probe(struct platform_device *pdev)
 
 	ret = of_property_read_u32(pdev->dev.of_node, "mediatek,smi-id", &id);
 	if (ret) {
-		dev_info(&pdev->dev, "COMMON read failed:%d\n", ret);
+		dev_info(&pdev->dev, "COMMON%u read failed:%d\n", id, ret);
 		return ret;
 	}
 	nr_larbs = id;
 
-	ret = of_property_read_u32(pdev->dev.of_node, "mediatek,smi-cnt", &cnt);
-	if (ret)
-		dev_dbg(&pdev->dev, "COMMON%u read all:%d failed:%d\n",
-			nr_larbs, cnt, ret);
-
-	if (!smi_dev) {
-		nr_dev = cnt ? cnt : (id + 1);
-		smi_dev = devm_kcalloc(
-			&pdev->dev, nr_dev, sizeof(*smi_dev), GFP_KERNEL);
-		dev_info(&pdev->dev, "COMMON%u nr_dev:%u\n", id, nr_dev);
-	}
-
+	smi_dev =
+		devm_kcalloc(&pdev->dev, id + 1, sizeof(*smi_dev), GFP_KERNEL);
 	if (!smi_dev)
 		return -ENOMEM;
 	return mtk_smi_dev_probe(pdev, id);
@@ -900,9 +841,6 @@ static const struct of_device_id mtk_smi_larb_of_ids[] = {
 static const struct of_device_id mtk_smi_common_of_ids[] = {
 	{
 		.compatible = "mediatek,smi_common",
-	},
-	{
-		.compatible = "mediatek,smi_sub_common",
 	},
 	{}
 };
@@ -957,9 +895,6 @@ err_unreg_smi:
 
 #if !IS_ENABLED(CONFIG_MTK_SMI_EXT)
 module_init(mtk_smi_init);
-#ifdef CONFIG_MACH_MT8167
-late_initcall(mtk_smi_init_late);
-#endif
 #else
 arch_initcall_sync(mtk_smi_init);
 #endif

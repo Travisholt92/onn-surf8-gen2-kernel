@@ -23,16 +23,13 @@
 
 #include <mt_emi.h>
 #include "emi_ctrl_v1.h"
+/* #include <mtk_dramc.h> */
 
 static void __iomem *CEN_EMI_BASE;
 static void __iomem *CHN_EMI_BASE[MAX_CH];
-#ifdef ENABLE_EMI_DEBUG_API
-static void __iomem *EMI_DBG_BASE[MAX_DBG_NR];
-#endif
 static void __iomem *EMI_MPU_BASE;
 
 static struct emi_info_t emi_info;
-static unsigned int emi_dcm;
 
 static int emi_probe(struct platform_device *pdev);
 
@@ -51,11 +48,11 @@ static int ddr_info_show(struct seq_file *m, void *v)
 	ddr_info = ((density >> 2) & 0xF00) | get_dram_mr(5);
 
 	ret += snprintf(buf + ret, sizeof(buf) - ret,
-		"ddr_info:     0x%x\n", ddr_info);
+		"ddr_info:	   0x%x\n", ddr_info);
 	ret += snprintf(buf + ret, sizeof(buf) - ret,
 		"DRAM density: %d MB\n", density);
 	ret += snprintf(buf + ret, sizeof(buf) - ret,
-		"vendor ID:    0x%x\n", get_dram_mr(5));
+		"vendor ID:	   0x%x\n", get_dram_mr(5));
 
 	seq_write(m, buf, ret);
 
@@ -81,7 +78,7 @@ static int emi_remove(struct platform_device *dev)
 
 #ifdef CONFIG_OF
 static const struct of_device_id emi_of_ids[] = {
-	{.compatible = "mediatek,emi",},
+	{.compatible = "mediatek,mt8168-emi",},
 	{}
 };
 #endif
@@ -169,27 +166,14 @@ static int emi_probe(struct platform_device *pdev)
 			return -EINVAL;
 		}
 	}
-#ifdef ENABLE_EMI_DEBUG_API
-	for (i = 0; i < MAX_DBG_NR; i++) {
-		res = platform_get_resource(pdev, IORESOURCE_MEM,
-					    2 + MAX_CH + i);
-		EMI_DBG_BASE[i] = devm_ioremap_resource(&pdev->dev, res);
-		if (IS_ERR(EMI_DBG_BASE[i])) {
-			pr_debug("[EMI] unable to map dbg\n");
-			return -EINVAL;
-		}
-	}
 
-	of_property_read_u32(pdev->dev.of_node,
-				"emi_dcm", &emi_dcm);
 	plat_debug_api_init();
-#endif
+
 	pr_info("[EMI] get CEN_EMI_BASE @ %p\n", mt_cen_emi_base_get());
 	pr_info("[EMI] get EMI_MPU_BASE @ %p\n", mt_emi_mpu_base_get());
 	for (i = 0; i < MAX_CH; i++)
 		pr_info("[EMI] get CH%d_EMI_BASE @ %p\n",
 			i, mt_chn_emi_base_get(i));
-
 	proc_entry = proc_create("ddr_info", 0444, NULL, &ddr_info_proc_fops);
 
 #if ENABLE_BWL
@@ -207,6 +191,9 @@ static int emi_probe(struct platform_device *pdev)
 #if ENABLE_MBW
 	mbw_init(&emi_ctrl);
 #endif
+#if ENABLE_BWG
+	bw_timer_init();
+#endif
 
 	return 0;
 }
@@ -217,7 +204,7 @@ static int emi_probe(struct platform_device *pdev)
 static int __init emi_ctrl_init(void)
 {
 	int ret;
-	int i;
+//	int i;
 	struct device_node *node;
 
 	/* register EMI ctrl interface */
@@ -226,7 +213,8 @@ static int __init emi_ctrl_init(void)
 		pr_err("[EMI/BWL] fail to register emi_ctrl driver\n");
 
 	/* get EMI info from boot tags */
-	node = of_find_compatible_node(NULL, NULL, "mediatek,emi");
+	node = of_find_compatible_node(NULL, NULL, "mediatek,mt8168-emi");
+#if 0
 	if (node) {
 		ret = of_property_read_u32(node,
 			"emi_info,dram_type", &(emi_info.dram_type));
@@ -252,7 +240,7 @@ static int __init emi_ctrl_init(void)
 	pr_info("[EMI] rk_num(%d)\n", get_rk_num());
 	for (i = 0; i < get_rk_num(); i++)
 		pr_info("[EMI] rank%d_size(0x%x)", i, get_rank_size(i));
-
+#endif
 	return 0;
 }
 
@@ -268,7 +256,8 @@ module_exit(emi_ctrl_exit);
 
 unsigned int get_dram_type(void)
 {
-	return (emi_info.dram_type & 0xF);
+	/* return get_ddr_type(); */
+	return 0;
 }
 
 unsigned int get_dram_mr(unsigned int index)
@@ -283,12 +272,12 @@ unsigned int get_dram_mr(unsigned int index)
 
 unsigned int get_ch_num(void)
 {
-	return emi_info.ch_num;
+	return 2;
 }
 
 unsigned int get_rk_num(void)
 {
-	return emi_info.rk_num;
+	return 1;
 }
 
 unsigned int get_rank_size(unsigned int rank_index)
@@ -321,25 +310,8 @@ void __iomem *mt_chn_emi_base_get(unsigned int channel_index)
 }
 EXPORT_SYMBOL(mt_chn_emi_base_get);
 
-#ifdef ENABLE_EMI_DEBUG_API
-void __iomem *mt_emi_dbg_base_get(unsigned int index)
-{
-	if (index < MAX_DBG_NR)
-		return EMI_DBG_BASE[index];
-
-	return NULL;
-}
-EXPORT_SYMBOL(mt_emi_dbg_base_get);
-#endif
-
 void __iomem *mt_emi_mpu_base_get(void)
 {
 	return EMI_MPU_BASE;
 }
 EXPORT_SYMBOL(mt_emi_mpu_base_get);
-
-unsigned int mt_emi_dcm_config(void)
-{
-	return emi_dcm;
-}
-EXPORT_SYMBOL(mt_emi_dcm_config);
