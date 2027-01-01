@@ -177,7 +177,7 @@ static inline bool SYSRAM_UserIsUnlocked(enum SYSRAM_USER_ENUM const User)
 static void SYSRAM_LockUser(enum SYSRAM_USER_ENUM const User,
 			    unsigned int const Size)
 {
-	if (User < 0 || SYSRAM_UserIsLocked(User))
+	if (SYSRAM_UserIsLocked(User))
 		return;
 
 	Sysram.TotalUserCount++;
@@ -188,6 +188,7 @@ static void SYSRAM_LockUser(enum SYSRAM_USER_ENUM const User,
 	if ((1 << User) & SysramLogUserMask) {
 		struct SYSRAM_USER_STRUCT *const pUserInfo =
 			&Sysram.UserInfo[User];
+
 		LOG_MSG("[%s][%u bytes]OK, Time(%u.%06u)", SysramUserName[User],
 			Sysram.AllocatedSize[User], pUserInfo->TimeS,
 			pUserInfo->TimeUS);
@@ -197,7 +198,7 @@ static void SYSRAM_LockUser(enum SYSRAM_USER_ENUM const User,
  */
 static void SYSRAM_UnlockUser(enum SYSRAM_USER_ENUM const User)
 {
-	if (User < 0 || SYSRAM_UserIsUnlocked(User))
+	if (SYSRAM_UserIsUnlocked(User))
 		return;
 	/* Debug Log. */
 	if ((1 << User) & SysramLogUserMask) {
@@ -207,6 +208,7 @@ static void SYSRAM_UnlockUser(enum SYSRAM_USER_ENUM const User)
 		unsigned long long Time64 = 0;
 
 		SYSRAM_GetTime(&Time64, &Sec, &USec);
+
 		LOG_MSG("[%s][%u bytes]Time(%u.%06u - %u.%06u)(%u.%06u)",
 			SysramUserName[User], Sysram.AllocatedSize[User],
 			pUserInfo->TimeS, pUserInfo->TimeUS, Sec, USec,
@@ -373,11 +375,6 @@ SYSRAM_AllocUserPhy(enum SYSRAM_USER_ENUM const User, unsigned int const Size,
 				/* pSplitNode pointers to the next available*/
 				/* (free) node. */
 				pSplitNode = SYSRAM_AllocNode(pMemPoolInfo);
-				if (!pSplitNode) {
-					LOG_MSG("pSplitNode is null");
-					return 0;
-				}
-
 				pSplitNode->Offset =
 					pCurrNode->Offset + ActualSize;
 				pSplitNode->Length =
@@ -606,7 +603,7 @@ EXIT:
  */
 static void SYSRAM_IOC_Free(enum SYSRAM_USER_ENUM User)
 {
-	if (User < 0 || SYSRAM_IsBadOwner(User)) {
+	if (SYSRAM_IsBadOwner(User)) {
 		LOG_MSG("User(%d) out of range(%d)", User, SYSRAM_USER_AMOUNT);
 		return;
 	}
@@ -823,7 +820,7 @@ static int SYSRAM_Flush(struct file *pFile, fl_owner_t Id)
  */
 static int SYSRAM_mmap(struct file *pFile, struct vm_area_struct *pVma)
 {
-	unsigned long length = 0;
+	long length = 0;
 	unsigned int pfn = 0x0;
 	/* LOG_MSG(""); */
 	pVma->vm_page_prot = pgprot_noncached(pVma->vm_page_prot);
@@ -1184,8 +1181,8 @@ static int __init SYSRAM_Init(void)
 
 /* FIX-ME: linux-3.10 procfs API changed */
 #if 1
-	proc_create("sysram", 0440, NULL, &fsysram_proc_fops);
-	proc_create("sysram_flag", 0440, NULL, &fsysram_flag_proc_fops);
+	proc_create("sysram", 0000, NULL, &fsysram_proc_fops);
+	proc_create("sysram_flag", 0000, NULL, &fsysram_flag_proc_fops);
 #else
 	pEntry = create_proc_entry("sysram", 0, NULL);
 	if (pEntry) {

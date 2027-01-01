@@ -106,7 +106,7 @@ static const struct file_operations name ## _proc_fops = { \
 
 #define PROC_ENTRY(name)	{__stringify(name), &name ## _proc_fops}
 
-#define PICACHU_PROC_ENTRY_ATTR (0660)
+#define PICACHU_PROC_ENTRY_ATTR (0664)
 
 struct picachu_info {
 	/*
@@ -172,13 +172,13 @@ static ssize_t addr_store(
 	struct device_attribute *attr,
 	const char *buf,
 	size_t count);
-static DEVICE_ATTR(addr, 0660, addr_show, addr_store);
+static DEVICE_ATTR(addr, 0664, addr_show, addr_store);
 
 static ssize_t log_show(
 	struct device *dev,
 	struct device_attribute *attr,
 	char *buf);
-static DEVICE_ATTR(log, 0440, log_show, NULL);
+static DEVICE_ATTR(log, 0444, log_show, NULL);
 
 static const struct file_operations picachu_ops = {
 	.owner = THIS_MODULE
@@ -187,7 +187,7 @@ static const struct file_operations picachu_ops = {
 struct miscdevice picachu_device = {
 	.minor = MISC_DYNAMIC_MINOR-1,
 	.name = "picachu",
-	.mode = 0660,
+	.mode = 0664,
 	.fops = &picachu_ops
 };
 
@@ -386,18 +386,10 @@ static ssize_t addr_show(
 
 	len = snprintf(buf, PAGE_SIZE, "picachu_log_phys_addr=0x%X\n",
 		picachu_log_phys_addr);
-	if (len < 0)
-		return 0;
-
 	len += snprintf(buf+len, PAGE_SIZE-len, "picachu_log_addr=0x%p\n",
 		picachu_log_addr);
-	if (len < 0)
-		return 0;
-
 	len += snprintf(buf+len, PAGE_SIZE-len, "dump_log_size=%d\n",
 		dump_log_size);
-	if (len < 0)
-		return 0;
 
 	return len;
 }

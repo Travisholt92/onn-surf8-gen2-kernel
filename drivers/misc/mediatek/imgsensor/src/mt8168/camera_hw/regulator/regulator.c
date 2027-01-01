@@ -198,7 +198,7 @@ static enum IMGSENSOR_RETURN regulator_init(void *pinstance)
 		of_find_compatible_node(NULL, NULL, "mediatek,camera_hw");
 
 	if (pdevice->of_node == NULL) {
-		cam_pr_err("regulator get cust camera node failed!\n");
+		cam_pr_debug("regulator get cust camera node failed!\n");
 		pdevice->of_node = pof_node;
 		return IMGSENSOR_RETURN_ERROR;
 	}
@@ -208,7 +208,7 @@ static enum IMGSENSOR_RETURN regulator_init(void *pinstance)
 		    regulator_get(pdevice, pregulator_ctrl->pregulator_type);
 
 		if (preg->pregulator[i] == NULL)
-			cam_pr_err("regulator[%d]  %s fail!\n",
+			cam_pr_debug("regulator[%d]  %s fail!\n",
 				i, pregulator_ctrl->pregulator_type);
 
 		atomic_set(&preg->enable_cnt[i], 0);
@@ -277,14 +277,14 @@ static enum IMGSENSOR_RETURN regulator_set(
 				regulator_voltage[
 				pin_state - IMGSENSOR_HW_PIN_STATE_LEVEL_0])) {
 
-				cam_pr_err("[regulator]fail to regulator_set_voltage, powertype:%d powerId:%d\n",
+				cam_pr_debug("[regulator]fail to regulator_set_voltage, powertype:%d powerId:%d\n",
 					pin,
 					regulator_voltage[
 					pin_state -
 					IMGSENSOR_HW_PIN_STATE_LEVEL_0]);
 			}
 			if (regulator_enable(pregulator)) {
-				cam_pr_err("[regulator]fail to regulator_enable, powertype:%d powerId:%d\n",
+				cam_pr_debug("[regulator]fail to regulator_enable, powertype:%d powerId:%d\n",
 					pin,
 					regulator_voltage[
 					pin_state -
@@ -297,7 +297,7 @@ static enum IMGSENSOR_RETURN regulator_set(
 				cam_pr_debug("[regulator]%d is enabled\n", pin);
 
 				if (regulator_disable(pregulator)) {
-					cam_pr_err(
+					cam_pr_debug(
 						"[regulator]fail to regulator_disable, powertype: %d\n",
 						pin);
 					return IMGSENSOR_RETURN_ERROR;
@@ -306,7 +306,7 @@ static enum IMGSENSOR_RETURN regulator_set(
 			atomic_dec(enable_cnt);
 		}
 	} else {
-		cam_pr_err("regulator == NULL %d %d %d\n",
+		cam_pr_debug("regulator == NULL %d %d %d\n",
 		    reg_type_offset,
 		    pin,
 		    IMGSENSOR_HW_PIN_AVDD);
