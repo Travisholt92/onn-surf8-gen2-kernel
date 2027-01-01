@@ -665,6 +665,11 @@ static int mt_charger_resume(struct device *dev)
 	struct platform_device *pdev = to_platform_device(dev);
 	struct mt_charger *mt_charger = platform_get_drvdata(pdev);
 
+	if (!mt_charger) {
+		pr_info("%s: get mt_charger failed\n", __func__);
+		return -ENODEV;
+	}
+
 	power_supply_changed(mt_charger->chg_psy);
 	power_supply_changed(mt_charger->ac_psy);
 	power_supply_changed(mt_charger->usb_psy);
