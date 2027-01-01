@@ -48,6 +48,7 @@ static struct {
 	{LYE_OPT_DUAL_PIPE, 0, "LYE_OPT_DUAL_PIPE"}, /* must enable */
 	{LYE_OPT_EXT_LAYER, 0, "LYE_OPT_EXTENDED_LAYER"},   /* must enable */
 	{LYE_OPT_RPO, 0, "LYE_OPT_RPO"}, /* not use now */
+	{LYE_OPT_CLEAR_LAYER, 0, "LYE_OPT_CLEAR_LAYER"},
 };
 
 void set_layering_opt(enum LYE_HELPER_OPT opt, int value)

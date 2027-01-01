@@ -498,7 +498,6 @@ struct layer_config {
 	unsigned int src_offset_x, src_offset_y;
 	unsigned int src_width, src_height;
 	unsigned int layer_caps;
-	int secure_layer;
 	unsigned int clip; /* drv internal use */
 	__u8 compress;
 };
