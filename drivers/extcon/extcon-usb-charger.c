@@ -27,8 +27,14 @@
 #include <linux/slab.h>
 #include <linux/workqueue.h>
 #include <linux/pinctrl/consumer.h>
+#include <linux/pm_wakeup.h>
+#include <linux/timer.h>
 
 #define USB_GPIO_DEBOUNCE_MS	20	/* ms */
+#define RESUME_TIMER_JIFFIES	1000
+
+static struct wakeup_source otg_lock;
+static unsigned long resume_jiffies;
 
 struct usb_extcon_info {
 	struct device *dev;
@@ -36,9 +42,11 @@ struct usb_extcon_info {
 
 	struct gpio_desc *id_gpiod;
 	int id_irq;
+	int irq_disabled;
 
 	unsigned long debounce_jiffies;
 	struct delayed_work wq_detcable;
+	struct timer_list resume_timer;
 };
 
 static const unsigned int usb_extcon_cable[] = {
@@ -75,11 +83,33 @@ static void usb_extcon_detect_cable(struct work_struct *work)
 	id = info->id_gpiod ?
 		gpiod_get_value_cansleep(info->id_gpiod) : 1;
 
+	/* no suspend while an OTG device is plugged in */
+	__pm_stay_awake(&otg_lock);
+
 	/* at first we clean states which are no longer active */
-	if (id)
+	if (id) {
 		extcon_set_state_sync(info->edev, EXTCON_USB_HOST, false);
-	else
+		if (otg_lock.active) {
+			printk("otg_lock.active == 1 and Device was unplug\n");
+			__pm_relax(&otg_lock);
+		}
+	} else {
 		extcon_set_state_sync(info->edev, EXTCON_USB_HOST, true);
+	}
+}
+
+/* the ID interrupt is switched on again some time after resume */
+static void resume_timer_func(unsigned long data)
+{
+	struct usb_extcon_info *info = (struct usb_extcon_info *)data;
+
+	pr_info("%s: delta jiffies = %d\n", __func__,
+		jiffies_to_msecs(jiffies - resume_jiffies));
+
+	if (info->id_gpiod && info->irq_disabled > 0) {
+		enable_irq(info->id_irq);
+		info->irq_disabled--;
+	}
 }
 
 static irqreturn_t usb_irq_handler(int irq, void *dev_id)
@@ -135,11 +165,16 @@ static int usb_extcon_probe(struct platform_device *pdev)
 
 	INIT_DELAYED_WORK(&info->wq_detcable, usb_extcon_detect_cable);
 
+	init_timer(&info->resume_timer);
+	info->resume_timer.function = resume_timer_func;
+	info->resume_timer.data = (unsigned long)info;
+
 	info->id_irq = gpiod_to_irq(info->id_gpiod);
 	if (info->id_irq < 0) {
 		dev_err(dev, "failed to get ID IRQ\n");
 		return info->id_irq;
 	}
+	info->irq_disabled = 0;
 
 	ret = devm_request_threaded_irq(dev, info->id_irq, NULL,
 					usb_irq_handler,
@@ -153,10 +188,13 @@ static int usb_extcon_probe(struct platform_device *pdev)
 	}
 
 	platform_set_drvdata(pdev, info);
-	device_set_wakeup_capable(&pdev->dev, true);
+	device_init_wakeup(&pdev->dev, true);
 
 	/* Perform initial detection */
 	usb_extcon_detect_cable(&info->wq_detcable.work);
+
+	/* the stock kernel does this after the first detection, too */
+	wakeup_source_init(&otg_lock, "otg_lock suspend lock");
 
 	return 0;
 }
@@ -166,6 +204,7 @@ static int usb_extcon_remove(struct platform_device *pdev)
 	struct usb_extcon_info *info = platform_get_drvdata(pdev);
 
 	cancel_delayed_work_sync(&info->wq_detcable);
+	del_timer(&info->resume_timer);
 	device_init_wakeup(&pdev->dev, false);
 
 	return 0;
@@ -190,8 +229,10 @@ static int usb_extcon_suspend(struct device *dev)
 	 * as GPIOs used behind I2C subsystem might not be
 	 * accessible until resume completes. So disable IRQ.
 	 */
-	if (info->id_gpiod)
+	if (info->id_gpiod && info->irq_disabled <= 0) {
 		disable_irq(info->id_irq);
+		info->irq_disabled++;
+	}
 
 	if (!device_may_wakeup(dev))
 		pinctrl_pm_select_sleep_state(dev);
@@ -215,11 +256,10 @@ static int usb_extcon_resume(struct device *dev)
 		}
 	}
 
-	if (info->id_gpiod)
-		enable_irq(info->id_irq);
-
-	queue_delayed_work(system_power_efficient_wq,
-			   &info->wq_detcable, 0);
+	resume_jiffies = jiffies;
+	del_timer(&info->resume_timer);
+	info->resume_timer.expires = jiffies + RESUME_TIMER_JIFFIES;
+	add_timer(&info->resume_timer);
 
 	return ret;
 }

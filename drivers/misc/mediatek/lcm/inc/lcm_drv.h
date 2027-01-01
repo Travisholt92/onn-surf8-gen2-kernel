@@ -836,6 +836,11 @@ struct dsi_cmd_desc {
 	char *payload;
 };
 
+enum LCM_Send_Cmd_Mode {
+	LCM_SEND_IN_CMD = 0,
+	LCM_SEND_IN_VDO
+};
+
 struct LCM_UTIL_FUNCS {
 	void (*set_reset_pin)(unsigned int value);
 	void (*set_chip_select)(unsigned int value);
@@ -885,6 +890,11 @@ struct LCM_UTIL_FUNCS {
 	void (*mipi_dsi_cmds_tx)(void *cmdq, struct dsi_cmd_desc *cmds);
 	unsigned int (*mipi_dsi_cmds_rx)(char *out,
 		struct dsi_cmd_desc *cmds, unsigned int len);
+	/*Dynfps*/
+	void (*dsi_dynfps_send_cmd)(
+		void *cmdq, unsigned int cmd,
+		unsigned char count, unsigned char *para_list,
+		unsigned char force_update, enum LCM_Send_Cmd_Mode sendmode);
 };
 enum LCM_DRV_IOCTL_CMD {
 	LCM_DRV_IOCTL_ENABLE_CMD_MODE = 0x100,
