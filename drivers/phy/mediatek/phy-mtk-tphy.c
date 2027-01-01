@@ -895,7 +895,7 @@ static int mtk_phy_init(struct phy *phy)
 	ret = clk_prepare_enable(instance->ref_clk);
 	if (ret) {
 		dev_err(tphy->dev, "failed to enable ref_clk\n");
-		goto fail1;
+		return ret;
 	}
 
 	switch (instance->type) {
@@ -914,19 +914,13 @@ static int mtk_phy_init(struct phy *phy)
 		break;
 	default:
 		dev_err(tphy->dev, "incompatible PHY type\n");
-		goto fail2;
+		return -EINVAL;
 	}
 
 	clk_disable_unprepare(instance->ref_clk);
 	clk_disable_unprepare(tphy->u3phya_ref);
 
 	return 0;
-
-fail2:
-	clk_disable_unprepare(instance->ref_clk);
-fail1:
-	clk_disable_unprepare(tphy->u3phya_ref);
-	return -EINVAL;
 }
 
 static int mtk_phy_power_on(struct phy *phy)
@@ -944,7 +938,7 @@ static int mtk_phy_power_on(struct phy *phy)
 	ret = clk_prepare_enable(instance->ref_clk);
 	if (ret) {
 		dev_err(tphy->dev, "failed to enable ref_clk\n");
-		goto fail;
+		return ret;
 	}
 
 	if (instance->type == PHY_TYPE_USB2) {
@@ -955,10 +949,6 @@ static int mtk_phy_power_on(struct phy *phy)
 	}
 
 	return 0;
-
-fail:
-	clk_disable_unprepare(tphy->u3phya_ref);
-	return ret;
 }
 
 static int mtk_phy_power_off(struct phy *phy)
@@ -992,7 +982,7 @@ static int mtk_phy_exit(struct phy *phy)
 	ret = clk_prepare_enable(instance->ref_clk);
 	if (ret) {
 		dev_err(tphy->dev, "failed to enable ref_clk\n");
-		goto fail;
+		return ret;
 	}
 
 	if (instance->type == PHY_TYPE_USB2)
@@ -1000,12 +990,7 @@ static int mtk_phy_exit(struct phy *phy)
 
 	clk_disable_unprepare(instance->ref_clk);
 	clk_disable_unprepare(tphy->u3phya_ref);
-
 	return 0;
-
-fail:
-	clk_disable_unprepare(tphy->u3phya_ref);
-	return ret;
 }
 
 static struct phy *mtk_phy_xlate(struct device *dev,

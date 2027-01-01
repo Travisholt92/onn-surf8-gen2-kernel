@@ -711,7 +711,7 @@ static int mtk_cpufreq_init(struct cpufreq_policy *policy)
 		dev_pm_opp_add(info->cpu_dev, 1711000000ul, 887500ul);
 		dev_pm_opp_add(info->cpu_dev, 1622000000ul, 862500ul);
 		dev_pm_opp_add(info->cpu_dev, 1033000000ul, 700000ul);
-		dev_pm_opp_add(info->cpu_dev, 941000000ul, 67500ul);
+		dev_pm_opp_add(info->cpu_dev, 941000000ul, 675000ul);
 	}
 
 	ret = dev_pm_opp_init_cpufreq_table(info->cpu_dev, &freq_table);

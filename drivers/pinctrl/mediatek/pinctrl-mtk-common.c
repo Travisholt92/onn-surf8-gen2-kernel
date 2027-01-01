@@ -401,7 +401,7 @@ int mtk_pctrl_spec_pull_set_samereg(struct mtk_pinctrl *pctl,
 		reg_pupd = reg_set;
 
 	if (spec_pupd_pin->ip_num != 0)
-		regmap = pctl->regmap1;
+		regmap = pctl->regmap[spec_pupd_pin->ip_num];
 	bit_pupd = BIT(spec_pupd_pin->pupd_bit);
 	regmap_write(regmap, reg_pupd, bit_pupd);
 
@@ -1923,11 +1923,11 @@ int mtk_pctrl_init(struct platform_device *pdev,
 
 #if defined(CONFIG_PINCTRL_MTK_ALTERNATIVE)
 	if (mtk_gpio_create_attr(&pdev->dev))
-		pr_warn("[pinctrl]mtk_gpio create attribute error\n");
+		pr_debug("[pinctrl]mtk_gpio create attribute error\n");
 #endif
 
 	if (!of_property_read_bool(np, "interrupt-controller")) {
-		pr_warn("[pinctrl]init:interrupt-controller node no found\n");
+		pr_debug("[pinctrl]init:interrupt-controller node no found\n");
 		return 0;
 	}
 

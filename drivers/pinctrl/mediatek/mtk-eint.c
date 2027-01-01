@@ -327,7 +327,7 @@ static void mtk_eint_mask_ack(struct irq_data *d)
 	mtk_eint_mask(d);
 	mtk_eint_ack(d);
 
-	if ((d->irq == 172) && (__irqd_to_state(d) & IRQD_WAKEUP_STATE))
+	if (__irqd_to_state(d) & IRQD_WAKEUP_STATE)
 		__pm_wakeup_event(eint_irq_lock, jiffies_to_msecs(1 * HZ));
 
 }

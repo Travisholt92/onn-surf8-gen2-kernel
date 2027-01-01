@@ -50,6 +50,7 @@ static int cm_mgr_loop_count;
 static int cm_mgr_dram_level;
 static int cm_mgr_loop;
 static int total_bw_value;
+int cm_mgr_emi_demand_check;
 int cpu_power_ratio_up[CM_MGR_EMI_OPP] = {100, 100};
 int cpu_power_ratio_down[CM_MGR_EMI_OPP] = {100, 100};
 int vcore_power_ratio_up[CM_MGR_EMI_OPP] = {100, 100};

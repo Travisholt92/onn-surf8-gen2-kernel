@@ -430,8 +430,10 @@ static void init_cpu_stall_counter(int cluster)
 {
 	unsigned int val;
 
-	cm_mgr_init_time = ktime_get();
-	cm_mgr_init_flag = 1;
+	if (!timekeeping_suspended) {
+		cm_mgr_init_time = ktime_get();
+		cm_mgr_init_flag = 1;
+	}
 
 	if (cluster == 0) {
 		val = 0x11000;
