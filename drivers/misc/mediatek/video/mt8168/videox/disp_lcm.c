@@ -1047,7 +1047,6 @@ struct disp_lcm_handle *disp_lcm_probe(char *plcm_name,
 	DISPCHECK("plcm_name=%s is_lcm_inited %d\n", plcm_name, is_lcm_inited);
 
 #if defined(MTK_LCM_DEVICE_TREE_SUPPORT)
-	pr_err("STAGE: disp_lcm_probe MTK_LCM_DEVICE_TREE_SUPPORT -> check_lcm_node_from_DT\n");
 	if (check_lcm_node_from_DT() == 0) {
 		lcm_drv = &lcm_common_drv;
 		lcm_drv->name = lcm_name_list[0];
@@ -1129,43 +1128,8 @@ struct disp_lcm_handle *disp_lcm_probe(char *plcm_name,
 	}
 
 	if (isLCMFound == false) {
-		/* [A-fix v2] The flashed mtk.dtb carries no atag,videolfb-lcmname node,
-		 * so plcm_name="" and the search loop finds nothing. The vendor default for
-		 * this platform is the F716 driver: items.c prints "not present, using F716
-		 * defaults", the stock device kernel compiles+boots with
-		 * f716_fx_ek79029_boe_wxga_ips_8, and jd936x_wxga_dsi_vdo.c runs the
-		 * "(F716 stock sequence)" in that driver's init/resume/suspend. The compiled
-		 * list is [jd9366_wxga_dsi_vdo_fiti_kd, f716_fx_ek79029_boe_wxga_ips_8]
-		 * (count 2), so the old list[0] fallback picked the WRONG IC (jd9366/FITI).
-		 * Select F716 by name; keep list[0] only if F716 is somehow absent.
-		 */
-		int f716_index = -1;
-		int i;
-		for (i = 0; i < _lcm_count(); i++) {
-			if (!strcmp(lcm_driver_list[i]->name,
-					"f716_fx_ek79029_boe_wxga_ips_8")) {
-				f716_index = i;
-				break;
-			}
-		}
-		if (f716_index >= 0) {
-			lcm_drv = lcm_driver_list[f716_index];
-			isLCMFound = true;
-			isLCMInited = false;
-			lcmindex = f716_index;
-			DISPERR("A-fix v2: falling back to F716 driver (%s) at index %d\n",
-				lcm_drv->name, f716_index);
-		} else if (_lcm_count() > 0) {
-			lcm_drv = lcm_driver_list[0];
-			isLCMFound = true;
-			isLCMInited = false;
-			lcmindex = 0;
-			DISPERR("A-fix v2: F716 not found, using lcm_driver_list[0] (%s)\n",
-				lcm_drv->name);
-		} else {
-			DISPERR("FATAL ERROR!!!No LCM Driver defined\n");
-			return NULL;
-		}
+		DISPERR("FATAL ERROR!!!No LCM Driver defined\n");
+		return NULL;
 	}
 
 	plcm = kzalloc(sizeof(uint8_t *) *
@@ -1338,7 +1302,6 @@ int disp_lcm_init(struct disp_lcm_handle *plcm, int force)
 	if (lcm_drv->init_power) {
 		if (!disp_lcm_is_inited(plcm) || force) {
 			DISPMSG("lcm init power()\n");
-			pr_err("STAGE: disp_lcm_init calling init_power\n");
 			lcm_drv->init_power();
 		}
 	}
@@ -1346,7 +1309,6 @@ int disp_lcm_init(struct disp_lcm_handle *plcm, int force)
 	if (lcm_drv->init) {
 		if (!disp_lcm_is_inited(plcm) || force) {
 			DISPMSG("lcm init()\n");
-			pr_err("STAGE: disp_lcm_init calling lcm_drv->init\n");
 			lcm_drv->init();
 		}
 	} else {

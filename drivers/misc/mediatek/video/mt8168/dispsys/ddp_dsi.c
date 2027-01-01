@@ -3834,7 +3834,6 @@ int ddp_dsi_init(enum DISP_MODULE_ENUM module, void *cmdq)
 	unsigned long addr = 0;
 
 	DISPFUNC();
-	pr_err("STAGE: ddp_dsi_init enter module=%d\n", module);
 	cmdqBackupAllocateSlot(&_h_intstat, 1);
 
 	DSI_REG[0] = (struct DSI_REGS *)DISPSYS_DSI0_BASE;

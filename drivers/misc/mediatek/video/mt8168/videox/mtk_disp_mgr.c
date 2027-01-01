@@ -328,9 +328,9 @@ int _ioctl_prepare_present_fence(unsigned long arg)
 	void __user *argp = (void __user *)arg;
 	struct fence_data data;
 	struct disp_present_fence pnt_fence;
-	static unsigned int fence_idx;
+	unsigned int tmp;
 	struct disp_sync_info *layer_info = NULL;
-	int timeline_id = disp_sync_get_present_timeline_id();
+	int timeline_id = 0;
 
 	if (copy_from_user(&pnt_fence, (void __user *)arg,
 			sizeof(struct disp_present_fence))) {
@@ -346,6 +346,8 @@ int _ioctl_prepare_present_fence(unsigned long arg)
 		data.fence = MTK_FB_INVALID_FENCE_FD;
 		data.value = 0;
 	} else {
+		timeline_id =
+			disp_sync_get_present_timeline_id(pnt_fence.session_id);
 		layer_info = _get_sync_info(pnt_fence.session_id,
 			timeline_id);
 		if (layer_info == NULL) {
@@ -353,9 +355,12 @@ int _ioctl_prepare_present_fence(unsigned long arg)
 			ret = -EFAULT;
 			return ret;
 		}
+
+		mutex_lock(&layer_info->sync_lock);
 		/* create fence */
 		data.fence = MTK_FB_INVALID_FENCE_FD;
-		data.value = ++fence_idx;
+		tmp = DISP_SESSION_TYPE(pnt_fence.session_id) - 1;
+		data.value = ++prepare_present_fence_idx[tmp];
 		ret = fence_create(layer_info->timeline, &data);
 		if (ret != 0) {
 			DISPERR("%s%d,layer%d create Fence Object failed!\n",
@@ -364,6 +369,8 @@ int _ioctl_prepare_present_fence(unsigned long arg)
 				timeline_id);
 			ret = -EFAULT;
 		}
+
+		mutex_unlock(&layer_info->sync_lock);
 	}
 
 	pnt_fence.present_fence_fd = data.fence;
@@ -374,10 +381,13 @@ int _ioctl_prepare_present_fence(unsigned long arg)
 			__LINE__);
 		ret = -EFAULT;
 	}
-	mmprofile_log_ex(ddp_mmp_get_events()->present_fence_get,
-		MMPROFILE_FLAG_PULSE,
-		pnt_fence.present_fence_fd,
-		pnt_fence.present_fence_index);
+	if (DISP_SESSION_TYPE(pnt_fence.session_id) ==
+		DISP_SESSION_PRIMARY) {
+		mmprofile_log_ex(ddp_mmp_get_events()->present_fence_get,
+			MMPROFILE_FLAG_PULSE,
+			pnt_fence.present_fence_fd,
+			pnt_fence.present_fence_index);
+	}
 	DISPPR_FENCE("P+/%s%d/L%d/id%d/fd%d\n",
 		disp_session_mode_spy(pnt_fence.session_id),
 		DISP_SESSION_DEV(pnt_fence.session_id), timeline_id,
@@ -431,7 +441,7 @@ int _ioctl_prepare_buffer(unsigned long arg, enum PREPARE_FENCE_TYPE type)
 	if (type == PREPARE_INPUT_FENCE)
 		DISPDBG("There is do nothing in input fence.\n");
 	else if (type == PREPARE_PRESENT_FENCE)
-		info.layer_id = disp_sync_get_present_timeline_id();
+		info.layer_id = disp_sync_get_present_timeline_id(info.session_id);
 	else if (type == PREPARE_OUTPUT_FENCE)
 		info.layer_id = disp_sync_get_output_timeline_id();
 	else
@@ -1855,11 +1865,19 @@ static int mtk_disp_mgr_probe(struct platform_device *pdev)
 	struct class_device *class_dev = NULL;
 	int ret;
 
-	pr_debug("%s called!\n", __func__);
-
+	pr_info("%s called!\n", __func__);
+#if defined(CONFIG_MTK_DUAL_DISPLAY_SUPPORT) &&	\
+	(CONFIG_MTK_DUAL_DISPLAY_SUPPORT == 2)
+	if (ddp_get_module_va(DISP_MODULE_MUTEX) == 0) {
+		pr_info("dispsys not start probe\n");
+		return -EPROBE_DEFER;
+	}
+#endif
 	if (alloc_chrdev_region(&mtk_disp_mgr_devno, 0, 1,
-		DISP_SESSION_DEVICE))
+		DISP_SESSION_DEVICE)) {
+		pr_info("%s alloc_chrdev_region failed\n", __func__);
 		return -EFAULT;
+	}
 
 	mtk_disp_mgr_cdev = cdev_alloc();
 	mtk_disp_mgr_cdev->owner = THIS_MODULE;
@@ -1867,16 +1885,29 @@ static int mtk_disp_mgr_probe(struct platform_device *pdev)
 
 	ret = cdev_add(mtk_disp_mgr_cdev, mtk_disp_mgr_devno, 1);
 	if (ret) {
-		DISPERR("cdev_add failed!\n");
+		DISPERR("%s cdev_add failed!\n", __func__);
 		unregister_chrdev_region(mtk_disp_mgr_devno, 1);
 		return ret;
 	}
 
 	mtk_disp_mgr_class = class_create(THIS_MODULE, DISP_SESSION_DEVICE);
+	if (IS_ERR(mtk_disp_mgr_class))
+		pr_info("%s class_create failed err=%ld\n",
+			__func__, PTR_ERR(mtk_disp_mgr_class));
+	else
+		pr_info("%s class_create success\n",
+			__func__);
 	class_dev =
 	    (struct class_device *)device_create(mtk_disp_mgr_class, NULL,
 	    mtk_disp_mgr_devno, NULL,
 						 DISP_SESSION_DEVICE);
+	if (IS_ERR(class_dev))
+		pr_info("%s device_create failed err=%ld\n",
+			__func__, PTR_ERR(class_dev));
+	else
+		pr_info("%s device_create success\n",
+			__func__);
+
 	disp_sync_init();
 
 	external_display_control_init();
@@ -1936,20 +1967,24 @@ static struct platform_device mtk_disp_mgr_device = {
 
 static int __init mtk_disp_mgr_init(void)
 {
-	pr_debug("%s\n", __func__);
-	if (platform_device_register(&mtk_disp_mgr_device))
-		return -ENODEV;
-
-	if (platform_driver_register(&mtk_disp_mgr_driver)) {
-		platform_device_unregister(&mtk_disp_mgr_device);
+	pr_info("%s\n", __func__);
+	if (platform_device_register(&mtk_disp_mgr_device)) {
+		pr_info("%s device reg failed\n", __func__);
 		return -ENODEV;
 	}
 
+	if (platform_driver_register(&mtk_disp_mgr_driver)) {
+		platform_device_unregister(&mtk_disp_mgr_device);
+		pr_info("%s driver reg failed\n", __func__);
+		return -ENODEV;
+	}
+	pr_info("%s done\n", __func__);
 	return 0;
 }
 
 static void __exit mtk_disp_mgr_exit(void)
 {
+	pr_info("%s\n", __func__);
 	cdev_del(mtk_disp_mgr_cdev);
 	unregister_chrdev_region(mtk_disp_mgr_devno, 1);
 

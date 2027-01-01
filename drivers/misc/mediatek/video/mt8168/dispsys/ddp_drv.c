@@ -681,7 +681,6 @@ static int __init disp_init(void)
 	int ret = 0;
 
 	pr_info("%s\n", __func__);
-	pr_err("STAGE: disp_init enter\n");
 	init_log_buffer();
 	DDPMSG("Register the disp driver\n");
 	if (platform_driver_register(&dispsys_of_driver)) {
@@ -691,7 +690,6 @@ static int __init disp_init(void)
 		return ret;
 	}
 	DDPMSG("disp driver init done\n");
-	pr_err("STAGE: disp_init done, dispsys driver registered\n");
 	return 0;
 }
 

@@ -34,6 +34,9 @@
 #include "ddp_mmp.h"
 #include "primary_display.h"
 #include "mtk_disp_mgr.h"
+#include "ion_priv.h"
+#include "mtk_ion.h"
+
 /************************* log*********************/
 
 static bool mtkfb_fence_on;
@@ -85,6 +88,9 @@ int fence_clean_up_task_wakeup;
 #if defined(MTK_FB_ION_SUPPORT)
 static struct ion_client *ion_client;
 #endif
+/* prepare present fence index */
+unsigned int prepare_present_fence_idx[MAX_SESSION_COUNT];
+
 /* how many counters prior to current timeline real-time counter */
 #define FENCE_STEP_COUNTER         (1)
 #define MTK_FB_NO_ION_FD        ((int)(~0U>>1))
@@ -333,7 +339,7 @@ static void mtkfb_ion_init(void)
  * @return ion handle
  */
 static struct ion_handle *mtkfb_ion_import_handle(struct ion_client *client,
-	int fd)
+	int fd, int *type)
 {
 	struct ion_handle *handle = NULL;
 	struct ion_mm_data mm_data;
@@ -357,18 +363,22 @@ static struct ion_handle *mtkfb_ion_import_handle(struct ion_client *client,
 		pr_info("import ion handle failed!\n");
 		return NULL;
 	}
-	mm_data.mm_cmd = ION_MM_CONFIG_BUFFER;
-	mm_data.config_buffer_param.kernel_handle = handle;
-	mm_data.config_buffer_param.module_id = 0;
-	mm_data.config_buffer_param.security = 0;
-	mm_data.config_buffer_param.coherent = 0;
 
-	if (ion_kernel_ioctl(ion_client, ION_CMD_MULTIMEDIA,
-		(unsigned long)&mm_data))
-		pr_info("configure ion buffer failed!\n");
+	*type = handle->buffer->heap->type;
+	if (*type != ION_HEAP_TYPE_MULTIMEDIA) {
+		mm_data.mm_cmd = ION_MM_CONFIG_BUFFER;
+		mm_data.config_buffer_param.kernel_handle = handle;
+		mm_data.config_buffer_param.module_id = 0;
+		mm_data.config_buffer_param.security = 0;
+		mm_data.config_buffer_param.coherent = 0;
 
-	MTKFB_FENCE_LOG("import ion handle fd=%d,hnd=0x%p\n",
-		fd, handle);
+		if (ion_kernel_ioctl(ion_client, ION_CMD_MULTIMEDIA,
+			(unsigned long)&mm_data))
+			pr_info("configure ion buffer failed!\n");
+	}
+
+	MTKFB_FENCE_LOG("import ion handle fd=%d,hnd=0x%p type=%d\n",
+		fd, handle, *type);
 
 	return handle;
 }
@@ -389,10 +399,11 @@ static void mtkfb_ion_free_handle(struct ion_client *client,
 }
 
 static size_t mtkfb_ion_phys_mmu_addr(struct ion_client *client,
-	struct ion_handle *handle, unsigned int *mva)
+	struct ion_handle *handle, unsigned int *mva, int type)
 {
-	size_t size;
+	size_t size = 0;
 	ion_phys_addr_t phy_addr = 0;
+	struct ion_mm_data mm_data;
 
 	if (!ion_client) {
 		pr_info("invalid ion client!\n");
@@ -400,6 +411,23 @@ static size_t mtkfb_ion_phys_mmu_addr(struct ion_client *client,
 	}
 	if (!handle)
 		return 0;
+
+	if (type == ION_HEAP_TYPE_MULTIMEDIA) {
+		/* use get_iova replace config_buffer & get_phys*/
+		memset((void *)&mm_data, 0, sizeof(mm_data));
+		mm_data.mm_cmd = ION_MM_GET_IOVA;
+		mm_data.get_phys_param.kernel_handle = handle;
+		mm_data.get_phys_param.module_id = 0;
+
+		if (ion_kernel_ioctl(ion_client, ION_CMD_MULTIMEDIA,
+			(unsigned long)&mm_data))
+			pr_info("configure ion buffer failed!\n");
+
+		*mva = (unsigned int)mm_data.get_phys_param.phy_addr;
+		MTKFB_FENCE_LOG("alloc mmu addr hnd=0x%p,mva=0x%08x mm\n",
+			handle, (unsigned int)*mva);
+		return (size_t)mm_data.get_phys_param.len;
+	}
 
 	ion_phys(client, handle, &phy_addr, &size);
 	*mva = (unsigned int)phy_addr;
@@ -825,9 +853,6 @@ int disp_sync_init(void)
 		session_info->session_id = 0xffffffff;
 	}
 
-	DISPMSG("Fence timeline idx: present = %d, output = %d\n",
-		disp_sync_get_present_timeline_id(),
-		disp_sync_get_output_timeline_id());
 #if defined(MTK_FB_ION_SUPPORT)
 	mtkfb_ion_init();
 #endif
@@ -1009,6 +1034,55 @@ void mtkfb_release_layer_fence(unsigned int session_id, unsigned int layer_id)
 	mtkfb_release_fence(session_id, layer_id, fence);
 }
 
+int mtkfb_release_present_fence(unsigned int session, unsigned int fence_idx)
+{
+	struct disp_sync_info *l_info = NULL;
+	unsigned int timeline_id = 0;
+	int fence_increment = 0;
+
+	timeline_id = disp_sync_get_present_timeline_id(session);
+	l_info = _get_sync_info(session, timeline_id);
+	if (l_info == NULL) {
+		DISPERR("layer_info is null\n");
+		if (DISP_SESSION_TYPE(session) == DISP_SESSION_PRIMARY)
+			mmprofile_log_ex(
+			    ddp_mmp_get_events()->present_fence_release,
+				       MMPROFILE_FLAG_PULSE, -1, 0x5a5a5a5a);
+		return -1;
+	}
+
+	mutex_lock(&l_info->sync_lock);
+	fence_increment = fence_idx - l_info->timeline->value;
+
+	if (fence_increment <= 0)
+		goto done;
+
+	if (fence_increment >= 2)
+		DISPPR_FENCE("Warning, R/%s%d/L%d/timeline idx:%d/fence:%d\n",
+			disp_session_mode_spy(session),
+			DISP_SESSION_DEV(session), timeline_id,
+			l_info->timeline->value, fence_idx);
+
+	timeline_inc(l_info->timeline, fence_increment);
+	DISPPR_FENCE("RL+/%s%d/L%d/id%d\n",
+		     disp_session_mode_spy(session),
+		     DISP_SESSION_DEV(session), timeline_id, fence_idx);
+
+	if (DISP_SESSION_TYPE(session) == DISP_SESSION_PRIMARY)
+		mmprofile_log_ex(
+			ddp_mmp_get_events()->present_fence_release,
+			MMPROFILE_FLAG_PULSE, fence_idx, fence_increment);
+done:
+	mutex_unlock(&l_info->sync_lock);
+	return 0;
+}
+
+void mtkfb_release_present_timeline_fence(unsigned int session_id)
+{
+	mtkfb_release_present_fence(session_id,
+	    prepare_present_fence_idx[DISP_SESSION_TYPE(session_id) - 1]);
+}
+
 void mtkfb_release_session_fence(unsigned int session_id)
 {
 	struct disp_session_sync_info *session_sync_info = NULL;
@@ -1037,8 +1111,16 @@ int disp_sync_get_output_interface_timeline_id(void)
 	return DISP_SESSION_OUTPUT_INTERFACE_TIMELINE_ID;
 }
 
-int disp_sync_get_present_timeline_id(void)
+int disp_sync_get_present_timeline_id(unsigned int session_id)
 {
+	/*
+	 * The stock kernel has 8 more lines in this area, and the caller
+	 * passes the session id. The compiled function always returns the
+	 * same id, so these lines only keep the line numbers.
+	 *
+	 *
+	 *
+	 */
 	return DISP_SESSION_PRESENT_TIMELINE_ID;
 }
 
@@ -1182,12 +1264,13 @@ static int prepare_ion_buf(struct disp_buffer_info *buf,
 {
 	unsigned int mva = 0x0;
 	struct ion_handle *handle = NULL;
+	int type = 0;
 
 #if defined(MTK_FB_ION_SUPPORT)
-	handle = mtkfb_ion_import_handle(ion_client, buf->ion_fd);
+	handle = mtkfb_ion_import_handle(ion_client, buf->ion_fd, &type);
 	if (handle)
 		buf_info->size =
-			mtkfb_ion_phys_mmu_addr(ion_client, handle, &mva);
+			mtkfb_ion_phys_mmu_addr(ion_client, handle, &mva, type);
 	else
 		DISPERR("can't import ion handle for fd:%d\n",
 			buf->ion_fd);
