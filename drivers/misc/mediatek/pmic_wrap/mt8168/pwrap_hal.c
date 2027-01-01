@@ -1104,7 +1104,7 @@ static signed int _pwrap_init_reg_clock(unsigned int regck_sel)
 
 static int _pwrap_wacs2_write_test(int pmic_no)
 {
-	unsigned int rdata = 0;
+	unsigned int rdata;
 
 	if (pmic_no == 0) {
 		pwrap_write_nochk(PMIC_DEW_WRITE_TEST_ADDR, 0xa55a);
@@ -1699,8 +1699,7 @@ static int g_wrap_wdt_irq_count;
 static int g_case_flag;
 static irqreturn_t mt_pmic_wrap_irq(int irqno, void *dev_id)
 {
-	unsigned int int0_flg = 0, int1_flg = 0;
-	int ret = 0;
+	unsigned int int0_flg = 0, int1_flg = 0, ret = 0;
 	unsigned char str[50] = "";
 #if WK_MONITOR_VCORE_HWCFG
 	unsigned int rdata = 0;
@@ -1754,11 +1753,8 @@ static irqreturn_t mt_pmic_wrap_irq(int irqno, void *dev_id)
 		pr_notice("g_wrap_wdt_irq_count = %d\n", g_wrap_wdt_irq_count);
 
 	} else if ((int0_flg & 0x02) == 0x02) {
-		ret = snprintf(str, 50, "[PWRAP] CRC = 0x%x",
+		snprintf(str, 50, "[PWRAP] CRC = 0x%x",
 			WRAP_RD32(PMIC_WRAP_SIG_ERRVAL));
-		if (ret < 0)
-			pr_notice("snprintf fail, ret=%d\n", ret);
-
 		aee_kernel_warning(str, str);
 		pwrap_logging_at_isr();
 		pwrap_reenable_pmic_logging();
