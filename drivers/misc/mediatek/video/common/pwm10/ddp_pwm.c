@@ -29,7 +29,11 @@
 	defined(CONFIG_MACH_MT6739) || defined(CONFIG_MACH_MT6758) || \
 	defined(CONFIG_MACH_MT6765) || defined(CONFIG_MACH_MT6761) || \
 	defined(CONFIG_MACH_MT6771) || defined(CONFIG_MACH_MT3967) || \
-	defined(CONFIG_MACH_MT8168)
+	defined(CONFIG_MACH_MT6768) || defined(CONFIG_MACH_MT8168) || \
+	defined(CONFIG_MACH_MT6885) || defined(CONFIG_MACH_MT6785) || \
+	defined(CONFIG_MACH_MT6873) || defined(CONFIG_MACH_MT6853) || \
+	defined(CONFIG_MACH_MT6833)
+
 #include <ddp_clkmgr.h>
 #endif
 #endif
@@ -38,7 +42,10 @@
 #include <disp_dts_gpio.h> /* DTS GPIO */
 #if defined(CONFIG_MACH_MT6758) || defined(CONFIG_MACH_MT6765) || \
 	defined(CONFIG_MACH_MT6761) || defined(CONFIG_MACH_MT6771) || \
-	defined(CONFIG_MACH_MT3967)
+	defined(CONFIG_MACH_MT3967) || defined(CONFIG_MACH_MT6768) || \
+	defined(CONFIG_MACH_MT6885) || defined(CONFIG_MACH_MT6785) || \
+	defined(CONFIG_MACH_MT6873)
+
 #include <mtk_leds_drv.h>
 #include <mtk_leds_sw.h>
 #else
@@ -108,7 +115,7 @@ static atomic_t g_pwm_backlight[PWM_TOTAL_MODULE_NUM] = { ATOMIC_INIT(-1) };
 static atomic_t g_pwm_en[PWM_TOTAL_MODULE_NUM] = { ATOMIC_INIT(-1) };
 static atomic_t g_pwm_max_backlight[PWM_TOTAL_MODULE_NUM] = {
 	ATOMIC_INIT(1023) };
-static atomic_t g_pwm_is_power_on[PWM_TOTAL_MODULE_NUM] = { ATOMIC_INIT(1) };
+static atomic_t g_pwm_is_power_on[PWM_TOTAL_MODULE_NUM] = { ATOMIC_INIT(0) };
 static atomic_t g_pwm_value_before_power_off[PWM_TOTAL_MODULE_NUM] = {
 	ATOMIC_INIT(0) };
 static atomic_t g_pwm_is_change_state[PWM_TOTAL_MODULE_NUM] = {
@@ -206,17 +213,13 @@ static void disp_pwm_backlight_status(enum disp_pwm_id_t id,
 			high_width = 0;
 	}
 
-#ifdef CONFIG_SKIP_BRIGHTNESS_AFTER_PWM_CLOCKOFF
-	if (is_power_on) {
-#else
 	if (is_power_on == true && high_width > 0) {
-#endif
-		PWM_MSG("backlight is on (%d), power:(%d), pwm id: (%d)",
+		PWM_NOTICE("backlight is on (%d), power:(%d), pwm id: (%d)",
 			high_width, is_power_on, index);
 		/* Change status when backlight turns on */
 		atomic_set(&g_pwm_is_power_on[index], 1);
 	} else if (is_power_on == false) {
-		PWM_MSG("backlight is off, power:(%d), pwm id: (%d)",
+		PWM_NOTICE("backlight is off, power:(%d), pwm id: (%d)",
 			is_power_on, index);
 		/* Save vlaue before clock off */
 		atomic_set(&g_pwm_value_before_power_off[index], high_width);
@@ -263,11 +266,11 @@ static void disp_pwm_query_backlight(char *debug_output)
 			"backlight is off, ddp_pwm power:(%d)",
 			atomic_read(&g_pwm_is_power_on[index]));
 	}
+
 	if (error < 0)
 		PWM_NOTICE("snprintf fail");
 	else
 		PWM_NOTICE("%s", temp_buf);
-
 #endif
 }
 
@@ -459,6 +462,7 @@ static void disp_pwm_log(int level_1024, int log_type)
 	struct timeval pwm_time;
 	char buffer[LOGBUFFERSIZE] = "";
 	int print_log;
+	int error = 0;
 
 	do_gettimeofday(&pwm_time);
 
@@ -473,13 +477,17 @@ static void disp_pwm_log(int level_1024, int log_type)
 	print_log = 0;
 
 	if (g_pwm_log_index >= g_pwm_log_num || level_1024 == 0) {
-		sprintf(buffer + strlen(buffer), "(latest=%2u): ",
+		error = sprintf(buffer + strlen(buffer), "(latest=%2u): ",
 			g_pwm_log_index);
+		if (error < 0)
+			PWM_MSG("sprintf fail");
 		for (i = 0; i < g_pwm_log_index; i += 1) {
-			sprintf(buffer + strlen(buffer), "%5d(%4lu,%4lu)",
+			error = sprintf(buffer + strlen(buffer), "%5d(%4lu,%4lu)",
 				g_pwm_log_buffer[i].value,
 				g_pwm_log_buffer[i].tsec,
 				g_pwm_log_buffer[i].tusec);
+			if (error < 0)
+				PWM_MSG("sprintf fail");
 		}
 
 		g_pwm_log_index = 0;
@@ -585,13 +593,6 @@ int disp_pwm_set_backlight_cmdq(enum disp_pwm_id_t id,
 
 	index = index_of_pwm(id);
 
-#ifdef CONFIG_SKIP_BRIGHTNESS_AFTER_PWM_CLOCKOFF
-	if (atomic_read(&g_pwm_is_power_on[index]) == 0) {
-		PWM_ERR("[ERROR] not allow setup disp_pwm[%d] registers after clock off", index);
-		return -EPERM;
-	}
-#endif
-
 	/* we have to change backlight after config init */
 	/* or max backlight changed */
 	old_pwm = atomic_xchg(&g_pwm_backlight[index], level_1024);
@@ -638,12 +639,8 @@ int disp_pwm_set_backlight_cmdq(enum disp_pwm_id_t id,
 		DISP_REG_MASK(cmdq, reg_base + DISP_PWM_COMMIT_OFF, 0, ~0);
 	}
 
-#ifdef CONFIG_SKIP_BRIGHTNESS_AFTER_PWM_CLOCKOFF
-	if (g_pwm_led_mode == MT65XX_LED_MODE_CUST_BLS_PWM) {
-#else
 	if (g_pwm_led_mode == MT65XX_LED_MODE_CUST_BLS_PWM &&
 		atomic_read(&g_pwm_is_power_on[index]) == 0 && level_1024 > 0) {
-#endif
 		/* print backlight once after device resumed */
 		disp_pwm_backlight_status(id, true);
 	}
@@ -658,20 +655,19 @@ static int ddp_pwm_power_on(enum DISP_MODULE_ENUM module, void *handle)
 	enum disp_pwm_id_t id = pwm_get_id_from_module(module);
 	int ret = -1;
 
-#ifdef CONFIG_SYNC_DISP_PWM_OFF
-	int index = index_of_pwm(id);
-	const unsigned long reg_base = pwm_get_reg_base(id);
-#endif
-
 #if defined(CONFIG_MACH_MT6759) || defined(CONFIG_MACH_MT6758) || \
 	defined(CONFIG_MACH_MT6739) || defined(CONFIG_MACH_MT6765) || \
-	defined(CONFIG_MACH_MT6761) || defined(CONFIG_MACH_MT8168)
+	defined(CONFIG_MACH_MT6761) || defined(CONFIG_MACH_MT6768) || \
+	defined(CONFIG_MACH_MT8168)
+
 	/* pwm ccf api */
 	ddp_clk_prepare_enable(ddp_get_module_clk_id(module));
 #elif defined(CONFIG_MACH_MT6763) || defined(CONFIG_MACH_MT6771)
 	ddp_clk_prepare_enable(ddp_get_module_clk_id(module));
 	ddp_clk_prepare_enable(TOP_MUX_DISP_PWM);
-#elif defined(CONFIG_MACH_MT3967)
+#elif defined(CONFIG_MACH_MT3967) || defined(CONFIG_MACH_MT6785) || \
+	defined(CONFIG_MACH_MT6885) || defined(CONFIG_MACH_MT6873) || \
+	defined(CONFIG_MACH_MT6853) || defined(CONFIG_MACH_MT6833)
 	ddp_clk_prepare_enable(ddp_get_module_clk_id(module));
 	ddp_clk_prepare_enable(CLK_MUX_DISP_PWM);
 #else
@@ -706,16 +702,8 @@ static int ddp_pwm_power_on(enum DISP_MODULE_ENUM module, void *handle)
 	if (!ret)
 		disp_pwm_clksource_enable(pwm_src);
 
-#ifdef CONFIG_SYNC_DISP_PWM_OFF
-	if (atomic_read(&g_pwm_is_power_on[index]) == 0) {
-		DISP_REG_MASK(NULL, reg_base + DISP_PWM_CON_1_OFF,
-			atomic_read(&g_pwm_value_before_power_off[index]) << 16, 0x1fff << 16);
-		DISP_REG_MASK(NULL, reg_base + DISP_PWM_COMMIT_OFF, 1, ~0);
-		DISP_REG_MASK(NULL, reg_base + DISP_PWM_COMMIT_OFF, 0, ~0);
-	}
-#endif
-
-	disp_pwm_backlight_status(id, true);
+	if (g_pwm_led_mode != MT65XX_LED_MODE_CUST_BLS_PWM)
+		disp_pwm_backlight_status(id, true);
 
 	return 0;
 }
@@ -726,28 +714,22 @@ static int ddp_pwm_power_off(enum DISP_MODULE_ENUM module, void *handle)
 	unsigned int pwm_src = 0;
 	enum disp_pwm_id_t id = pwm_get_id_from_module(module);
 	int ret = -1;
-#ifdef CONFIG_SYNC_DISP_PWM_OFF
-	const unsigned long reg_base = pwm_get_reg_base(id);
-#endif
 
 	disp_pwm_backlight_status(id, false);
 
-#ifdef CONFIG_SYNC_DISP_PWM_OFF
-	DISP_REG_MASK(NULL, reg_base + DISP_PWM_CON_1_OFF,
-		0, 0x1fff << 16);
-	DISP_REG_MASK(NULL, reg_base + DISP_PWM_COMMIT_OFF, 1, ~0);
-	DISP_REG_MASK(NULL, reg_base + DISP_PWM_COMMIT_OFF, 0, ~0);
-#endif
-
 #if defined(CONFIG_MACH_MT6759) || defined(CONFIG_MACH_MT6758) || \
 	defined(CONFIG_MACH_MT6739) || defined(CONFIG_MACH_MT6765) || \
-	defined(CONFIG_MACH_MT6761) || defined(CONFIG_MACH_MT8168)
+	defined(CONFIG_MACH_MT6761) || defined(CONFIG_MACH_MT6768) || \
+	defined(CONFIG_MACH_MT8168)
+
 	/* pwm ccf api */
 	ddp_clk_disable_unprepare(ddp_get_module_clk_id(module));
 #elif defined(CONFIG_MACH_MT6763) || defined(CONFIG_MACH_MT6771)
 	ddp_clk_disable_unprepare(ddp_get_module_clk_id(module));
 	ddp_clk_disable_unprepare(TOP_MUX_DISP_PWM);
-#elif defined(CONFIG_MACH_MT3967)
+#elif defined(CONFIG_MACH_MT3967) || defined(CONFIG_MACH_MT6785) || \
+	defined(CONFIG_MACH_MT6885) || defined(CONFIG_MACH_MT6873) || \
+	defined(CONFIG_MACH_MT6853) || defined(CONFIG_MACH_MT6833)
 	ddp_clk_disable_unprepare(ddp_get_module_clk_id(module));
 	ddp_clk_disable_unprepare(CLK_MUX_DISP_PWM);
 #else
@@ -822,7 +804,10 @@ bool disp_pwm_is_osc(void)
 	defined(CONFIG_MACH_MT6763) || defined(CONFIG_MACH_MT6739) || \
 	defined(CONFIG_MACH_MT6758) || defined(CONFIG_MACH_MT6765) || \
 	defined(CONFIG_MACH_MT6761) || defined(CONFIG_MACH_MT6771) || \
-	defined(CONFIG_MACH_MT3967) || defined(CONFIG_MACH_MT8168)
+	defined(CONFIG_MACH_MT3967) || defined(CONFIG_MACH_MT6768) || \
+	defined(CONFIG_MACH_MT8168) || defined(CONFIG_MACH_MT6885) || \
+	defined(CONFIG_MACH_MT6785) || defined(CONFIG_MACH_MT6873) || \
+	defined(CONFIG_MACH_MT6853) || defined(CONFIG_MACH_MT6833)
 
 	is_osc = disp_pwm_mux_is_osc();
 #endif
@@ -953,7 +938,8 @@ static int pwm_simple_strtoul(char *ptr, unsigned long *res)
 		strncpy(buffer, ptr, end);
 		buffer[end] = '\0';
 		ret = kstrtoul(buffer, 0, res);
-
+		if (!ret)
+			PWM_ERR("kstrtoul err=%d\n", ret);
 	}
 	return end;
 }

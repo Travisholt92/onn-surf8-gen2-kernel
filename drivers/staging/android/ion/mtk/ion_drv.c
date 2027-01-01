@@ -66,13 +66,6 @@
 #define DEFAULT_PAGE_SIZE 0x1000
 #define PAGE_ORDER 12
 
-#define ION_CACHEOPS_IS_WRITE(type)			\
-	((type) == ION_CACHE_CLEAN_BY_RANGE ||		\
-	 (type) == ION_CACHE_CLEAN_BY_RANGE_USE_PA ||	\
-	 (type) == ION_CACHE_CLEAN_ALL ||		\
-	 (type) == ION_CACHE_FLUSH_BY_RANGE ||		\
-	 (type) == ION_CACHE_FLUSH_BY_RANGE_USE_PA ||	\
-	 (type) == ION_CACHE_FLUSH_ALL)
 struct ion_device *g_ion_device;
 EXPORT_SYMBOL(g_ion_device);
 
@@ -245,29 +238,29 @@ static int __ion_is_user_va(unsigned long va, size_t size)
 static int __cache_sync_by_range(struct ion_client *client,
 				 enum ION_CACHE_SYNC_TYPE sync_type,
 				 unsigned long start, size_t size,
-				 int is_kernel_addr)
+				 int from_kernel)
 {
 	char ion_name[200];
 	int ret = 0;
 
 	/* for minimum change, here do nothing for kernel flow
 	 * when we need check kernel flow, also need check source and valid
-	 * such as "if (!is_kernel_addr)"
+	 * such as "if (from_kernel && !is_kernel_addr)"
 	 */
 	if (sync_type == ION_CACHE_CLEAN_BY_RANGE_USE_PA ||
 	    sync_type == ION_CACHE_INVALID_BY_RANGE_USE_PA ||
 	    sync_type == ION_CACHE_FLUSH_BY_RANGE_USE_PA ||
-	    is_kernel_addr)
+	    from_kernel)
 		goto start_sync;
 
 	/* userspace va check */
 	ret  = __ion_is_user_va(start, size);
 	if (!ret) {
 		scnprintf(ion_name, 199,
-			  "CRDISPATCH_KEY(%s),(%d) sz/addr %zx/%lx is_kernel_addr:%d",
+			  "CRDISPATCH_KEY(%s),(%d) sz/addr %zx/%lx from_k:%d",
 			  (*client->dbg_name) ?
 			  client->dbg_name : client->name,
-			  (unsigned int)current->pid, size, start, is_kernel_addr);
+			  (unsigned int)current->pid, size, start, from_kernel);
 		IONMSG("%s %s\n", __func__, ion_name);
 		//aee_kernel_warning(ion_name, "[ION]: Wrong Address Range");
 		return -EFAULT;
@@ -280,30 +273,28 @@ start_sync:
 	switch (sync_type) {
 	case ION_CACHE_CLEAN_BY_RANGE:
 	case ION_CACHE_CLEAN_BY_RANGE_USE_PA:
-		if (!is_kernel_addr)
+		if (!from_kernel)
 			__clean_dcache_user_area((void *)start, size);
 		else
 			__clean_dcache_area_poc((void *)start, size);
 		break;
 	case ION_CACHE_FLUSH_BY_RANGE:
 	case ION_CACHE_FLUSH_BY_RANGE_USE_PA:
-		if (!is_kernel_addr)
+		if (!from_kernel)
 			__flush_dcache_user_area((void *)start, size);
 		else
 			__flush_dcache_area((void *)start, size);
 		break;
 	case ION_CACHE_INVALID_BY_RANGE:
 	case ION_CACHE_INVALID_BY_RANGE_USE_PA:
-		if (!is_kernel_addr)
+		if (!from_kernel)
 			__inval_dcache_user_area((void *)start, size);
 		else
 			__inval_dcache_area((void *)start, size);
 		break;
 	default:
-		IONMSG("%s err type. (%d):clt(%s)cache(%d)\n",
-		       __func__, (unsigned int)current->pid,
-		       client->dbg_name, sync_type);
-		dump_stack();
+		IONMSG("%s err type. (%d):clt(%s)cache(%d)\n", __func__,
+		       (unsigned int)current->pid, client->dbg_name, sync_type);
 		break;
 	}
 
@@ -420,12 +411,11 @@ static long ion_sys_cache_sync(struct ion_client *client,
 	struct ion_handle *kernel_handle;
 	struct ion_buffer *buffer;
 	int ion_need_unmap_flag = 0;
+	int ion_use_mapped_kva = 0;
 	int ret = 0;
 	unsigned long kernel_va = 0;
 	unsigned long kernel_size = 0;
 	struct sg_table *table;
-	struct ion_heap *heap = NULL;
-	int is_kernel_addr = from_kernel;
 
 	/* Get kernel handle
 	 * For cache sync all cases, some users
@@ -443,6 +433,12 @@ static long ion_sys_cache_sync(struct ion_client *client,
 		return -EINVAL;
 	}
 
+	if (kernel_handle->buffer->size < param->size) {
+		IONMSG("%s error, sync size is larger than buf_sz:%zu\n",
+		       __func__, kernel_handle->buffer->size);
+		goto err;
+	}
+
 	buffer = kernel_handle->buffer;
 	sync_size = param->size;
 
@@ -457,33 +453,35 @@ static long ion_sys_cache_sync(struct ion_client *client,
 			 * get sync_va and sync_size here
 			 */
 			sync_size = buffer->size;
-			is_kernel_addr = 1;
-			if (buffer->kmap_cnt != 0) {
-				sync_va = (unsigned long)buffer->vaddr;
-			} else {
-				/* Do kernel map and do cache sync
-				 * 32bit project, vmap space is small,
-				 *    4MB as a boundary for mapping.
-				 * 64bit vmap space is huge
-				 */
+
+			/* Do kernel map and do cache sync
+			 * 32bit project, vmap space is small,
+			 *    4MB as a boundary for mapping.
+			 * 64bit vmap space is huge
+			 */
 #ifdef CONFIG_ARM64
-				sync_va = (unsigned long)
-					  ion_map_kernel(client, kernel_handle);
-				ion_need_unmap_flag = 1;
+			sync_va = (unsigned long)ion_map_kernel(client,
+								kernel_handle);
+			ion_need_unmap_flag = 1;
 #else
-				if (sync_size <= SZ_4M) {
-					sync_va = (unsigned long)
-					ion_map_kernel(client, kernel_handle);
-					ion_need_unmap_flag = 1;
-				} else {
-					ret =
-					ion_sys_cache_sync_buf(client,
-							       sync_type,
-							       kernel_handle);
-					goto out;
-				}
-#endif
+			if (sync_size <= SZ_4M) {
+				sync_va = (unsigned long)
+				ion_map_kernel(client, kernel_handle);
+				ion_need_unmap_flag = 1;
+			} else {
+				ret =
+				ion_sys_cache_sync_buf(client, sync_type,
+						       kernel_handle);
+				goto out;
 			}
+#endif
+			if (IS_ERR_OR_NULL(ERR_PTR((long)sync_va))) {
+				IONMSG("%s #%d: map failed\n", __func__,
+				       __LINE__);
+				ret = -ENOMEM;
+				goto err;
+			}
+			ion_use_mapped_kva = 1;
 		}
 		break;
 
@@ -497,12 +495,16 @@ static long ion_sys_cache_sync(struct ion_client *client,
 		table = buffer->sg_table;
 #if defined(CONFIG_MTK_IOMMU_PGTABLE_EXT) && \
 	(CONFIG_MTK_IOMMU_PGTABLE_EXT > 32)
-		heap = buffer->heap;
-		if (heap->ops->get_table)
-			heap->ops->get_table(buffer, table);
-		if (!table) {
-			IONMSG("%s invalid table\n", __func__);
-			goto err;
+		{
+			struct ion_heap *heap = NULL;
+
+			heap = buffer->heap;
+			if (heap->ops->get_table)
+				heap->ops->get_table(buffer, table);
+			if (!table) {
+				IONMSG("%s invalid table\n", __func__);
+				goto err;
+			}
 		}
 		ret = m4u_mva_map_kernel(
 				sync_va, sync_size, &kernel_va,
@@ -515,15 +517,15 @@ static long ion_sys_cache_sync(struct ion_client *client,
 		if (ret)
 			goto err;
 		sync_va = kernel_va;
-		is_kernel_addr = 1;
+		ion_use_mapped_kva = 1;
 		break;
 	default:
 		ret = -EINVAL;
 		goto err;
 	}
 
-	ret = __cache_sync_by_range(client, sync_type,
-				    sync_va, sync_size, is_kernel_addr);
+	ret = __cache_sync_by_range(client, sync_type, sync_va, sync_size,
+				    from_kernel | ion_use_mapped_kva);
 	if (ret < 0)
 		goto err;
 
@@ -536,7 +538,7 @@ static long ion_sys_cache_sync(struct ion_client *client,
 		m4u_mva_unmap_kernel((unsigned long)param->va,
 				     sync_size, sync_va);
 #else
-		m4u_mva_unmap_kernel((unsigned int)param->va,
+		m4u_mva_unmap_kernel((unsigned long)param->va,
 				     (unsigned int)sync_size, sync_va);
 #endif
 	} else if (ion_need_unmap_flag) {
@@ -551,10 +553,11 @@ out:
 	return ret;
 
 err:
-	IONMSG("%s sync err:%d|k%d|hdl:%d-%p|addr:0x%lx|iova:0x%llx|sz:%d|clt:%s\n"
-	       , __func__, sync_type, from_kernel,
+	IONMSG(
+	       "%s sync err:%d|k%d|hdl:%d-%p|addr:0x%p|iova:0x%llx|sz:%d|clt:%s\n",
+	       __func__, sync_type, from_kernel,
 	       param->handle, param->kernel_handle,
-	       (unsigned long)param->va, param->iova, param->size,
+	       param->va, param->iova, param->size,
 	       (*client->dbg_name) ? client->dbg_name : client->name);
 	ion_drv_put_kernel_handle(kernel_handle);
 	return ret;
@@ -581,12 +584,28 @@ static long ion_sys_ioctl(struct ion_client *client, unsigned int cmd,
 	ion_phys_addr_t phy_addr;
 
 	ION_FUNC_ENTER;
-	if (from_kernel)
+	if (!arg) {
+		IONMSG("%s:err arg = NULL. %s(%s),%d, k:%d\n",
+		       __func__, client->name, client->dbg_name,
+		       client->pid, from_kernel);
+		ret = -EINVAL;
+		goto err;
+	}
+
+	if (from_kernel) {
 		param = *(struct ion_sys_data *)arg;
-	else
+	} else {
 		ret_copy =
 		    copy_from_user(&param, (void __user *)arg,
 				   sizeof(struct ion_sys_data));
+		if (ret_copy != 0) {
+			IONMSG("%s:err arg copy failed, ret_copy = %lu. %s(%s),%d, k:%d\n",
+			       __func__, ret_copy, client->name, client->dbg_name,
+			       client->pid, from_kernel);
+			ret = -EFAULT;
+			goto err;
+		}
+	}
 
 	switch (param.sys_cmd) {
 	case ION_SYS_CACHE_SYNC:
@@ -627,8 +646,11 @@ static long ion_sys_ioctl(struct ion_client *client, unsigned int cmd,
 		}
 		break;
 	case ION_SYS_SET_CLIENT_NAME:
-		ion_sys_copy_client_name(param.client_name_param.name,
-					 client->dbg_name);
+		ret = ion_sys_copy_client_name(param.client_name_param.name,
+					       client->dbg_name);
+		break;
+	case ION_SYS_DMA_OP:
+		IONMSG("ION_SYS_DMA_OP err!, please use ION_SYS_CACHE_SYNC\n");
 		break;
 	default:
 		IONMSG(
@@ -637,12 +659,22 @@ static long ion_sys_ioctl(struct ion_client *client, unsigned int cmd,
 		ret = -EFAULT;
 		break;
 	}
+
+	if (ret) {
+		IONMSG("[%s]:failed to finish io-cmd(%d). %s(%s),%d, k:%d\n",
+		       __func__, param.sys_cmd,
+		       client->name, client->dbg_name,
+		       client->pid, from_kernel);
+		goto err;
+	}
+
 	if (from_kernel)
 		*(struct ion_sys_data *)arg = param;
 	else
 		ret_copy =
 		    copy_to_user((void __user *)arg, &param,
 				 sizeof(struct ion_sys_data));
+err:
 	ION_FUNC_LEAVE;
 	return ret;
 }
@@ -723,9 +755,6 @@ struct ion_heap *ion_mtk_heap_create(struct ion_platform_heap *heap_data)
 	case ION_HEAP_TYPE_MULTIMEDIA:
 		heap = ion_mm_heap_create(heap_data);
 		break;
-	case ION_HEAP_TYPE_FB:
-		heap = ion_fb_heap_create(heap_data);
-		break;
 	case ION_HEAP_TYPE_MULTIMEDIA_SEC:
 		heap = ion_sec_heap_create(heap_data);
 		break;
@@ -753,9 +782,6 @@ void ion_mtk_heap_destroy(struct ion_heap *heap)
 	switch ((int)heap->type) {
 	case ION_HEAP_TYPE_MULTIMEDIA:
 		ion_mm_heap_destroy(heap);
-		break;
-	case ION_HEAP_TYPE_FB:
-		ion_fb_heap_destroy(heap);
 		break;
 	case ION_HEAP_TYPE_MULTIMEDIA_SEC:
 		ion_sec_heap_destroy(heap);
@@ -1006,6 +1032,7 @@ static struct ion_platform_heap ion_drv_platform_heaps[] = {
 	 .align = 0,
 	 .priv = NULL,
 	 },
+#ifdef CONFIG_MTK_TRUSTED_MEMORY_SUBSYSTEM
 	{
 	.type = (unsigned int)ION_HEAP_TYPE_MULTIMEDIA_SEC,
 	.id = ION_HEAP_TYPE_MULTIMEDIA_PROT,
@@ -1069,6 +1096,7 @@ static struct ion_platform_heap ion_drv_platform_heaps[] = {
 	 .align = 0,
 	 .priv = NULL,
 	 },
+#endif
 	{
 	 .type = (unsigned int)ION_HEAP_TYPE_CARVEOUT,
 	 .id = ION_HEAP_TYPE_CARVEOUT,

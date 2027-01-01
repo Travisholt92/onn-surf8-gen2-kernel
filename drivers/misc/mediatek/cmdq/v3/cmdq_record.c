@@ -1244,6 +1244,12 @@ s32 cmdq_task_reset(struct cmdqRecStruct *handle)
 		cmdq_task_set_secure(handle, false);
 		handle->secData.enginesNeedDAPC = 0LL;
 		handle->secData.enginesNeedPortSecurity = 0LL;
+
+	#ifdef CONFIG_MTK_IN_HOUSE_TEE_SUPPORT
+		handle->secData.enginesDisableDAPC = 0LL;
+		handle->secData.enginesDisablePortSecurity = 0LL;
+		handle->secData.secMode = 0;
+	#endif
 	}
 
 	/* performance debug begin */
@@ -1325,6 +1331,22 @@ s32 cmdq_task_secure_enable_dapc(struct cmdqRecStruct *handle,
 #endif
 }
 
+int32_t cmdq_task_secure_disable_dapc(struct cmdqRecStruct *handle,
+	const uint64_t engineFlag)
+{
+#ifdef CMDQ_SECURE_PATH_SUPPORT
+	if (handle == NULL)
+		return -EFAULT;
+
+	handle->secData.enginesDisableDAPC |= engineFlag;
+	return 0;
+#else
+	CMDQ_ERR("%s failed since not support secure path\n", __func__);
+	return -EFAULT;
+#endif
+}
+
+
 s32 cmdq_task_secure_enable_port_security(
 	struct cmdqRecStruct *handle, const u64 engineFlag)
 {
@@ -1339,6 +1361,22 @@ s32 cmdq_task_secure_enable_port_security(
 	return -EFAULT;
 #endif
 }
+
+int32_t cmdq_task_secure_disable_port_security(struct cmdqRecStruct *handle,
+	const uint64_t engineFlag)
+{
+#ifdef CMDQ_SECURE_PATH_SUPPORT
+	if (handle == NULL)
+		return -EFAULT;
+
+	handle->secData.enginesDisablePortSecurity |= engineFlag;
+	return 0;
+#else
+	CMDQ_ERR("%s failed since not support secure path\n", __func__);
+	return -EFAULT;
+#endif
+}
+
 
 s32 cmdq_task_set_secure_meta(struct cmdqRecStruct *handle,
 	enum cmdq_sec_rec_meta_type type, void *meta, u32 size)
@@ -1815,13 +1853,6 @@ s32 cmdq_op_read_reg_to_mem(struct cmdqRecStruct *handle,
 	if (!handle)
 		return -EINVAL;
 
-#ifdef CMDQ_SECURE_PATH_SUPPORT
-	if (cmdq_task_is_secure(handle)) {
-		CMDQ_ERR("%s secure handle\n", __func__);
-		return -EINVAL;
-	}
-#endif
-
 	do {
 		status = cmdq_op_read_reg(handle, addr,
 			&handle->arg_value, ~0);
@@ -1931,6 +1962,8 @@ s32 cmdq_op_finalize_command(struct cmdqRecStruct *handle, bool loop)
 		if (handle->scenario == CMDQ_SCENARIO_TIMER_LOOP)
 			arg_b = 0x0;
 
+#ifndef CONFIG_MTK_IN_HOUSE_TEE_SUPPORT
+
 #if defined(CONFIG_MTK_SEC_VIDEO_PATH_SUPPORT) || \
 	defined(CONFIG_MTK_CAM_SECURITY_SUPPORT)
 		if (handle->secData.is_secure) {
@@ -1945,6 +1978,7 @@ s32 cmdq_op_finalize_command(struct cmdqRecStruct *handle, bool loop)
 				return status;
 			}
 		}
+#endif
 #endif
 		status = cmdq_append_command(handle, CMDQ_CODE_EOC,
 			0, arg_b, 0, 0);
@@ -1983,6 +2017,12 @@ s32 cmdq_setup_sec_data_of_command_desc_by_rec_handle(
 	pDesc->secData.enginesNeedDAPC = handle->secData.enginesNeedDAPC;
 	pDesc->secData.enginesNeedPortSecurity =
 		handle->secData.enginesNeedPortSecurity;
+
+	#ifdef CONFIG_MTK_IN_HOUSE_TEE_SUPPORT
+	pDesc->secData.enginesDisablePortSecurity =
+		handle->secData.enginesDisablePortSecurity;
+	pDesc->secData.enginesDisableDAPC = handle->secData.enginesDisableDAPC;
+	#endif
 
 	pDesc->secData.addrMetadataCount = handle->secData.addrMetadataCount;
 	pDesc->secData.addrMetadatas = handle->secData.addrMetadatas;
@@ -3570,11 +3610,25 @@ s32 cmdqRecSecureEnableDAPC(struct cmdqRecStruct *handle, const u64 engineFlag)
 	return cmdq_task_secure_enable_dapc(handle, engineFlag);
 }
 
+int32_t cmdqRecSecureDisableDAPC(struct cmdqRecStruct *handle,
+	const uint64_t engineFlag)
+{
+	return cmdq_task_secure_disable_dapc(handle, engineFlag);
+}
+
+
 s32 cmdqRecSecureEnablePortSecurity(struct cmdqRecStruct *handle,
 	const u64 engineFlag)
 {
 	return cmdq_task_secure_enable_port_security(handle, engineFlag);
 }
+
+int32_t cmdqRecSecureDisablePortSecurity(struct cmdqRecStruct *handle,
+	const uint64_t engineFlag)
+{
+	return cmdq_task_secure_disable_port_security(handle, engineFlag);
+}
+
 
 s32 cmdqRecMark(struct cmdqRecStruct *handle)
 {

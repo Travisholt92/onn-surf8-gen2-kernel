@@ -26,65 +26,31 @@
 #include <linux/uidgid.h>
 #include <tmp_bts.h>
 #include <linux/slab.h>
-#include <linux/reboot.h>
-#ifdef CONFIG_AMZN_SIGN_OF_LIFE
-#include <linux/amzn_sign_of_life.h>
-#endif
-#ifdef CONFIG_THERMAL_SHUTDOWN_LAST_KMESG
-#include <linux/thermal_framework.h>
-#endif
-#include <charger_class.h>
-
-struct mtkts_bts_channel_param {
-	int g_RAP_pull_up_R;
-	int g_TAP_over_critical_low;
-	int g_RAP_pull_up_voltage;
-	int g_RAP_ntc_table;
-	int g_RAP_ADC_channel;
-	int g_AP_TemperatureR;
-	char channelName[THERMAL_NAME_LENGTH];
-#ifdef CONFIG_THERMAL_DEBOUNCE
-	int pre_temp;
-	int BTS_counter;
-	int BTS_temp_change;
-#endif
-};
-
-struct BTS_TEMPERATURE {
-	__s32 BTS_Temp;
-	__s32 TemperatureR;
-};
-
-#include "ntc_table.h"
-static int auxadc_channel_num;
-static struct mtkts_bts_channel_param *bts_channel_param;
-
-#define RESERVED_TZS (4)
-#define NUM_TRIP_MAX (10)
 
 static kuid_t uid = KUIDT_INIT(0);
 static kgid_t gid = KGIDT_INIT(1000);
-
-struct thz_data {
-	struct thermal_zone_device *thz_dev;
-	char thz_name[20];
-	int trip_temp[10];
-	int trip_type[10];	/*ACTIVE, PASSIVE, HOT, and Critical*/
-	char bind[10][20];
-	int num_trip;
-	unsigned int interval;	/* mseconds, 0 : no auto polling */
-	int kernelmode;
-	struct semaphore sem_mutex;
-};
-
-static struct thz_data g_tsData[RESERVED_TZS];
+static DEFINE_SEMAPHORE(sem_mutex);
 
 static unsigned int interval;	/* seconds, 0 : no auto polling */
 static int trip_temp[10] = { 120000, 110000, 100000, 90000, 80000,
 				70000, 65000, 60000, 55000, 50000 };
 
-static struct thermal_zone_device **thz_dev;
+static struct thermal_zone_device *thz_dev;
 static int mtkts_bts_debug_log;
+static int kernelmode;
+static int g_THERMAL_TRIP[10] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+
+static int num_trip;
+static char g_bind0[20] = { 0 };
+static char g_bind1[20] = { 0 };
+static char g_bind2[20] = { 0 };
+static char g_bind3[20] = { 0 };
+static char g_bind4[20] = { 0 };
+static char g_bind5[20] = { 0 };
+static char g_bind6[20] = { 0 };
+static char g_bind7[20] = { 0 };
+static char g_bind8[20] = { 0 };
+static char g_bind9[20] = { 0 };
 
 /**
  * If curr_temp >= polling_trip_temp1, use interval
@@ -113,21 +79,370 @@ do {                                    \
 #define mtkts_bts_printk(fmt, args...) \
 pr_debug("[Thermal/TZ/BTS]" fmt, ##args)
 
+struct BTS_TEMPERATURE {
+	__s32 BTS_Temp;
+	__s32 TemperatureR;
+};
 struct gadc_thermal_info {
 	struct device *dev;
 	struct iio_channel *channel;
 };
 static struct gadc_thermal_info *gti_ntc;
+static int g_RAP_pull_up_R = BTS_RAP_PULL_UP_R;
+static int g_TAP_over_critical_low = BTS_TAP_OVER_CRITICAL_LOW;
+static int g_RAP_pull_up_voltage = BTS_RAP_PULL_UP_VOLTAGE;
+static int g_RAP_ntc_table = BTS_RAP_NTC_TABLE;
+static int g_RAP_ADC_channel = BTS_RAP_ADC_CHANNEL;
+static int g_AP_TemperatureR;
 /* BTS_TEMPERATURE BTS_Temperature_Table[] = {0}; */
 
 static struct BTS_TEMPERATURE *BTS_Temperature_Table;
 static int ntc_tbl_size;
 
-#ifdef CONFIG_THERMAL_DEBOUNCE
-#define BTS_VALID_CHANGE_1		30000
-#define BTS_VALID_CHANGE_5		60000
-#define BTS_VALID_CHANGE_10		80000
+/* AP_NTC_BL197 */
+static struct BTS_TEMPERATURE BTS_Temperature_Table1[] = {
+	{-40, 74354},		/* FIX_ME */
+	{-35, 74354},		/* FIX_ME */
+	{-30, 74354},		/* FIX_ME */
+	{-25, 74354},		/* FIX_ME */
+	{-20, 74354},
+	{-15, 57626},
+	{-10, 45068},
+	{-5, 35548},
+	{0, 28267},
+	{5, 22650},
+	{10, 18280},
+	{15, 14855},
+	{20, 12151},
+	{25, 10000},		/* 10K */
+	{30, 8279},
+	{35, 6892},
+	{40, 5768},
+	{45, 4852},
+	{50, 4101},
+	{55, 3483},
+	{60, 2970},		/* FIX_ME */
+	{60, 2970},		/* FIX_ME */
+	{60, 2970},		/* FIX_ME */
+	{60, 2970},		/* FIX_ME */
+	{60, 2970},		/* FIX_ME */
+	{60, 2970},		/* FIX_ME */
+	{60, 2970},		/* FIX_ME */
+	{60, 2970},		/* FIX_ME */
+	{60, 2970},		/* FIX_ME */
+	{60, 2970},		/* FIX_ME */
+	{60, 2970},		/* FIX_ME */
+	{60, 2970},		/* FIX_ME */
+	{60, 2970},		/* FIX_ME */
+	{60, 2970}		/* FIX_ME */
+};
+
+/* AP_NTC_TSM_1 */
+static struct BTS_TEMPERATURE BTS_Temperature_Table2[] = {
+	{-40, 70603},		/* FIX_ME */
+	{-35, 70603},		/* FIX_ME */
+	{-30, 70603},		/* FIX_ME */
+	{-25, 70603},		/* FIX_ME */
+	{-20, 70603},
+	{-15, 55183},
+	{-10, 43499},
+	{-5, 34569},
+	{0, 27680},
+	{5, 22316},
+	{10, 18104},
+	{15, 14773},
+	{20, 12122},
+	{25, 10000},		/* 10K */
+	{30, 8294},
+	{35, 6915},
+	{40, 5795},
+	{45, 4882},
+	{50, 4133},
+	{55, 3516},
+	{60, 3004},		/* FIX_ME */
+	{60, 3004},		/* FIX_ME */
+	{60, 3004},		/* FIX_ME */
+	{60, 3004},		/* FIX_ME */
+	{60, 3004},		/* FIX_ME */
+	{60, 3004},		/* FIX_ME */
+	{60, 3004},		/* FIX_ME */
+	{60, 3004},		/* FIX_ME */
+	{60, 3004},		/* FIX_ME */
+	{60, 3004},		/* FIX_ME */
+	{60, 3004},		/* FIX_ME */
+	{60, 3004},		/* FIX_ME */
+	{60, 3004},		/* FIX_ME */
+	{60, 3004}		/* FIX_ME */
+};
+
+/* AP_NTC_10_SEN_1 */
+static struct BTS_TEMPERATURE BTS_Temperature_Table3[] = {
+	{-40, 74354},		/* FIX_ME */
+	{-35, 74354},		/* FIX_ME */
+	{-30, 74354},		/* FIX_ME */
+	{-25, 74354},		/* FIX_ME */
+	{-20, 74354},
+	{-15, 57626},
+	{-10, 45068},
+	{-5, 35548},
+	{0, 28267},
+	{5, 22650},
+	{10, 18280},
+	{15, 14855},
+	{20, 12151},
+	{25, 10000},		/* 10K */
+	{30, 8279},
+	{35, 6892},
+	{40, 5768},
+	{45, 4852},
+	{50, 4101},
+	{55, 3483},
+	{60, 2970},
+	{60, 2970},		/* FIX_ME */
+	{60, 2970},		/* FIX_ME */
+	{60, 2970},		/* FIX_ME */
+	{60, 2970},		/* FIX_ME */
+	{60, 2970},		/* FIX_ME */
+	{60, 2970},		/* FIX_ME */
+	{60, 2970},		/* FIX_ME */
+	{60, 2970},		/* FIX_ME */
+	{60, 2970},		/* FIX_ME */
+	{60, 2970},		/* FIX_ME */
+	{60, 2970},		/* FIX_ME */
+	{60, 2970},		/* FIX_ME */
+	{60, 2970}		/* FIX_ME */
+};
+
+#if 0
+/* AP_NTC_10 */
+static struct BTS_TEMPERATURE BTS_Temperature_Table4[] = {
+	{-20, 68237},
+	{-15, 53650},
+	{-10, 42506},
+	{-5, 33892},
+	{0, 27219},
+	{5, 22021},
+	{10, 17926},
+	{15, 14674},
+	{20, 12081},
+	{25, 10000},
+	{30, 8315},
+	{35, 6948},
+	{40, 5834},
+	{45, 4917},
+	{50, 4161},
+	{55, 3535},
+	{60, 3014}
+};
+#else
+/* AP_NTC_10(TSM0A103F34D1RZ) */
+static struct BTS_TEMPERATURE BTS_Temperature_Table4[] = {
+	{-40, 188500},
+	{-35, 144290},
+	{-30, 111330},
+	{-25, 86560},
+	{-20, 67790},
+	{-15, 53460},
+	{-10, 42450},
+	{-5, 33930},
+	{0, 27280},
+	{5, 22070},
+	{10, 17960},
+	{15, 14700},
+	{20, 12090},
+	{25, 10000},		/* 10K */
+	{30, 8310},
+	{35, 6940},
+	{40, 5830},
+	{45, 4910},
+	{50, 4160},
+	{55, 3540},
+	{60, 3020},
+	{65, 2590},
+	{70, 2230},
+	{75, 1920},
+	{80, 1670},
+	{85, 1450},
+	{90, 1270},
+	{95, 1110},
+	{100, 975},
+	{105, 860},
+	{110, 760},
+	{115, 674},
+	{120, 599},
+	{125, 534}
+};
 #endif
+
+/* AP_NTC_47 */
+static struct BTS_TEMPERATURE BTS_Temperature_Table5[] = {
+	{-40, 483954},		/* FIX_ME */
+	{-35, 483954},		/* FIX_ME */
+	{-30, 483954},		/* FIX_ME */
+	{-25, 483954},		/* FIX_ME */
+	{-20, 483954},
+	{-15, 360850},
+	{-10, 271697},
+	{-5, 206463},
+	{0, 158214},
+	{5, 122259},
+	{10, 95227},
+	{15, 74730},
+	{20, 59065},
+	{25, 47000},		/* 47K */
+	{30, 37643},
+	{35, 30334},
+	{40, 24591},
+	{45, 20048},
+	{50, 16433},
+	{55, 13539},
+	{60, 11210},
+	{60, 11210},		/* FIX_ME */
+	{60, 11210},		/* FIX_ME */
+	{60, 11210},		/* FIX_ME */
+	{60, 11210},		/* FIX_ME */
+	{60, 11210},		/* FIX_ME */
+	{60, 11210},		/* FIX_ME */
+	{60, 11210},		/* FIX_ME */
+	{60, 11210},		/* FIX_ME */
+	{60, 11210},		/* FIX_ME */
+	{60, 11210},		/* FIX_ME */
+	{60, 11210},		/* FIX_ME */
+	{60, 11210},		/* FIX_ME */
+	{60, 11210}		/* FIX_ME */
+};
+
+
+/* NTCG104EF104F(100K) */
+static struct BTS_TEMPERATURE BTS_Temperature_Table6[] = {
+	{-40, 4251000},
+	{-35, 3005000},
+	{-30, 2149000},
+	{-25, 1554000},
+	{-20, 1135000},
+	{-15, 837800},
+	{-10, 624100},
+	{-5, 469100},
+	{0, 355600},
+	{5, 271800},
+	{10, 209400},
+	{15, 162500},
+	{20, 127000},
+	{25, 100000},		/* 100K */
+	{30, 79230},
+	{35, 63180},
+	{40, 50680},
+	{45, 40900},
+	{50, 33190},
+	{55, 27090},
+	{60, 22220},
+	{65, 18320},
+	{70, 15180},
+	{75, 12640},
+	{80, 10580},
+	{85, 8887},
+	{90, 7500},
+	{95, 6357},
+	{100, 5410},
+	{105, 4623},
+	{110, 3965},
+	{115, 3415},
+	{120, 2951},
+	{125, 2560}
+};
+
+/* NCP15WF104F03RC(100K) */
+static struct BTS_TEMPERATURE BTS_Temperature_Table7[] = {
+	{-40, 4397119},
+	{-35, 3088599},
+	{-30, 2197225},
+	{-25, 1581881},
+	{-20, 1151037},
+	{-15, 846579},
+	{-10, 628988},
+	{-5, 471632},
+	{0, 357012},
+	{5, 272500},
+	{10, 209710},
+	{15, 162651},
+	{20, 127080},
+	{25, 100000},		/* 100K */
+	{30, 79222},
+	{35, 63167},
+#if defined(APPLY_PRECISE_NTC_TABLE)
+	{40, 50677},
+	{41, 48528},
+	{42, 46482},
+	{43, 44533},
+	{44, 42675},
+	{45, 40904},
+	{46, 39213},
+	{47, 37601},
+	{48, 36063},
+	{49, 34595},
+	{50, 33195},
+	{51, 31859},
+	{52, 30584},
+	{53, 29366},
+	{54, 28203},
+	{55, 27091},
+	{56, 26028},
+	{57, 25013},
+	{58, 24042},
+	{59, 23113},
+	{60, 22224},
+	{61, 21374},
+	{62, 20560},
+	{63, 19782},
+	{64, 19036},
+	{65, 18322},
+	{66, 17640},
+	{67, 16986},
+	{68, 16360},
+	{69, 15759},
+	{70, 15184},
+	{71, 14631},
+	{72, 14100},
+	{73, 13591},
+	{74, 13103},
+	{75, 12635},
+	{76, 12187},
+	{77, 11756},
+	{78, 11343},
+	{79, 10946},
+	{80, 10565},
+	{81, 10199},
+	{82,  9847},
+	{83,  9509},
+	{84,  9184},
+	{85,  8872},
+	{86,  8572},
+	{87,  8283},
+	{88,  8005},
+	{89,  7738},
+	{90,  7481},
+#else
+	{40, 50677},
+	{45, 40904},
+	{50, 33195},
+	{55, 27091},
+	{60, 22224},
+	{65, 18323},
+	{70, 15184},
+	{75, 12635},
+	{80, 10566},
+	{85, 8873},
+	{90, 7481},
+#endif
+	{95, 6337},
+	{100, 5384},
+	{105, 4594},
+	{110, 3934},
+	{115, 3380},
+	{120, 2916},
+	{125, 2522}
+};
+
 
 /* convert register to temperature  */
 static __s16 mtkts_bts_thermistor_conver_temp(__s32 Res)
@@ -199,7 +514,7 @@ static __s16 mtkts_bts_thermistor_conver_temp(__s32 Res)
 
 /* convert ADC_AP_temp_volt to register */
 /*Volt to Temp formula same with 6589*/
-static __s16 mtk_ts_bts_volt_to_temp(__s32 index, __u32 dwVolt)
+static __s16 mtk_ts_bts_volt_to_temp(__u32 dwVolt)
 {
 	__s32 TRes;
 	__s32 dwVCriAP = 0;
@@ -211,30 +526,20 @@ static __s16 mtk_ts_bts_volt_to_temp(__s32 index, __u32 dwVolt)
 	 * dwVCriAP = (TAP_OVER_CRITICAL_LOW * RAP_PULL_UP_VOLT) /
 	 *		(TAP_OVER_CRITICAL_LOW + RAP_PULL_UP_R);
 	 */
-
-	dwVCriAP =
-	    (bts_channel_param[index].g_TAP_over_critical_low *
-		bts_channel_param[index].g_RAP_pull_up_voltage) /
-			(bts_channel_param[index].g_TAP_over_critical_low +
-		bts_channel_param[index].g_RAP_pull_up_R);
+	dwVCriAP = (g_TAP_over_critical_low * g_RAP_pull_up_voltage)
+				/ (g_TAP_over_critical_low + g_RAP_pull_up_R);
 
 	if (dwVolt > dwVCriAP) {
-		TRes = bts_channel_param[index].g_TAP_over_critical_low;
+		TRes = g_TAP_over_critical_low;
 	} else {
 		/* TRes = (39000*dwVolt) / (1800-dwVolt); */
 		/* TRes = (RAP_PULL_UP_R*dwVolt) / (RAP_PULL_UP_VOLT-dwVolt); */
-		TRes = (bts_channel_param[index].g_RAP_pull_up_R * dwVolt) /
-		(bts_channel_param[index].g_RAP_pull_up_voltage - dwVolt);
+		TRes = (g_RAP_pull_up_R * dwVolt) /
+					(g_RAP_pull_up_voltage - dwVolt);
 	}
 	/* ------------------------------------------------------------------ */
-	mtkts_bts_dprintk("index=%d, dwVCriAP=%d, TRes=%d\n",
-		index, dwVCriAP, TRes);
 
-	bts_channel_param[index].g_AP_TemperatureR = TRes;
-
-	#ifdef CONFIG_THERMAL_CROWN
-		mtkts_bts_prepare_table(bts_channel_param[index].g_RAP_ntc_table);
-	#endif
+	g_AP_TemperatureR = TRes;
 
 	/* convert register to temperature */
 	BTS_TMP = mtkts_bts_thermistor_conver_temp(TRes);
@@ -244,7 +549,7 @@ static __s16 mtk_ts_bts_volt_to_temp(__s32 index, __u32 dwVolt)
 
 static DEFINE_MUTEX(BTS_lock);
 
-static int gadc_thermal_get_temp(void *data, int index, int *temp)
+static int gadc_thermal_get_temp(void *data, int *temp)
 {
 	struct gadc_thermal_info *gti = data;
 	struct iio_channel *channel;
@@ -255,14 +560,9 @@ static int gadc_thermal_get_temp(void *data, int index, int *temp)
 	if (gti == NULL)
 		return 0;
 
-	if (index >= auxadc_channel_num) {
-		dev_err(gti->dev, "%s: error: index:%d > auxadc_channel_num:%d\n",
-				__func__, index, auxadc_channel_num);
-		return -EINVAL;
-	}
-
-	channel = &gti->channel[index];
-
+	channel = gti->channel;
+	if (channel == NULL)
+		return 0;
 	ret = iio_read_channel_processed(channel, &val);
 	if (ret < 0) {
 		dev_dbg(gti->dev, "IIO channel read failed %d\n", ret);
@@ -271,7 +571,7 @@ static int gadc_thermal_get_temp(void *data, int index, int *temp)
 
 	val = val * 1500 / 4096;
 
-	higher_temp = mtk_ts_bts_volt_to_temp(index, val);
+	higher_temp = mtk_ts_bts_volt_to_temp(val);
 	if (higher_temp >= *temp)
 		*temp = higher_temp;
 	mtkts_bts_dprintk("channel = %d mV\n",  val);
@@ -280,7 +580,7 @@ static int gadc_thermal_get_temp(void *data, int index, int *temp)
 }
 
 /*int ts_AP_at_boot_time = 0;*/
-int mtkts_bts_get_hw_temp(int index)
+int mtkts_bts_get_hw_temp(void)
 {
 	int t_ret = 0;
 	int t_ret2 = 0;
@@ -289,7 +589,7 @@ int mtkts_bts_get_hw_temp(int index)
 
 	/* get HW AP temp (TSAP) */
 	/* cat /sys/class/power_supply/AP/AP_temp */
-	gadc_thermal_get_temp(gti_ntc, index, &t_ret);
+	gadc_thermal_get_temp(gti_ntc, &t_ret);
 	t_ret = t_ret * 1000;
 
 	mutex_unlock(&BTS_lock);
@@ -312,192 +612,138 @@ int mtkts_bts_get_hw_temp(int index)
 
 static int mtkts_bts_get_temp(struct thermal_zone_device *thermal, int *t)
 {
-#ifdef CONFIG_THERMAL_DEBOUNCE
-	int ret = 0;
-#endif
-	int i = thermal->type[strlen(thermal->type) - 1] - '0';
-
-	mtkts_bts_dprintk("[mtkts_bts_get_temp]index = %d\n", i);
-
-	if (i < 0 || i > auxadc_channel_num) {
-		pr_err("%s bad channel index %d, name=%s\n",
-			__func__, i, thermal->type);
-		return -EINVAL;
-	}
-
-	*t = mtkts_bts_get_hw_temp(i);
-#ifdef CONFIG_THERMAL_DEBOUNCE
-	if ((*t > 145000) || (*t < -60000)) {
-		pr_err("%s temp(%d) too high, drop this data!\n",
-					__func__, *t);
-		return -1;
-	}
-
-	ret = thermal_zone_debounce(&bts_channel_param[i].pre_temp, t,
-				    bts_channel_param[i].BTS_temp_change,
-				    &bts_channel_param[i].BTS_counter,
-				    thermal->type);
-#endif
-	if ((int)*t >= polling_trip_temp1) {
+	*t = mtkts_bts_get_hw_temp();
+	if ((int)*t >= polling_trip_temp1)
 		thermal->polling_delay = interval * 1000;
-#ifdef CONFIG_THERMAL_DEBOUNCE
-		bts_channel_param[i].BTS_temp_change = BTS_VALID_CHANGE_1;
-#endif
-	} else if ((int)*t < polling_trip_temp2) {
+	else if ((int)*t < polling_trip_temp2)
 		thermal->polling_delay = interval * polling_factor2;
-#ifdef CONFIG_THERMAL_DEBOUNCE
-		bts_channel_param[i].BTS_temp_change = BTS_VALID_CHANGE_10;
-#endif
-	} else {
+	else
 		thermal->polling_delay = interval * polling_factor1;
-#ifdef CONFIG_THERMAL_DEBOUNCE
-		bts_channel_param[i].BTS_temp_change = BTS_VALID_CHANGE_5;
-#endif
-	}
-#ifdef CONFIG_THERMAL_DEBOUNCE
-	return ret;
-#else
 	return 0;
-#endif
-}
-
-static int mtkts_bts_get_index(struct thermal_zone_device *thermal)
-{
-	/* ex: mtkts_bts0, mtkts_bts1, mtkts_bts2, mtkts_bts3 */
-	int index;
-	index = thermal->type[strlen(thermal->type) - 1] - '0';
-
-	if (index < 0 || index >= auxadc_channel_num)
-		index = -1;
-
-	return index;
 }
 
 static int mtkts_bts_bind(
 struct thermal_zone_device *thermal, struct thermal_cooling_device *cdev)
 {
-	int table_val = -1, index, i;
+	int table_val = 0;
 
-	index = mtkts_bts_get_index(thermal);
-	if (index == -1) {
-		return -EINVAL;
-	}
-
-	mtkts_bts_dprintk("[%s mtkts_bts%d]\n", __func__, index);
-
-	for (i = 0; i < NUM_TRIP_MAX; i++) {
-		if (!strcmp(cdev->type, g_tsData[index].bind[i])) {
-			table_val = i;
-			break;
-		}
-	}
-
-	if (table_val == -1)
+	if (!strcmp(cdev->type, g_bind0)) {
+		table_val = 0;
+		mtkts_bts_dprintk("[%s] %s\n", __func__, cdev->type);
+	} else if (!strcmp(cdev->type, g_bind1)) {
+		table_val = 1;
+		mtkts_bts_dprintk("[%s] %s\n", __func__, cdev->type);
+	} else if (!strcmp(cdev->type, g_bind2)) {
+		table_val = 2;
+		mtkts_bts_dprintk("[%s] %s\n", __func__, cdev->type);
+	} else if (!strcmp(cdev->type, g_bind3)) {
+		table_val = 3;
+		mtkts_bts_dprintk("[%s] %s\n", __func__, cdev->type);
+	} else if (!strcmp(cdev->type, g_bind4)) {
+		table_val = 4;
+		mtkts_bts_dprintk("[%s] %s\n", __func__, cdev->type);
+	} else if (!strcmp(cdev->type, g_bind5)) {
+		table_val = 5;
+		mtkts_bts_dprintk("[%s] %s\n", __func__, cdev->type);
+	} else if (!strcmp(cdev->type, g_bind6)) {
+		table_val = 6;
+		mtkts_bts_dprintk("[%s] %s\n", __func__, cdev->type);
+	} else if (!strcmp(cdev->type, g_bind7)) {
+		table_val = 7;
+		mtkts_bts_dprintk("[%s] %s\n", __func__, cdev->type);
+	} else if (!strcmp(cdev->type, g_bind8)) {
+		table_val = 8;
+		mtkts_bts_dprintk("[%s] %s\n", __func__, cdev->type);
+	} else if (!strcmp(cdev->type, g_bind9)) {
+		table_val = 9;
+		mtkts_bts_dprintk("[%s] %s\n", __func__, cdev->type);
+	} else {
 		return 0;
-
-	mtkts_bts_dprintk("[%s mtkts_bts %d] %s\n", __func__, index, cdev->type);
+	}
 
 	if (mtk_thermal_zone_bind_cooling_device(thermal, table_val, cdev)) {
 		mtkts_bts_dprintk(
-			"[%s mtkts_bts %d] error binding cooling dev\n", __func__, index);
+			"[%s] error binding cooling dev\n", __func__);
 		return -EINVAL;
 	}
 
-	mtkts_bts_dprintk("[%s mtkts_bts %d] binding OK, %d\n", __func__, index, table_val);
-
+	mtkts_bts_dprintk("[%s] binding OK, %d\n", __func__, table_val);
 	return 0;
 }
 
 static int mtkts_bts_unbind(struct thermal_zone_device *thermal,
 			    struct thermal_cooling_device *cdev)
 {
-	int table_val = -1, index, i;
+	int table_val = 0;
 
-	index = mtkts_bts_get_index(thermal);
-	if (index == -1) {
-		return -EINVAL;
-	}
-
-	mtkts_bts_dprintk("[%s mtkts_bts%d]\n", __func__, index);
-
-	for (i = 0; i < NUM_TRIP_MAX; i++) {
-		if (!strcmp(cdev->type, g_tsData[index].bind[i])) {
-			table_val = i;
-			break;
-		}
-	}
-
-	if (table_val == -1)
+	if (!strcmp(cdev->type, g_bind0)) {
+		table_val = 0;
+		mtkts_bts_dprintk("[%s] %s\n", __func__, cdev->type);
+	} else if (!strcmp(cdev->type, g_bind1)) {
+		table_val = 1;
+		mtkts_bts_dprintk("[%s] %s\n", __func__, cdev->type);
+	} else if (!strcmp(cdev->type, g_bind2)) {
+		table_val = 2;
+		mtkts_bts_dprintk("[%s] %s\n", __func__, cdev->type);
+	} else if (!strcmp(cdev->type, g_bind3)) {
+		table_val = 3;
+		mtkts_bts_dprintk("[%s] %s\n", __func__, cdev->type);
+	} else if (!strcmp(cdev->type, g_bind4)) {
+		table_val = 4;
+		mtkts_bts_dprintk("[%s] %s\n", __func__, cdev->type);
+	} else if (!strcmp(cdev->type, g_bind5)) {
+		table_val = 5;
+		mtkts_bts_dprintk("[%s] %s\n", __func__, cdev->type);
+	} else if (!strcmp(cdev->type, g_bind6)) {
+		table_val = 6;
+		mtkts_bts_dprintk("[%s] %s\n", __func__, cdev->type);
+	} else if (!strcmp(cdev->type, g_bind7)) {
+		table_val = 7;
+		mtkts_bts_dprintk("[%s] %s\n", __func__, cdev->type);
+	} else if (!strcmp(cdev->type, g_bind8)) {
+		table_val = 8;
+		mtkts_bts_dprintk("[%s] %s\n", __func__, cdev->type);
+	} else if (!strcmp(cdev->type, g_bind9)) {
+		table_val = 9;
+		mtkts_bts_dprintk("[%s] %s\n", __func__, cdev->type);
+	} else
 		return 0;
-
-	mtkts_bts_dprintk("[%s mtkts_bts %d] %s\n", __func__, index, cdev->type);
 
 	if (thermal_zone_unbind_cooling_device(thermal, table_val, cdev)) {
 		mtkts_bts_dprintk(
-			"[%s mtkts_bts %d] error unbinding cooling dev\n", __func__,
-			index);
-
+			"[%s] error unbinding cooling dev\n", __func__);
 		return -EINVAL;
 	}
 
-	mtkts_bts_dprintk("[%s mtkts_bts %d] unbinding OK\n", __func__, index);
+	mtkts_bts_dprintk("[%s] unbinding OK\n", __func__);
 	return 0;
 }
 
 static int mtkts_bts_get_mode(
 struct thermal_zone_device *thermal, enum thermal_device_mode *mode)
 {
-	int index;
-
-	index = mtkts_bts_get_index(thermal);
-	if (index == -1) {
-		return -EINVAL;
-	}
-
-	*mode = (g_tsData[index].kernelmode) ?
-			THERMAL_DEVICE_ENABLED : THERMAL_DEVICE_DISABLED;
+	*mode = (kernelmode) ? THERMAL_DEVICE_ENABLED : THERMAL_DEVICE_DISABLED;
 	return 0;
 }
 
 static int mtkts_bts_set_mode(
 struct thermal_zone_device *thermal, enum thermal_device_mode mode)
 {
-	int index;
-
-	index = mtkts_bts_get_index(thermal);
-	if (index == -1) {
-		return -EINVAL;
-	}
-
-	g_tsData[index].kernelmode = mode;
+	kernelmode = mode;
 	return 0;
 }
 
 static int mtkts_bts_get_trip_type(
 struct thermal_zone_device *thermal, int trip, enum thermal_trip_type *type)
 {
-	int index;
-
-	index = mtkts_bts_get_index(thermal);
-	if (index == -1) {
-		return -EINVAL;
-	}
-
-	*type = g_tsData[index].trip_type[trip];
+	*type = g_THERMAL_TRIP[trip];
 	return 0;
 }
 
 static int mtkts_bts_get_trip_temp(
 struct thermal_zone_device *thermal, int trip, int *temp)
 {
-	int index;
-
-	index = mtkts_bts_get_index(thermal);
-	if (index == -1) {
-		return -EINVAL;
-	}
-
-	*temp = g_tsData[index].trip_temp[trip];
+	*temp = trip_temp[trip];
 	return 0;
 }
 
@@ -505,31 +751,6 @@ static int mtkts_bts_get_crit_temp(
 struct thermal_zone_device *thermal, int *temperature)
 {
 	*temperature = MTKTS_BTS_TEMP_CRIT;
-	return 0;
-}
-
-static int mtkts_bts_thermal_notify(struct thermal_zone_device *thermal, int trip, enum thermal_trip_type type)
-{
-
-#ifdef CONFIG_AMZN_SIGN_OF_LIFE
-	if (type == THERMAL_TRIP_CRITICAL) {
-		pr_err("[%s] [%s] type: [%s] Thermal shutdown bts, current temp=%d, trip=%d, trip_temp = %d\n",
-			__func__, dev_name(&thermal->device), thermal->type,
-			thermal->temperature, trip, trip_temp[trip]);
-		life_cycle_set_thermal_shutdown_reason(THERMAL_SHUTDOWN_REASON_BTS);
-	}
-#endif
-
-#ifdef CONFIG_THERMAL_SHUTDOWN_LAST_KMESG
-	if (type == THERMAL_TRIP_CRITICAL) {
-		pr_err("%s: thermal_shutdown notify\n", __func__);
-		last_kmsg_thermal_shutdown();
-		pr_err("%s: thermal_shutdown notify end\n", __func__);
-	}
-#endif
-	if (type == THERMAL_TRIP_CRITICAL)
-		set_shutdown_enable_dcap(&thermal->device);
-
 	return 0;
 }
 
@@ -543,10 +764,206 @@ static struct thermal_zone_device_ops mtkts_BTS_dev_ops = {
 	.get_trip_type = mtkts_bts_get_trip_type,
 	.get_trip_temp = mtkts_bts_get_trip_temp,
 	.get_crit_temp = mtkts_bts_get_crit_temp,
-	.notify = mtkts_bts_thermal_notify,
 };
 
+static int mtkts_bts_read(struct seq_file *m, void *v)
+{
+
+	seq_printf(m,
+		"[%s] trip_0_temp=%d,trip_1_temp=%d,trip_2_temp=%d,trip_3_temp=%d,trip_4_temp=%d\n",
+		__func__,
+		trip_temp[0], trip_temp[1], trip_temp[2],
+		trip_temp[3], trip_temp[4]);
+
+	seq_printf(m,
+		"trip_5_temp=%d,trip_6_temp=%d,trip_7_temp=%d,trip_8_temp=%d,trip_9_temp=%d,\n",
+		trip_temp[5], trip_temp[6], trip_temp[7],
+		trip_temp[8], trip_temp[9]);
+
+	seq_printf(m,
+		"g_THERMAL_TRIP_0=%d,g_THERMAL_TRIP_1=%d,g_THERMAL_TRIP_2=%d,g_THERMAL_TRIP_3=%d,\n",
+		g_THERMAL_TRIP[0], g_THERMAL_TRIP[1],
+		g_THERMAL_TRIP[2], g_THERMAL_TRIP[3]);
+
+	seq_printf(m,
+		"g_THERMAL_TRIP_4=%d,g_THERMAL_TRIP_5=%d,g_THERMAL_TRIP_6=%d,g_THERMAL_TRIP_7=%d,\n",
+		g_THERMAL_TRIP[4], g_THERMAL_TRIP[5],
+		g_THERMAL_TRIP[6], g_THERMAL_TRIP[7]);
+
+	seq_printf(m, "g_THERMAL_TRIP_8=%d,g_THERMAL_TRIP_9=%d,\n",
+		g_THERMAL_TRIP[8], g_THERMAL_TRIP[9]);
+
+	seq_printf(m,
+		"cooldev0=%s,cooldev1=%s,cooldev2=%s,cooldev3=%s,cooldev4=%s,\n",
+		g_bind0, g_bind1, g_bind2, g_bind3, g_bind4);
+
+	seq_printf(m,
+		"cooldev5=%s,cooldev6=%s,cooldev7=%s,cooldev8=%s,cooldev9=%s,time_ms=%d\n",
+		g_bind5, g_bind6, g_bind7, g_bind8, g_bind9, interval * 1000);
+
+	return 0;
+}
+
+static int mtkts_bts_register_thermal(void);
 static void mtkts_bts_unregister_thermal(void);
+
+static ssize_t mtkts_bts_write(
+struct file *file, const char __user *buffer, size_t count, loff_t *data)
+{
+	int len = 0, i;
+
+	struct mtktsbts_data {
+		int trip[10];
+		int t_type[10];
+		char bind0[20], bind1[20], bind2[20], bind3[20], bind4[20];
+		char bind5[20], bind6[20], bind7[20], bind8[20], bind9[20];
+		int time_msec;
+		char desc[512];
+	};
+
+	struct mtktsbts_data *ptr_mtktsbts_data = kmalloc(
+					sizeof(*ptr_mtktsbts_data), GFP_KERNEL);
+
+	if (ptr_mtktsbts_data == NULL)
+		return -ENOMEM;
+
+
+	len = (count < (sizeof(ptr_mtktsbts_data->desc) - 1)) ?
+				count : (sizeof(ptr_mtktsbts_data->desc) - 1);
+
+	if (copy_from_user(ptr_mtktsbts_data->desc, buffer, len)) {
+		kfree(ptr_mtktsbts_data);
+		return 0;
+	}
+
+	ptr_mtktsbts_data->desc[len] = '\0';
+
+	if (sscanf
+	    (ptr_mtktsbts_data->desc,
+	     "%d %d %d %19s %d %d %19s %d %d %19s %d %d %19s %d %d %19s %d %d %19s %d %d %19s %d %d %19s %d %d %19s %d %d %19s %d",
+		&num_trip,
+		&ptr_mtktsbts_data->trip[0], &ptr_mtktsbts_data->t_type[0],
+		ptr_mtktsbts_data->bind0,
+		&ptr_mtktsbts_data->trip[1], &ptr_mtktsbts_data->t_type[1],
+		ptr_mtktsbts_data->bind1,
+		&ptr_mtktsbts_data->trip[2], &ptr_mtktsbts_data->t_type[2],
+		ptr_mtktsbts_data->bind2,
+		&ptr_mtktsbts_data->trip[3], &ptr_mtktsbts_data->t_type[3],
+		ptr_mtktsbts_data->bind3,
+		&ptr_mtktsbts_data->trip[4], &ptr_mtktsbts_data->t_type[4],
+		ptr_mtktsbts_data->bind4,
+		&ptr_mtktsbts_data->trip[5], &ptr_mtktsbts_data->t_type[5],
+		ptr_mtktsbts_data->bind5,
+		&ptr_mtktsbts_data->trip[6], &ptr_mtktsbts_data->t_type[6],
+		ptr_mtktsbts_data->bind6,
+		&ptr_mtktsbts_data->trip[7], &ptr_mtktsbts_data->t_type[7],
+		ptr_mtktsbts_data->bind7,
+		&ptr_mtktsbts_data->trip[8], &ptr_mtktsbts_data->t_type[8],
+		ptr_mtktsbts_data->bind8,
+		&ptr_mtktsbts_data->trip[9], &ptr_mtktsbts_data->t_type[9],
+		ptr_mtktsbts_data->bind9,
+		&ptr_mtktsbts_data->time_msec) == 32) {
+
+		down(&sem_mutex);
+		mtkts_bts_dprintk(
+			"[%s] mtkts_bts_unregister_thermal\n", __func__);
+
+		mtkts_bts_unregister_thermal();
+
+		if (num_trip < 0 || num_trip > 10) {
+			#ifdef CONFIG_MTK_AEE_FEATURE
+			aee_kernel_warning_api(__FILE__, __LINE__,
+					DB_OPT_DEFAULT, "mtkts_bts_write",
+					"Bad argument");
+			#endif
+			mtkts_bts_dprintk("[%s] bad argument\n", __func__);
+			kfree(ptr_mtktsbts_data);
+			up(&sem_mutex);
+			return -EINVAL;
+		}
+
+		for (i = 0; i < num_trip; i++)
+			g_THERMAL_TRIP[i] = ptr_mtktsbts_data->t_type[i];
+
+		g_bind0[0] = g_bind1[0] = g_bind2[0] = g_bind3[0]
+			= g_bind4[0] = g_bind5[0] = g_bind6[0]
+			= g_bind7[0] = g_bind8[0] = g_bind9[0] = '\0';
+
+		for (i = 0; i < 20; i++) {
+			g_bind0[i] = ptr_mtktsbts_data->bind0[i];
+			g_bind1[i] = ptr_mtktsbts_data->bind1[i];
+			g_bind2[i] = ptr_mtktsbts_data->bind2[i];
+			g_bind3[i] = ptr_mtktsbts_data->bind3[i];
+			g_bind4[i] = ptr_mtktsbts_data->bind4[i];
+			g_bind5[i] = ptr_mtktsbts_data->bind5[i];
+			g_bind6[i] = ptr_mtktsbts_data->bind6[i];
+			g_bind7[i] = ptr_mtktsbts_data->bind7[i];
+			g_bind8[i] = ptr_mtktsbts_data->bind8[i];
+			g_bind9[i] = ptr_mtktsbts_data->bind9[i];
+		}
+
+		mtkts_bts_dprintk(
+			"[%s] g_THERMAL_TRIP_0=%d,g_THERMAL_TRIP_1=%d,g_THERMAL_TRIP_2=%d,",
+			__func__,
+			g_THERMAL_TRIP[0], g_THERMAL_TRIP[1],
+			g_THERMAL_TRIP[2]);
+
+		mtkts_bts_dprintk(
+			"g_THERMAL_TRIP_3=%d,g_THERMAL_TRIP_4=%d,g_THERMAL_TRIP_5=%d,g_THERMAL_TRIP_6=%d,",
+			g_THERMAL_TRIP[3], g_THERMAL_TRIP[4],
+			g_THERMAL_TRIP[5], g_THERMAL_TRIP[6]);
+
+		mtkts_bts_dprintk(
+			"g_THERMAL_TRIP_7=%d,g_THERMAL_TRIP_8=%d,g_THERMAL_TRIP_9=%d,\n",
+			g_THERMAL_TRIP[7], g_THERMAL_TRIP[8],
+			g_THERMAL_TRIP[9]);
+
+		mtkts_bts_dprintk(
+			"[%s] cooldev0=%s,cooldev1=%s,cooldev2=%s,cooldev3=%s,cooldev4=%s,",
+			__func__,
+			g_bind0, g_bind1, g_bind2, g_bind3, g_bind4);
+
+		mtkts_bts_dprintk(
+			"cooldev5=%s,cooldev6=%s,cooldev7=%s,cooldev8=%s,cooldev9=%s\n",
+			g_bind5, g_bind6, g_bind7, g_bind8, g_bind9);
+
+		for (i = 0; i < num_trip; i++)
+			trip_temp[i] = ptr_mtktsbts_data->trip[i];
+
+		interval = ptr_mtktsbts_data->time_msec / 1000;
+
+		mtkts_bts_dprintk(
+			"[%s] trip_0_temp=%d,trip_1_temp=%d,trip_2_temp=%d,trip_3_temp=%d,",
+			__func__,
+			trip_temp[0], trip_temp[1], trip_temp[2], trip_temp[3]);
+
+		mtkts_bts_dprintk(
+			"trip_4_temp=%d,trip_5_temp=%d,trip_6_temp=%d,trip_7_temp=%d,trip_8_temp=%d,",
+			trip_temp[4], trip_temp[5], trip_temp[6],
+			trip_temp[7], trip_temp[8]);
+
+		mtkts_bts_dprintk("trip_9_temp=%d,time_ms=%d\n",
+			trip_temp[9], interval * 1000);
+
+		mtkts_bts_dprintk(
+			"[%s] mtkts_bts_register_thermal\n", __func__);
+
+		mtkts_bts_register_thermal();
+		up(&sem_mutex);
+		kfree(ptr_mtktsbts_data);
+		/* AP_write_flag=1; */
+		return count;
+	}
+
+	mtkts_bts_dprintk("[%s] bad argument\n", __func__);
+    #ifdef CONFIG_MTK_AEE_FEATURE
+	aee_kernel_warning_api(__FILE__, __LINE__, DB_OPT_DEFAULT,
+							"mtkts_bts_write",
+							"Bad argument");
+    #endif
+	kfree(ptr_mtktsbts_data);
+	return -EINVAL;
+}
 
 void mtkts_bts_prepare_table(int table_num)
 {
@@ -607,17 +1024,11 @@ void mtkts_bts_prepare_table(int table_num)
 
 static int mtkts_bts_param_read(struct seq_file *m, void *v)
 {
-	__s32 i;
-
-	for (i = 0; i < auxadc_channel_num; i++) {
-		seq_printf(m, "%d\t", bts_channel_param[i].g_RAP_pull_up_R);
-		seq_printf(m, "%d\t",
-		bts_channel_param[i].g_RAP_pull_up_voltage);
-		seq_printf(m, "%d\t",
-		bts_channel_param[i].g_TAP_over_critical_low);
-		seq_printf(m, "%d\t", bts_channel_param[i].g_RAP_ntc_table);
-		seq_printf(m, "%d\n", bts_channel_param[i].g_RAP_ADC_channel);
-	}
+	seq_printf(m, "%d\n", g_RAP_pull_up_R);
+	seq_printf(m, "%d\n", g_RAP_pull_up_voltage);
+	seq_printf(m, "%d\n", g_TAP_over_critical_low);
+	seq_printf(m, "%d\n", g_RAP_ntc_table);
+	seq_printf(m, "%d\n", g_RAP_ADC_channel);
 
 	return 0;
 }
@@ -670,22 +1081,10 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 		&ptr_mtktsbts_parm_data->ntc_table,
 		&ptr_mtktsbts_parm_data->adc_channel) >= 8) {
 
-		__s32 i;
-
-		for (i = 0; i < auxadc_channel_num; i++) {
-			if (bts_channel_param[i].g_RAP_ADC_channel == ptr_mtktsbts_parm_data->adc_channel)
-				break;
-		}
-		if (i == auxadc_channel_num) {
-			pr_err("%s bad channel argument %d\n", __func__, ptr_mtktsbts_parm_data->adc_channel);
-			kfree(ptr_mtktsbts_parm_data);
-			return -EINVAL;
-		}
-
 		if (!strcmp(ptr_mtktsbts_parm_data->pull_R, "PUP_R")) {
-			bts_channel_param[i].g_RAP_pull_up_R = ptr_mtktsbts_parm_data->valR;
+			g_RAP_pull_up_R = ptr_mtktsbts_parm_data->valR;
 			mtkts_bts_dprintk("g_RAP_pull_up_R=%d\n",
-							bts_channel_param[i].g_RAP_pull_up_R);
+							g_RAP_pull_up_R);
 		} else {
 			mtkts_bts_printk(
 				"[%s] bad PUP_R argument\n", __func__);
@@ -694,9 +1093,9 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 		}
 
 		if (!strcmp(ptr_mtktsbts_parm_data->pull_V, "PUP_VOLT")) {
-			bts_channel_param[i].g_RAP_pull_up_voltage = ptr_mtktsbts_parm_data->valV;
+			g_RAP_pull_up_voltage = ptr_mtktsbts_parm_data->valV;
 			mtkts_bts_dprintk("g_Rat_pull_up_voltage=%d\n",
-							bts_channel_param[i].g_RAP_pull_up_voltage);
+							g_RAP_pull_up_voltage);
 		} else {
 			mtkts_bts_printk(
 				"[%s] bad PUP_VOLT argument\n", __func__);
@@ -706,9 +1105,10 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 
 		if (!strcmp(ptr_mtktsbts_parm_data->overcrilow,
 			"OVER_CRITICAL_L")) {
-			bts_channel_param[i].g_TAP_over_critical_low = ptr_mtktsbts_parm_data->over_cri_low;
+			g_TAP_over_critical_low =
+					ptr_mtktsbts_parm_data->over_cri_low;
 			mtkts_bts_dprintk("g_TAP_over_critical_low=%d\n",
-						bts_channel_param[i].g_TAP_over_critical_low);
+						g_TAP_over_critical_low);
 		} else {
 			mtkts_bts_printk(
 				"[%s] bad OVERCRIT_L argument\n", __func__);
@@ -717,9 +1117,9 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 		}
 
 		if (!strcmp(ptr_mtktsbts_parm_data->NTC_TABLE, "NTC_TABLE")) {
-			bts_channel_param[i].g_RAP_ntc_table = ptr_mtktsbts_parm_data->ntc_table;
+			g_RAP_ntc_table = ptr_mtktsbts_parm_data->ntc_table;
 			mtkts_bts_dprintk("g_RAP_ntc_table=%d\n",
-						bts_channel_param[i].g_RAP_ntc_table);
+							g_RAP_ntc_table);
 		} else {
 			mtkts_bts_printk(
 				"[%s] bad NTC_TABLE argument\n", __func__);
@@ -727,12 +1127,32 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 			return -EINVAL;
 		}
 
+		/* external pin: 0/1/12/13/14/15,
+		 * can't use pin:2/3/4/5/6/7/8/9/10/11,
+		 * choose "adc_channel=11" to check if there is any param input
+		 */
+		if ((ptr_mtktsbts_parm_data->adc_channel >= 2)
+		&& (ptr_mtktsbts_parm_data->adc_channel <= 11))
+			/* check unsupport pin value, if unsupport,
+			 * set channel = 1 as default setting.
+			 */
+			g_RAP_ADC_channel = AUX_IN0_NTC;
+		else {
+			/* check if there is any param input,
+			 * if not using default g_RAP_ADC_channel:1
+			 */
+			if (ptr_mtktsbts_parm_data->adc_channel != 11)
+				g_RAP_ADC_channel =
+					ptr_mtktsbts_parm_data->adc_channel;
+			else
+				g_RAP_ADC_channel = AUX_IN0_NTC;
+		}
 		mtkts_bts_dprintk("adc_channel=%d\n",
 					ptr_mtktsbts_parm_data->adc_channel);
 		mtkts_bts_dprintk("g_RAP_ADC_channel=%d\n",
-					bts_channel_param[i].g_RAP_ADC_channel);
+						g_RAP_ADC_channel);
 
-		mtkts_bts_prepare_table(bts_channel_param[i].g_RAP_ntc_table);
+		mtkts_bts_prepare_table(g_RAP_ntc_table);
 
 		kfree(ptr_mtktsbts_parm_data);
 		return count;
@@ -775,208 +1195,40 @@ static void mtkts_bts_start_thermal_timer(void)
 }
 #endif
 
-static void mtkts_bts_unregister_thermal(void)
+static int mtkts_bts_register_thermal(void)
 {
-	__s32 i;
 	mtkts_bts_dprintk("[%s]\n", __func__);
 
-	for (i = 0; i < auxadc_channel_num; i++) {
-		if (thz_dev[i]) {
-			mtk_thermal_zone_device_unregister(thz_dev[i]);
-			thz_dev[i] = NULL;
-		}
+	/* trips : trip 0~1 */
+	thz_dev = mtk_thermal_zone_device_register("mtktsAP", num_trip, NULL,
+						&mtkts_BTS_dev_ops, 0, 0, 0,
+						interval * 1000);
+
+	return 0;
+}
+
+static void mtkts_bts_unregister_thermal(void)
+{
+	mtkts_bts_dprintk("[%s]\n", __func__);
+
+	if (thz_dev) {
+		mtk_thermal_zone_device_unregister(thz_dev);
+		thz_dev = NULL;
 	}
 }
 
-#define FOPS_RW(num)	\
-static int mtkts_bts ## num ## _read(struct seq_file *m, void *v)	\
-{	\
-	int i;	\
-\
-	for (i = 0; i < NUM_TRIP_MAX; i++) {	\
-		seq_printf(m, "Trip_%d_temp=%d ", i,	\
-			g_tsData[num].trip_temp[i]);	\
-		if ((i + 1) % 5 == 0)	\
-			seq_printf(m, "\n");	\
-	}	\
-\
-	for (i = 0; i < NUM_TRIP_MAX; i++) {	\
-		seq_printf(m, "Trip_type%d=%d ", i,	\
-			g_tsData[num].trip_type[i]);	\
-		if ((i + 1) % 5 == 0)	\
-			seq_printf(m, "\n");	\
-	}	\
-\
-	for (i = 0; i < NUM_TRIP_MAX; i++) {	\
-		seq_printf(m, "Cool_dev%d=%s ", i,	\
-			g_tsData[num].bind[i]);	\
-		if ((i + 1) % 5 == 0)	\
-			seq_printf(m, "\n");	\
-	}	\
-	seq_printf(m, "Time_ms=%d\n", g_tsData[num].interval);	\
-	return 0;	\
-}	\
-\
-static ssize_t mtkts_bts ## num ## _write(	\
-struct file *file, const char __user *buffer, size_t count, loff_t *data)	\
-{	\
-	int len = 0, i, j;	\
-	struct mtktsbts_data {	\
-		int num_trip;	\
-		int time_msec;	\
-		int trip[10];	\
-		int t_type[10];	\
-		char bind[10][20];	\
-		char desc[512];	\
-	};	\
-\
-	struct mtktsbts_data *ptr_mtktsbts_data = kmalloc(	\
-					sizeof(*ptr_mtktsbts_data), GFP_KERNEL);	\
-\
-	if (ptr_mtktsbts_data == NULL)	\
-		return -ENOMEM;	\
-\
-	len = (count < (sizeof(ptr_mtktsbts_data->desc) - 1)) ?	\
-				count : (sizeof(ptr_mtktsbts_data->desc) - 1);	\
-\
-	if (copy_from_user(ptr_mtktsbts_data->desc, buffer, len)) {	\
-		kfree(ptr_mtktsbts_data);	\
-		return 0;	\
-	}	\
-\
-	ptr_mtktsbts_data->desc[len] = '\0';	\
-\
-	i = sscanf(ptr_mtktsbts_data->desc,	\
-"%d %d %d %19s %d %d %19s %d %d %19s %d %d %19s %d %d %19s %d %d"	\
-"%19s %d %d %19s %d %d %19s %d %d %19s %d %d %19s %d",	\
-		&ptr_mtktsbts_data->num_trip,	\
-		&ptr_mtktsbts_data->trip[0], &ptr_mtktsbts_data->t_type[0], ptr_mtktsbts_data->bind[0],	\
-		&ptr_mtktsbts_data->trip[1], &ptr_mtktsbts_data->t_type[1], ptr_mtktsbts_data->bind[1],	\
-		&ptr_mtktsbts_data->trip[2], &ptr_mtktsbts_data->t_type[2], ptr_mtktsbts_data->bind[2],	\
-		&ptr_mtktsbts_data->trip[3], &ptr_mtktsbts_data->t_type[3], ptr_mtktsbts_data->bind[3],	\
-		&ptr_mtktsbts_data->trip[4], &ptr_mtktsbts_data->t_type[4], ptr_mtktsbts_data->bind[4],	\
-		&ptr_mtktsbts_data->trip[5], &ptr_mtktsbts_data->t_type[5], ptr_mtktsbts_data->bind[5],	\
-		&ptr_mtktsbts_data->trip[6], &ptr_mtktsbts_data->t_type[6], ptr_mtktsbts_data->bind[6],	\
-		&ptr_mtktsbts_data->trip[7], &ptr_mtktsbts_data->t_type[7], ptr_mtktsbts_data->bind[7],	\
-		&ptr_mtktsbts_data->trip[8], &ptr_mtktsbts_data->t_type[8], ptr_mtktsbts_data->bind[8],	\
-		&ptr_mtktsbts_data->trip[9], &ptr_mtktsbts_data->t_type[9], ptr_mtktsbts_data->bind[9],	\
-		&ptr_mtktsbts_data->time_msec);	\
-\
-	if (i == 32) {	\
-		down(&g_tsData[num].sem_mutex);	\
-		mtkts_bts_dprintk("[mtkts_bts_write_"__stringify(num)	\
-					"]thermal unregister\n");	\
-		if (g_tsData[num].thz_dev) {	\
-			mtk_thermal_zone_device_unregister(	\
-				g_tsData[num].thz_dev);	\
-				g_tsData[num].thz_dev = NULL;	\
-		}	\
-\
-		if (ptr_mtktsbts_data->num_trip < 0 || ptr_mtktsbts_data->num_trip > NUM_TRIP_MAX) {	\
-			aee_kernel_warning_api(__FILE__, __LINE__,	\
-					DB_OPT_DEFAULT, "mtkts_bts_write",	\
-					"Bad argument");	\
-			mtkts_bts_dprintk("[%s] bad argument\n", __func__);	\
-			kfree(ptr_mtktsbts_data);	\
-			up(&g_tsData[num].sem_mutex);	\
-			return -EINVAL;	\
-		}	\
-\
-		g_tsData[num].num_trip = ptr_mtktsbts_data->num_trip;	\
-\
-		for (i = 0; i < g_tsData[num].num_trip; i++) {	\
-			g_tsData[num].trip_type[i] =	\
-						ptr_mtktsbts_data->t_type[i];	\
-			g_tsData[num].trip_temp[i] =	\
-						ptr_mtktsbts_data->trip[i];	\
-		}	\
-\
-		for (i = 0; i < NUM_TRIP_MAX; i++) {	\
-			g_tsData[num].bind[i][0] = '\0';	\
-			for (j = 0; j < 20; j++)	\
-				g_tsData[num].bind[i][j] =	\
-						ptr_mtktsbts_data->bind[i][j];	\
-		}	\
-\
-		if (mtkts_bts_debug_log) {	\
-			for (i = 0; i < NUM_TRIP_MAX; i++) {	\
-				mtkts_bts_dprintk("Trip_%d_temp=%d ", i,	\
-				g_tsData[num].trip_temp[i]);	\
-				if ((i + 1) % 5 == 0)	\
-					mtkts_bts_dprintk("\n");	\
-			}	\
-\
-			for (i = 0; i < NUM_TRIP_MAX; i++) {	\
-				mtkts_bts_dprintk("Trip_type%d=%d ", i,	\
-				g_tsData[num].trip_type[i]);	\
-				if ((i + 1) % 5 == 0)	\
-					mtkts_bts_dprintk("\n");	\
-			}	\
-\
-			for (i = 0; i < NUM_TRIP_MAX; i++) {	\
-				mtkts_bts_dprintk("Cool_dev%d=%s ", i,	\
-				g_tsData[num].bind[i]);	\
-				if ((i + 1) % 5 == 0)	\
-					mtkts_bts_dprintk("\n");	\
-			}	\
-			mtkts_bts_dprintk("Time_ms=%d\n",	\
-					g_tsData[num].interval);	\
-		}	\
-\
-		for (i = 0; i < ptr_mtktsbts_data->num_trip; i++)	\
-			trip_temp[i] = ptr_mtktsbts_data->trip[i];	\
-\
-		interval = ptr_mtktsbts_data->time_msec / 1000;	\
-\
-		mtkts_bts_dprintk("[mtkts_bts_write_"__stringify(num)	\
-					"] thermal register\n");	\
-		if (g_tsData[num].thz_dev == NULL) {	\
-			g_tsData[num].thz_dev =	\
-				mtk_thermal_zone_device_register(	\
-					bts_channel_param[num].channelName, g_tsData[num].num_trip, NULL,	\
-		&mtkts_BTS_dev_ops, 0, 0, 0, interval * 1000);	\
-		}	\
-\
-		up(&g_tsData[num].sem_mutex);	\
-		kfree(ptr_mtktsbts_data);	\
-		/* AP_write_flag=1; */	\
-		return count;	\
-	}	\
-\
-	mtkts_bts_dprintk("[%s] bad argument\n", __func__);	\
-	aee_kernel_warning_api(__FILE__, __LINE__, DB_OPT_DEFAULT,	\
-							"mtkts_bts_write",	\
-							"Bad argument");	\
-	kfree(ptr_mtktsbts_data);	\
-	return -EINVAL;	\
-}	\
-\
-static int mtkts_bts ## num ## _open(struct inode *inode, struct file *file)	\
-{	\
-	return single_open(file, mtkts_bts ## num ## _read, PDE_DATA(inode));	\
-}	\
-\
-static const struct file_operations mtkts_bts ## num ## _fops = {	\
-	.owner = THIS_MODULE,	\
-	.open = mtkts_bts ## num ## _open,	\
-	.read = seq_read,	\
-	.llseek = seq_lseek,	\
-	.write = mtkts_bts ## num ## _write,	\
-	.release = single_release,	\
-};
+static int mtkts_bts_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, mtkts_bts_read, NULL);
+}
 
-#define FOPS(num)	(&mtkts_bts ## num ## _fops)
-
-FOPS_RW(0);
-FOPS_RW(1);
-FOPS_RW(2);
-FOPS_RW(3);
-
-static const struct file_operations *thz_fops[RESERVED_TZS] = {
-	FOPS(0),
-	FOPS(1),
-	FOPS(2),
-	FOPS(3),
+static const struct file_operations mtkts_AP_fops = {
+	.owner = THIS_MODULE,
+	.open = mtkts_bts_open,
+	.read = seq_read,
+	.llseek = seq_lseek,
+	.write = mtkts_bts_write,
+	.release = single_release,
 };
 
 static int mtkts_bts_param_open(struct inode *inode, struct file *file)
@@ -995,41 +1247,23 @@ static const struct file_operations mtkts_AP_param_fops = {
 
 static int __init mtkts_bts_init(void)
 {
-	int i, j;
 	struct proc_dir_entry *entry = NULL;
 	struct proc_dir_entry *mtkts_AP_dir = NULL;
 
 	mtkts_bts_dprintk("[%s]\n", __func__);
 
-	for (i = 0; i < RESERVED_TZS; i++) {
-		g_tsData[i].thz_dev = NULL;
-		g_tsData[i].thz_name[0] = '\0';
-		for (j = 0; j < NUM_TRIP_MAX; j++) {
-			g_tsData[i].trip_temp[j] = 0;
-			g_tsData[i].trip_type[j] = 0;
-			g_tsData[i].bind[j][0] = '\0';
-		}
-		g_tsData[i].num_trip = 0;
-		g_tsData[i].interval = 0;
-		g_tsData[i].kernelmode = 0;
-		sema_init(&g_tsData[i].sem_mutex, 1);
-	}
-
 	/* setup default table */
-	mtkts_bts_prepare_table(bts_channel_param[0].g_RAP_ntc_table);
+	mtkts_bts_prepare_table(g_RAP_ntc_table);
 
 	mtkts_AP_dir = mtk_thermal_get_proc_drv_therm_dir_entry();
 	if (!mtkts_AP_dir) {
 		mtkts_bts_dprintk("[%s]: mkdir /proc/driver/thermal failed\n",
 								__func__);
 	} else {
-		for (i = 0; i < auxadc_channel_num; i++) {
-			sprintf(g_tsData[i].thz_name, "tzbts%d", i);
-			entry = proc_create(g_tsData[i].thz_name, 0664, mtkts_AP_dir,
-							thz_fops[i]);
-			if (entry)
-				proc_set_user(entry, uid, gid);
-		}
+		entry = proc_create("tzbts", 0664, mtkts_AP_dir,
+							&mtkts_AP_fops);
+		if (entry)
+			proc_set_user(entry, uid, gid);
 
 		entry = proc_create("tzbts_param", 0664, mtkts_AP_dir,
 							&mtkts_AP_param_fops);
@@ -1053,108 +1287,12 @@ static void __exit mtkts_bts_exit(void)
 #endif
 }
 
-late_initcall(mtkts_bts_init);
+module_init(mtkts_bts_init);
 module_exit(mtkts_bts_exit);
 
-static void parse_node_int(const struct device_node *np,
-			    const char *node_name, int *cust_val)
-{
-	u32 val = 0;
-
-	if (of_property_read_u32(np, node_name, &val) == 0) {
-		(*cust_val) = (int)val;
-		pr_debug("Get %s %d\n", node_name, *cust_val);
-	} else
-		pr_notice("Get %s failed\n", node_name);
-}
-
-static void parse_node_string_index(const struct device_node *np,
-				const char *node_name,
-				int index,
-				int max_len,
-				char *cust_string)
-{
-	const char *string;
-	if (of_property_read_string_index(np, node_name, index, &string) == 0) {
-		strncpy(cust_string, string, max_len);
-		pr_debug("Get %s %s\n", node_name, cust_string);
-	} else
-		pr_notice("Get %s failed\n", node_name);
-}
-
-static void of_get_bts_init_data(struct device_node *np,
-			struct mtkts_bts_channel_param *bts_param)
-{
-	parse_node_int(np, "pull_up_r", &(bts_param->g_RAP_pull_up_R));
-	parse_node_int(np, "over_critical_low", &(bts_param->g_TAP_over_critical_low));
-	parse_node_int(np, "pull_up_voltage", &(bts_param->g_RAP_pull_up_voltage));
-	parse_node_int(np, "ntc_table", &(bts_param->g_RAP_ntc_table));
-	parse_node_int(np, "adc_channel", &(bts_param->g_RAP_ADC_channel));
-	parse_node_int(np, "temperature_r", &(bts_param->g_AP_TemperatureR));
-	parse_node_string_index(np, "channel_name", 0,
-		THERMAL_NAME_LENGTH - 1, bts_param->channelName);
-}
-
-static int init_cust_data_from_dt(struct platform_device *dev)
-{
-	__s32 i = 0;
-	struct device_node *np = dev->dev.of_node;
-	struct device_node *sub_np;
-
-	auxadc_channel_num = of_get_child_count(np);
-	if (!auxadc_channel_num) {
-		return -EINVAL;
-	}
-	pr_notice("%s: auxadc_channel_num = %d\n", __func__, auxadc_channel_num);
-
-	bts_channel_param = devm_kzalloc(&dev->dev,
-			 sizeof(struct mtkts_bts_channel_param) * auxadc_channel_num,
-			 GFP_KERNEL);
-	if (!bts_channel_param) {
-		pr_err("%s: bts_channel_param failed to allocate memory!\n", __func__);
-		return -ENOMEM;
-	}
-
-	thz_dev = devm_kzalloc(&dev->dev,
-			 sizeof(struct thermal_zone_device *) * auxadc_channel_num,
-			 GFP_KERNEL);
-	if (!thz_dev) {
-		pr_err("%s: thz_dev failed to allocate memory!\n", __func__);
-		goto thz_dev_err;
-	}
-
-	for_each_child_of_node(np, sub_np) {
-		of_get_bts_init_data(sub_np, &(bts_channel_param[i]));
-
-		pr_notice("bts_channel_param[%d].g_RAP_pull_up_R %d\n",
-			i, bts_channel_param[i].g_RAP_pull_up_R);
-		pr_notice("bts_channel_param[%d].g_TAP_over_critical_low %d\n",
-			i, bts_channel_param[i].g_TAP_over_critical_low);
-		pr_notice("bts_channel_param[%d].g_RAP_pull_up_voltage %d\n",
-			i, bts_channel_param[i].g_RAP_pull_up_voltage);
-		pr_notice("bts_channel_param[%d].g_RAP_ntc_table %d\n", i,
-			bts_channel_param[i].g_RAP_ntc_table);
-		pr_notice("bts_channel_param[%d].g_RAP_ADC_channel %d\n",
-			i, bts_channel_param[i].g_RAP_ADC_channel);
-		pr_notice("bts_channel_param[%d].g_AP_TemperatureR %d\n",
-			i, bts_channel_param[i].g_AP_TemperatureR);
-		pr_notice("bts_channel_param[%d].channelName %s\n",
-			i, bts_channel_param[i].channelName);
-
-#ifdef CONFIG_THERMAL_DEBOUNCE
-		bts_channel_param[i].BTS_temp_change = BTS_VALID_CHANGE_1;
-#endif
-
-		i++;
-	}
-
-	return 0;
-
-thz_dev_err:
-	devm_kfree(&dev->dev, bts_channel_param);
-	return -ENOMEM;
-}
-
+static const struct thermal_zone_of_device_ops gadc_thermal_ops = {
+	.get_temp = gadc_thermal_get_temp,
+};
 static int gadc_thermal_probe(struct platform_device *pdev)
 {
 	struct gadc_thermal_info *gti;
@@ -1170,17 +1308,10 @@ static int gadc_thermal_probe(struct platform_device *pdev)
 	gti_ntc = gti;
 	gti->dev = &pdev->dev;
 	platform_set_drvdata(pdev, gti);
-	gti->channel = iio_channel_get_all(&pdev->dev);
+	gti->channel = iio_channel_get(&pdev->dev, "sensor-channel");
 	if (IS_ERR(gti->channel)) {
 		ret = PTR_ERR(gti->channel);
 		dev_dbg(&pdev->dev, "IIO channel not found: %d\n", ret);
-		return ret;
-	}
-
-	ret = init_cust_data_from_dt(pdev);
-	if (ret) {
-		dev_err(&pdev->dev, "%s: init dts data error\n", __func__);
-		iio_channel_release_all(gti->channel);
 		return ret;
 	}
 #if 0

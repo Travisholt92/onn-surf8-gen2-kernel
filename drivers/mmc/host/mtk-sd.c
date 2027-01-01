@@ -16,7 +16,6 @@
 #include <linux/clk.h>
 #include <linux/delay.h>
 #include <linux/dma-mapping.h>
-#include <linux/iopoll.h>
 #include <linux/ioport.h>
 #include <linux/irq.h>
 #include <linux/of_address.h>
@@ -39,22 +38,6 @@
 #include <linux/mmc/sdio.h>
 #include <linux/mmc/slot-gpio.h>
 
-#ifdef CONFIG_PM_DEVFREQ
-#include <linux/pm_qos.h>
-#ifdef CONFIG_MACH_MT8168
-#include "helio-dvfsrc-opp-mt8168.h"
-#endif
-#endif
-#ifdef CONFIG_MTK_EMMC_HW_CQ
-#include "cmdq_hci.h"
-#include "../core/card.h"
-#endif
-
-#if defined(CONFIG_AMZN_METRICS_LOG) || defined(CONFIG_AMZN_MINERVA_METRICS_LOG)
-#include <linux/amzn_metricslog.h>
-#endif
-
-#include <asm-generic/div64.h>
 #define MAX_BD_NUM          1024
 
 /*--------------------------------------------------------------------------*/
@@ -175,7 +158,6 @@
 #define MSDC_INT_DMA_BDCSERR    (0x1 << 17)	/* W1C */
 #define MSDC_INT_DMA_GPDCSERR   (0x1 << 18)	/* W1C */
 #define MSDC_INT_DMA_PROTECT    (0x1 << 19)	/* W1C */
-#define MSDC_INT_CMDQ           (0x1  << 28)    /* W1C */
 
 /* MSDC_INTEN mask */
 #define MSDC_INTEN_MMCIRQ       (0x1 << 0)	/* RW */
@@ -197,7 +179,6 @@
 #define MSDC_INTEN_DMA_BDCSERR  (0x1 << 17)	/* RW */
 #define MSDC_INTEN_DMA_GPDCSERR (0x1 << 18)	/* RW */
 #define MSDC_INTEN_DMA_PROTECT  (0x1 << 19)	/* RW */
-#define MSDC_INTEN_CMDQ         (0x1  << 28)    /* W1C */
 
 /* MSDC_FIFOCS mask */
 #define MSDC_FIFOCS_RXCNT       (0xff << 0)	/* R */
@@ -207,7 +188,6 @@
 /* SDC_CFG mask */
 #define SDC_CFG_SDIOINTWKUP     (0x1 << 0)	/* RW */
 #define SDC_CFG_INSWKUP         (0x1 << 1)	/* RW */
-#define SDC_CFG_WRDTOC          (0xfff << 2)	/* RW */
 #define SDC_CFG_BUSWIDTH        (0x3 << 16)	/* RW */
 #define SDC_CFG_SDIO            (0x1 << 19)	/* RW */
 #define SDC_CFG_SDIOIDE         (0x1 << 20)	/* RW */
@@ -257,6 +237,7 @@
 #define MSDC_PATCH_BIT1_STOP_DLY  (0xf << 8)    /* RW */
 
 #define MSDC_PATCH_BIT2_CFGRESP   (0x1 << 15)   /* RW */
+#define MSDC_PATCH_BIT2_POPENCNT  (0xf << 20)   /* RW */
 #define MSDC_PATCH_BIT2_CFGCRCSTS (0x1 << 28)   /* RW */
 #define MSDC_PB2_SUPPORT_64G      (0x1 << 1)    /* RW */
 #define MSDC_PB2_RESPWAIT         (0x3 << 2)    /* RW */
@@ -319,12 +300,6 @@
 #define MTK_MMC_AUTOSUSPEND_DELAY	50
 #define CMD_TIMEOUT         (HZ/10 * 5)	/* 100ms x5 */
 #define DAT_TIMEOUT         (HZ    * 5)	/* 1000ms x5 */
-#ifdef CONFIG_AMZN_METRICS_LOG
-#define SDCARD_HOST_NAME	"mmc1"
-#endif
-#if defined(CONFIG_AMZN_METRICS_LOG) || defined(CONFIG_AMZN_MINERVA_METRICS_LOG)
-#define METRICS_DELAY       HZ
-#endif
 
 #define PAD_DELAY_MAX	32 /* PAD delay cells */
 /*--------------------------------------------------------------------------*/
@@ -360,7 +335,6 @@ struct mt_bdma_desc {
 	u32 ptr;
 	u32 bd_data_len;
 #define BDMA_DESC_BUFLEN	(0xffff) /* bit0 ~ bit15 */
-#define BDMA_DESC_BUFLEN_EXT	(0xffffff) /* bit0 ~ bit23 */
 };
 
 struct msdc_dma {
@@ -400,7 +374,6 @@ struct mtk_mmc_compatible {
 	bool enhance_rx;
 	bool support_64g;
 	bool tune_resp_data_together;
-	u8 ckgen_delay;
 };
 
 struct msdc_tune_para {
@@ -421,9 +394,6 @@ struct msdc_host {
 	struct device *dev;
 	const struct mtk_mmc_compatible *dev_comp;
 	struct mmc_host *mmc;	/* mmc structure */
-#ifdef CONFIG_MTK_EMMC_HW_CQ
-	struct cmdq_host *cq_host;
-#endif
 	int cmd_rsp;
 
 	spinlock_t lock;
@@ -456,6 +426,7 @@ struct msdc_host {
 	unsigned char timing;
 	bool vqmmc_enabled;
 	u32 latch_ck;
+	u32 ckgen_delay;
 	u32 hs400_ds_delay;
 	u32 hs200_cmd_int_delay; /* cmd internal delay for HS200/SDR104 */
 	u32 hs400_cmd_int_delay; /* cmd internal delay for HS400 */
@@ -465,194 +436,7 @@ struct msdc_host {
 	struct msdc_save_para save_para; /* used when gate HCLK */
 	struct msdc_tune_para def_tune_para; /* default tune setting */
 	struct msdc_tune_para saved_tune_para; /* tune result of CMD21/CMD19 */
-#ifdef CONFIG_MMC_TUNE_WINDOW_LOGS
-	u32 tune_flag; /* flag defined for emmc window */
-#endif
-#ifdef CONFIG_PM_DEVFREQ
-	struct pm_qos_request pm_qos;
-#endif
-
-	u32 crc_count;	/* total crc count */
-	u32 crc_invalid_count;	/* total crc invalid count eg CMD19 */
-	u32 req_count; /* total request count */
-	u32 datatimeout_count; /* total data timeout count */
-	u32 cmdtimeout_count; /* total cmd timeout count */
-	u32 reqtimeout_count; /* total req timeout count */
-	u32 pc_count;	/* total power cycle count */
-	u32 pc_suspend;	/* suspend/resume count */
-	u32 cmd19_fail; /* cmd19 tune failed count */
-
-#if defined(CONFIG_AMZN_METRICS_LOG) || defined(CONFIG_AMZN_MINERVA_METRICS_LOG)
-	struct delayed_work metrics_work;
-	bool metrics_enable;
-	u32 crc_count_p;	/* reported crc count */
-	u32 crc_invalid_count_p;	/* reported crc invalid count eg CMD19 */
-	u32 req_count_p; /* reported request count */
-	u32 datatimeout_count_p; /* reported data timeout count */
-	u32 cmdtimeout_count_p; /* reported cmd timeout count */
-	u32 reqtimeout_count_p; /* reported req timeout count */
-	u32 pc_count_p;	/* reported power cycle count */
-	u32 pc_suspend_p;	/* reported suspend/resume count */
-	u32 cmd19_fail_p; /* reported cmd19 tune failed count */
-	u32 inserted_p; /* reported card detection count */
-	u32 inserted; /* total card detection could */
-#endif
 };
-
-#ifdef CONFIG_MMC_TUNE_WINDOW_LOGS
-#define MMC_TUNE_FLAG_NONE      0x0
-#define MMC_TUNE_FLAG_RSP       0x1
-#define MMC_TUNE_FLAG_DAT       0x2
-#define MMC_TUNE_FLAG_RETUNE    0x4
-#define MMC_TUNE_FLAG_RSP_DAT   (MMC_TUNE_FLAG_RSP | MMC_TUNE_FLAG_DAT)
-
-#define NEED_TUNE_RSP(host)     (((host)->tune_flag & MMC_TUNE_FLAG_RSP) ? false : true)
-#define NEED_TUNE_DAT(host)     (((host)->tune_flag & MMC_TUNE_FLAG_DAT) ? false : true)
-#define NEED_TUNE_RSP_DAT(host) (((host)->tune_flag & MMC_TUNE_FLAG_RSP_DAT) ? false : true)
-#define SET_RSP_TUNED(host)     ((host)->tune_flag |= MMC_TUNE_FLAG_RSP)
-#define SET_DAT_TUNED(host)     ((host)->tune_flag |= MMC_TUNE_FLAG_DAT)
-#define SET_RSP_DAT_TUNED(host) do {                \
-	if ((host)->tune_flag == MMC_TUNE_FLAG_NONE) {  \
-		(host)->tune_flag |= MMC_TUNE_FLAG_RETUNE;  \
-	} else {                                        \
-		(host)->tune_flag |= MMC_TUNE_FLAG_RSP_DAT; \
-	}                                               \
-} while (0)
-#endif
-
-#ifdef CONFIG_AMZN_METRICS_LOG
-#define MSDC_LOG_COUNTER_TO_VITALS(name, value) \
-	do { \
-		if (value != value##_p) { \
-			log_counter_to_vitals(ANDROID_LOG_INFO, "Kernel", "Kernel", \
-				((host->mmc) && (host->mmc->caps & MMC_CAP_SD_HIGHSPEED)) ? "SD" : "EMMC", \
-				#name, value - value##_p, "count", NULL, VITALS_NORMAL); \
-			value##_p = value; \
-		} \
-	} while (0)
-#endif
-
-#ifdef CONFIG_AMZN_MINERVA_METRICS_LOG
-#define MSDC_MINERVA_COUNTER_TO_VITALS(name, value) \
-	do { \
-		if (value != value##_p) { \
-			minerva_counter_to_vitals(ANDROID_LOG_INFO, \
-				VITALS_EMMC_GROUP_ID, VITALS_EMMC_SCHEMA_ID, \
-				"Kernel", "msdc_state", \
-				((host->mmc) && (host->mmc->caps & MMC_CAP_SD_HIGHSPEED)) ? "SD" : "EMMC", \
-				#name, value - value##_p, "count", NULL, VITALS_NORMAL, NULL, NULL); \
-				value##_p = value; \
-		} \
-	} while (0)
-#endif
-
-#define FILTER_INVALIDCMD(opcode) \
-((opcode == MMC_SLEEP_AWAKE) || (opcode == MMC_SEND_EXT_CSD) || (opcode == MMC_BUS_TEST_W) \
-	|| (opcode == MMC_SEND_TUNING_BLOCK_HS200) || (opcode == SD_IO_RW_DIRECT) \
-	|| (opcode == MMC_APP_CMD))
-
-#define MSDC_DEV_ATTR(name, fmt, val, fmt_type)					\
-static ssize_t msdc_attr_##name##_show(struct device *dev, struct device_attribute *attr, char *buf)	\
-{										\
-	struct mmc_host *mmc = dev_get_drvdata(dev);				\
-	struct msdc_host *host = mmc_priv(mmc);					\
-	return sprintf(buf, fmt "\n", (fmt_type)val);				\
-}										\
-static ssize_t msdc_attr_##name##_store(struct device *dev,			\
-	struct device_attribute *attr, const char *buf, size_t count)		\
-{										\
-	fmt_type tmp;								\
-	struct mmc_host *mmc = dev_get_drvdata(dev);				\
-	struct msdc_host *host = mmc_priv(mmc);					\
-	int n = sscanf(buf, fmt, &tmp);						\
-	val = (typeof(val))tmp;							\
-	return n ? count : -EINVAL;						\
-}										\
-static DEVICE_ATTR(name, 0664, msdc_attr_##name##_show, msdc_attr_##name##_store)
-
-
-MSDC_DEV_ATTR(crc_count, "%d", host->crc_count, u32);
-MSDC_DEV_ATTR(crc_invalid_count, "%d", host->crc_invalid_count, u32);
-MSDC_DEV_ATTR(req_count, "%d", host->req_count, u32);
-MSDC_DEV_ATTR(datatimeout_count, "%d", host->datatimeout_count, u32);
-MSDC_DEV_ATTR(cmdtimeout_count, "%d", host->cmdtimeout_count, u32);
-MSDC_DEV_ATTR(reqtimeout_count, "%d", host->reqtimeout_count, u32);
-MSDC_DEV_ATTR(pc_count, "%d", host->pc_count, u32);
-MSDC_DEV_ATTR(pc_suspend, "%d", host->pc_suspend, u32);
-MSDC_DEV_ATTR(cmd19_fail, "%d", host->cmd19_fail, u32);
-
-static struct device_attribute *msdc_attrs[] = {
-	&dev_attr_crc_count,
-	&dev_attr_crc_invalid_count,
-	&dev_attr_req_count,
-	&dev_attr_datatimeout_count,
-	&dev_attr_cmdtimeout_count,
-	&dev_attr_reqtimeout_count,
-	&dev_attr_pc_count,
-	&dev_attr_pc_suspend,
-	&dev_attr_cmd19_fail,
-	NULL,
-};
-
-static void msdc_add_device_attrs(struct msdc_host *host, struct device_attribute *attrs[])
-{
-	int i, ret;
-
-	if (!attrs)
-		return;
-
-	for (i = 0; attrs[i]; ++i) {
-		ret = device_create_file(host->dev, attrs[i]);
-		if (ret)
-			dev_err(host->dev, "failed to register attribute: %s; err=%d\n",
-				attrs[i]->attr.name, ret);
-	}
-}
-
-static void msdc_remove_device_attrs(struct msdc_host *host, struct device_attribute *attrs[])
-{
-	int i;
-
-	if (!attrs)
-		return;
-
-	for (i = 0; attrs[i]; ++i)
-		device_remove_file(host->dev, attrs[i]);
-}
-
-#if defined(CONFIG_AMZN_MINERVA_METRICS_LOG)
-static void msdc_metrics_work(struct work_struct *work)
-{
-	struct msdc_host *host = container_of(work, struct msdc_host, metrics_work.work);
-
-	MSDC_MINERVA_COUNTER_TO_VITALS(crc, host->crc_count);
-	MSDC_MINERVA_COUNTER_TO_VITALS(crc_invalid, host->crc_invalid_count);
-	MSDC_MINERVA_COUNTER_TO_VITALS(req, host->req_count);
-	MSDC_MINERVA_COUNTER_TO_VITALS(datato, host->datatimeout_count);
-	MSDC_MINERVA_COUNTER_TO_VITALS(cmdto, host->cmdtimeout_count);
-	MSDC_MINERVA_COUNTER_TO_VITALS(reqto, host->reqtimeout_count);
-	MSDC_MINERVA_COUNTER_TO_VITALS(pc_count, host->pc_count);
-	MSDC_MINERVA_COUNTER_TO_VITALS(pc_suspend, host->pc_suspend);
-	MSDC_MINERVA_COUNTER_TO_VITALS(cmd19_fail, host->cmd19_fail);
-	MSDC_MINERVA_COUNTER_TO_VITALS(inserted, host->inserted);
-}
-#elif defined(CONFIG_AMZN_METRICS_LOG)
-static void msdc_metrics_work(struct work_struct *work)
-{
-	struct msdc_host *host = container_of(work, struct msdc_host, metrics_work.work);
-
-	MSDC_LOG_COUNTER_TO_VITALS(crc, host->crc_count);
-	MSDC_LOG_COUNTER_TO_VITALS(crc_invalid, host->crc_invalid_count);
-	MSDC_LOG_COUNTER_TO_VITALS(req, host->req_count);
-	MSDC_LOG_COUNTER_TO_VITALS(datato, host->datatimeout_count);
-	MSDC_LOG_COUNTER_TO_VITALS(cmdto, host->cmdtimeout_count);
-	MSDC_LOG_COUNTER_TO_VITALS(reqto, host->reqtimeout_count);
-	MSDC_LOG_COUNTER_TO_VITALS(pc_count, host->pc_count);
-	MSDC_LOG_COUNTER_TO_VITALS(pc_suspend, host->pc_suspend);
-	MSDC_LOG_COUNTER_TO_VITALS(cmd19_fail, host->cmd19_fail);
-	MSDC_LOG_COUNTER_TO_VITALS(inserted, host->inserted);
-}
-#endif
 
 static const struct mtk_mmc_compatible mt8135_compat = {
 	.clk_div_bits = 8,
@@ -665,7 +449,6 @@ static const struct mtk_mmc_compatible mt8135_compat = {
 	.enhance_rx = false,
 	.support_64g = false,
 	.tune_resp_data_together = false,
-	.ckgen_delay = 1,
 };
 
 static const struct mtk_mmc_compatible mt8173_compat = {
@@ -679,7 +462,19 @@ static const struct mtk_mmc_compatible mt8173_compat = {
 	.enhance_rx = false,
 	.support_64g = false,
 	.tune_resp_data_together = false,
-	.ckgen_delay = 1,
+};
+
+static const struct mtk_mmc_compatible mt8167_compat = {
+	.clk_div_bits = 12,
+	.hs400_tune = false,
+	.pad_tune_reg = MSDC_PAD_TUNE0,
+	.async_fifo = true,
+	.data_tune = true,
+	.busy_check = true,
+	.stop_clk_fix = true,
+	.enhance_rx = false,
+	.support_64g = false,
+	.tune_resp_data_together = true,
 };
 
 static const struct mtk_mmc_compatible mt8168_compat = {
@@ -693,7 +488,6 @@ static const struct mtk_mmc_compatible mt8168_compat = {
 	.enhance_rx = true,
 	.support_64g = true,
 	.tune_resp_data_together = true,
-	.ckgen_delay = 0,
 };
 
 static const struct mtk_mmc_compatible mt2701_compat = {
@@ -707,7 +501,6 @@ static const struct mtk_mmc_compatible mt2701_compat = {
 	.enhance_rx = false,
 	.support_64g = false,
 	.tune_resp_data_together = false,
-	.ckgen_delay = 1,
 };
 
 static const struct mtk_mmc_compatible mt2712_compat = {
@@ -721,7 +514,6 @@ static const struct mtk_mmc_compatible mt2712_compat = {
 	.enhance_rx = true,
 	.support_64g = true,
 	.tune_resp_data_together = true,
-	.ckgen_delay = 1,
 };
 
 static const struct mtk_mmc_compatible mt7622_compat = {
@@ -735,7 +527,6 @@ static const struct mtk_mmc_compatible mt7622_compat = {
 	.enhance_rx = true,
 	.support_64g = false,
 	.tune_resp_data_together = false,
-	.ckgen_delay = 1,
 };
 
 static const struct mtk_mmc_compatible mt8183_compat = {
@@ -749,17 +540,31 @@ static const struct mtk_mmc_compatible mt8183_compat = {
 	.enhance_rx = true,
 	.support_64g = true,
 	.tune_resp_data_together = true,
-	.ckgen_delay = 1,
+};
+
+static const struct mtk_mmc_compatible mt6785_compat = {
+	.clk_div_bits = 12,
+	.hs400_tune = false,
+	.pad_tune_reg = MSDC_PAD_TUNE0,
+	.async_fifo = true,
+	.data_tune = true,
+	.busy_check = true,
+	.stop_clk_fix = true,
+	.enhance_rx = true,
+	.support_64g = true,
+	.tune_resp_data_together = true,
 };
 
 static const struct of_device_id msdc_of_ids[] = {
 	{ .compatible = "mediatek,mt8135-mmc", .data = &mt8135_compat},
 	{ .compatible = "mediatek,mt8173-mmc", .data = &mt8173_compat},
+	{ .compatible = "mediatek,mt8167-mmc", .data = &mt8167_compat},
 	{ .compatible = "mediatek,mt8168-mmc", .data = &mt8168_compat},
 	{ .compatible = "mediatek,mt2701-mmc", .data = &mt2701_compat},
 	{ .compatible = "mediatek,mt2712-mmc", .data = &mt2712_compat},
 	{ .compatible = "mediatek,mt7622-mmc", .data = &mt7622_compat},
 	{ .compatible = "mediatek,mt8183-mmc", .data = &mt8183_compat},
+	{ .compatible = "mediatek,mt6785-mmc", .data = &mt6785_compat},
 	{}
 };
 MODULE_DEVICE_TABLE(of, msdc_of_ids);
@@ -867,14 +672,8 @@ static inline void msdc_dma_setup(struct msdc_host *host, struct msdc_dma *dma,
 			bd[j].bd_info |= (upper_32_bits(dma_address) & 0xf)
 					 << 28;
 		}
-
-		if (host->dev_comp->support_64g) {
-			bd[j].bd_data_len &= ~BDMA_DESC_BUFLEN_EXT;
-			bd[j].bd_data_len |= (dma_len & BDMA_DESC_BUFLEN_EXT);
-		} else {
-			bd[j].bd_data_len &= ~BDMA_DESC_BUFLEN;
-			bd[j].bd_data_len |= (dma_len & BDMA_DESC_BUFLEN);
-		}
+		bd[j].bd_data_len &= ~BDMA_DESC_BUFLEN;
+		bd[j].bd_data_len |= (dma_len & BDMA_DESC_BUFLEN);
 
 		if (j == data->sg_count - 1) /* the last bd */
 			bd[j].bd_info |= BDMA_DESC_EOL;
@@ -951,40 +750,6 @@ static void msdc_set_timeout(struct msdc_host *host, u32 ns, u32 clks)
 	sdr_set_field(host->base + SDC_CFG, SDC_CFG_DTOC, timeout);
 }
 
-#ifdef CONFIG_MTK_EMMC_HW_CQ
-static void msdc_set_busy_timeout_ms(struct msdc_host *host, u32 ms)
-{
-	u64 timeout, clk_ns, us;
-	u32 mode = 0;
-
-	us = (u64)ms * 1000;
-
-	if (host->sclk == 0) {
-		timeout = 0;
-	} else {
-		clk_ns  = 1000000000ULL;
-		do_div(clk_ns, host->sclk);
-		timeout = us * 1000 + clk_ns - 1;
-		do_div(timeout, clk_ns);
-		/* in 1048576 sclk cycle unit */
-		timeout = (timeout + (1 << 20) - 1) >> 20;
-		if (host->dev_comp->clk_div_bits == 8)
-			sdr_get_field(host->base + MSDC_CFG,
-				      MSDC_CFG_CKMOD, &mode);
-		else
-			sdr_get_field(host->base + MSDC_CFG,
-				      MSDC_CFG_CKMOD_EXTRA, &mode);
-
-		/*DDR mode will double the clk cycles for data timeout*/
-		timeout = mode >= 2 ? timeout * 2 : timeout;
-		timeout = timeout > 1 ? timeout - 1 : 0;
-		timeout = timeout > 8191 ? 8191 : timeout;
-	}
-
-	sdr_set_field(host->base + SDC_CFG, SDC_CFG_WRDTOC, (u32)timeout);
-}
-#endif
-
 static void msdc_gate_clock(struct msdc_host *host)
 {
 	clk_disable_unprepare(host->src_clk_cg);
@@ -999,6 +764,32 @@ static void msdc_ungate_clock(struct msdc_host *host)
 	clk_prepare_enable(host->src_clk_cg);
 	while (!(readl(host->base + MSDC_CFG) & MSDC_CFG_CKSTB))
 		cpu_relax();
+}
+
+static void msdc_gate_src_clock(struct msdc_host *host)
+{
+	sdr_clr_bits(host->base + MSDC_CFG, MSDC_CFG_CKPDN);
+	/*
+	 * As src_clk/HCLK use the same bit to gate/ungate,
+	 * So if want to only gate src_clk, need gate its parent(mux).
+	 */
+	if (host->src_clk_cg)
+		clk_disable_unprepare(host->src_clk_cg);
+	else
+		clk_disable_unprepare(clk_get_parent(host->src_clk));
+}
+
+static void msdc_ungate_src_clock(struct msdc_host *host)
+{
+	if (host->src_clk_cg)
+		clk_prepare_enable(host->src_clk_cg);
+	else
+		clk_prepare_enable(clk_get_parent(host->src_clk));
+
+	while (!(readl(host->base + MSDC_CFG) & MSDC_CFG_CKSTB))
+		cpu_relax();
+
+	sdr_set_bits(host->base + MSDC_CFG, MSDC_CFG_CKPDN);
 }
 
 static void msdc_set_mclk(struct msdc_host *host, unsigned char timing, u32 hz)
@@ -1065,15 +856,8 @@ static void msdc_set_mclk(struct msdc_host *host, unsigned char timing, u32 hz)
 			sclk = (host->src_clk_freq >> 2) / div;
 		}
 	}
-	sdr_clr_bits(host->base + MSDC_CFG, MSDC_CFG_CKPDN);
-	/*
-	 * As src_clk/HCLK use the same bit to gate/ungate,
-	 * So if want to only gate src_clk, need gate its parent(mux).
-	 */
-	if (host->src_clk_cg)
-		clk_disable_unprepare(host->src_clk_cg);
-	else
-		clk_disable_unprepare(clk_get_parent(host->src_clk));
+
+	msdc_gate_src_clock(host);
 	if (host->dev_comp->clk_div_bits == 8)
 		sdr_set_field(host->base + MSDC_CFG,
 			      MSDC_CFG_CKMOD | MSDC_CFG_CKDIV,
@@ -1082,14 +866,8 @@ static void msdc_set_mclk(struct msdc_host *host, unsigned char timing, u32 hz)
 		sdr_set_field(host->base + MSDC_CFG,
 			      MSDC_CFG_CKMOD_EXTRA | MSDC_CFG_CKDIV_EXTRA,
 			      (mode << 12) | div);
-	if (host->src_clk_cg)
-		clk_prepare_enable(host->src_clk_cg);
-	else
-		clk_prepare_enable(clk_get_parent(host->src_clk));
+	msdc_ungate_src_clock(host);
 
-	while (!(readl(host->base + MSDC_CFG) & MSDC_CFG_CKSTB))
-		cpu_relax();
-	sdr_set_bits(host->base + MSDC_CFG, MSDC_CFG_CKPDN);
 	host->sclk = sclk;
 	host->mclk = hz;
 	host->timing = timing;
@@ -1223,14 +1001,6 @@ static void msdc_start_data(struct msdc_host *host, struct mmc_request *mrq,
 	read = data->flags & MMC_DATA_READ;
 
 	mod_delayed_work(system_wq, &host->req_timeout, DAT_TIMEOUT);
-	host->req_count++;
-#ifdef CONFIG_AMZN_METRICS_LOG
-	if (!strcmp(mmc_hostname(host->mmc), SDCARD_HOST_NAME))
-		atomic64_inc(&host->mmc->data_count);
-#endif
-	dev_dbg(host->dev, "crc/total %d/%d invalcrc %d datato %d cmdto %d reqto %d total_pc %d pc_sus %d\n",
-			host->crc_count, host->req_count, host->crc_invalid_count, host->datatimeout_count,
-			host->cmdtimeout_count, host->reqtimeout_count, host->pc_count, host->pc_suspend);
 	msdc_dma_setup(host, &host->dma, data);
 	sdr_set_bits(host->base + MSDC_INTEN, data_ints_mask);
 	sdr_set_field(host->base + MSDC_DMA_CTRL, MSDC_DMA_CTRL_START, 1);
@@ -1275,8 +1045,13 @@ static void msdc_track_cmd_data(struct msdc_host *host,
 static void msdc_request_done(struct msdc_host *host, struct mmc_request *mrq)
 {
 	unsigned long flags;
+	bool ret;
 
-	cancel_delayed_work(&host->req_timeout);
+	ret = cancel_delayed_work(&host->req_timeout);
+	if (!ret) {
+		/* delay work already running */
+		return;
+	}
 	spin_lock_irqsave(&host->lock, flags);
 	host->mrq = NULL;
 	spin_unlock_irqrestore(&host->lock, flags);
@@ -1294,7 +1069,7 @@ static bool msdc_cmd_done(struct msdc_host *host, int events,
 	bool done = false;
 	bool sbc_error;
 	unsigned long flags;
-	u32 *rsp;
+	u32 *rsp = cmd->resp;
 
 	if (mrq->sbc && cmd == mrq->cmd &&
 	    (events & (MSDC_INT_ACMDRDY | MSDC_INT_ACMDCRCERR
@@ -1315,7 +1090,6 @@ static bool msdc_cmd_done(struct msdc_host *host, int events,
 
 	if (done)
 		return true;
-	rsp = cmd->resp;
 
 	sdr_clr_bits(host->base + MSDC_INTEN, cmd_ints_mask);
 
@@ -1331,31 +1105,20 @@ static bool msdc_cmd_done(struct msdc_host *host, int events,
 	}
 
 	if (!sbc_error && !(events & MSDC_INT_CMDRDY)) {
-		if (events & MSDC_INT_CMDTMO ||
-		    (cmd->opcode != MMC_SEND_TUNING_BLOCK &&
-		     cmd->opcode != MMC_SEND_TUNING_BLOCK_HS200))
+		if (cmd->opcode != MMC_SEND_TUNING_BLOCK &&
+		    cmd->opcode != MMC_SEND_TUNING_BLOCK_HS200)
 			/*
 			 * should not clear fifo/interrupt as the tune data
-			 * may have alreay come when cmd19/cmd21 gets response
-			 * CRC error.
+			 * may have alreay come.
 			 */
 			msdc_reset_hw(host);
 		if (events & MSDC_INT_RSPCRCERR) {
 			cmd->error = -EILSEQ;
 			host->error |= REQ_CMD_EIO;
-			if (FILTER_INVALIDCMD(cmd->opcode))
-				host->crc_invalid_count++;
-			else
-				host->crc_count++;
 		} else if (events & MSDC_INT_CMDTMO) {
 			cmd->error = -ETIMEDOUT;
 			host->error |= REQ_CMD_TMO;
-			host->cmdtimeout_count++;
 		}
-#if defined(CONFIG_AMZN_METRICS_LOG) || defined(CONFIG_AMZN_MINERVA_METRICS_LOG)
-		if (host->metrics_enable)
-			mod_delayed_work(system_wq, &host->metrics_work, METRICS_DELAY);
-#endif
 	}
 	if (cmd->error &&
 	    cmd->opcode != MMC_SEND_TUNING_BLOCK &&
@@ -1426,8 +1189,7 @@ static void msdc_start_command(struct msdc_host *host,
 
 	cmd->error = 0;
 	rawcmd = msdc_cmd_prepare_raw_cmd(host, mrq, cmd);
-	mod_delayed_work(system_wq, &host->req_timeout, DAT_TIMEOUT);
-	host->req_count++;
+
 	spin_lock_irqsave(&host->lock, flags);
 	sdr_set_bits(host->base + MSDC_INTEN, cmd_ints_mask);
 	spin_unlock_irqrestore(&host->lock, flags);
@@ -1515,15 +1277,13 @@ static void msdc_data_xfer_next(struct msdc_host *host,
 static bool msdc_data_xfer_done(struct msdc_host *host, u32 events,
 				struct mmc_request *mrq, struct mmc_data *data)
 {
-	struct mmc_command *stop;
+	struct mmc_command *stop = data->stop;
 	unsigned long flags;
 	bool done;
 	unsigned int check_data = events &
 	    (MSDC_INT_XFER_COMPL | MSDC_INT_DATCRCERR | MSDC_INT_DATTMO
 	     | MSDC_INT_DMA_BDCSERR | MSDC_INT_DMA_GPDCSERR
 	     | MSDC_INT_DMA_PROTECT);
-	u32 val;
-	int ret;
 
 	spin_lock_irqsave(&host->lock, flags);
 	done = !host->data;
@@ -1533,15 +1293,14 @@ static bool msdc_data_xfer_done(struct msdc_host *host, u32 events,
 
 	if (done)
 		return true;
-	stop = data->stop;
 
 	if (check_data || (stop && stop->error)) {
 		dev_dbg(host->dev, "DMA status: 0x%8X\n",
 				readl(host->base + MSDC_DMA_CFG));
 		sdr_set_field(host->base + MSDC_DMA_CTRL, MSDC_DMA_CTRL_STOP,
 				1);
-		ret = readl_poll_timeout_atomic(host->base + MSDC_DMA_CFG, val,
-						!(val & MSDC_DMA_CFG_STS), 1, 20000);
+		while (readl(host->base + MSDC_DMA_CFG) & MSDC_DMA_CFG_STS)
+			cpu_relax();
 		sdr_clr_bits(host->base + MSDC_INTEN, data_ints_mask);
 		dev_dbg(host->dev, "DMA stop\n");
 
@@ -1553,30 +1312,16 @@ static bool msdc_data_xfer_done(struct msdc_host *host, u32 events,
 			host->error |= REQ_DAT_ERR;
 			data->bytes_xfered = 0;
 
-			if (events & MSDC_INT_DATTMO) {
+			if (events & MSDC_INT_DATTMO)
 				data->error = -ETIMEDOUT;
-				host->datatimeout_count++;
-#ifdef CONFIG_AMZN_METRICS_LOG
-				if (!strcmp(mmc_hostname(host->mmc), SDCARD_HOST_NAME))
-					atomic64_inc(&host->mmc->data_timeout_count);
-#endif
-			} else if (events & MSDC_INT_DATCRCERR) {
+			else if (events & MSDC_INT_DATCRCERR)
 				data->error = -EILSEQ;
-				if (FILTER_INVALIDCMD(mrq->cmd->opcode))
-					host->crc_invalid_count++;
-				else
-					host->crc_count++;
-			}
-#if defined(CONFIG_AMZN_METRICS_LOG) || defined(CONFIG_AMZN_MINERVA_METRICS_LOG)
-			if (host->metrics_enable)
-				mod_delayed_work(system_wq, &host->metrics_work, METRICS_DELAY);
-#endif
-			if (data->error != -EILSEQ &&
-			    mrq->cmd->opcode != MMC_SEND_TUNING_BLOCK &&
+			if (mrq->cmd->opcode != MMC_SEND_TUNING_BLOCK &&
 			    mrq->cmd->opcode != MMC_SEND_TUNING_BLOCK_HS200) {
-				dev_err(host->dev, "%s: cmd=%d; blocks=%d",
-					__func__, mrq->cmd->opcode, data->blocks);
-				dev_err(host->dev, "data_error=%d xfer_size=%d\n",
+				dev_info(host->dev, "%s: cmd=%d; blocks=%d",
+					__func__, mrq->cmd->opcode,
+					data->blocks);
+				dev_info(host->dev, "data_error=%d xfer_size=%d\n",
 					(int)data->error, data->bytes_xfered);
 			}
 		}
@@ -1653,7 +1398,6 @@ static void msdc_request_timeout(struct work_struct *work)
 
 	/* simulate HW timeout status */
 	dev_err(host->dev, "%s: aborting cmd/data/mrq\n", __func__);
-	host->reqtimeout_count++;
 	if (host->mrq) {
 		dev_err(host->dev, "%s: aborting mrq=%p cmd=%d\n", __func__,
 				host->mrq, host->mrq->cmd->opcode);
@@ -1693,36 +1437,6 @@ static void msdc_enable_sdio_irq(struct mmc_host *mmc, int enb)
 	}
 }
 
-#ifdef CONFIG_MTK_EMMC_HW_CQ
-static irqreturn_t msdc_cmdq_irq(struct msdc_host *host, u32 intsts)
-{
-	int err = 0;
-
-	if (intsts & MSDC_INT_RSPCRCERR) {
-		err = -EILSEQ;
-		dev_err(host->dev, "XXX CMD CRC");
-	} else if (intsts & MSDC_INT_CMDTMO) {
-		err = -ETIMEDOUT;
-		dev_err(host->dev, "XXX CMD TIMEOUT");
-	}
-
-	if (intsts & MSDC_INT_DATCRCERR) {
-		err = -EILSEQ;
-		dev_err(host->dev, "XXX DATA CRC");
-	} else if (intsts & MSDC_INT_DATTMO) {
-		err = -ETIMEDOUT;
-		dev_err(host->dev, "XXX DATA TIMEOUT");
-	}
-
-	if (err) {
-		dev_err(host->dev, "err = %d, intsts = 0x%x", err, intsts);
-		writel(intsts, host->base + MSDC_INT); /* clear interrupts */
-	}
-
-	return cmdq_irq(host->mmc, err);
-}
-#endif
-
 static irqreturn_t msdc_irq(int irq, void *dev_id)
 {
 	struct msdc_host *host = (struct msdc_host *) dev_id;
@@ -1744,15 +1458,6 @@ static irqreturn_t msdc_irq(int irq, void *dev_id)
 		cmd = host->cmd;
 		data = host->data;
 		spin_unlock_irqrestore(&host->lock, flags);
-
-#ifdef CONFIG_MTK_EMMC_HW_CQ
-		if (mmc_card_cmdq(host->mmc->card) &&
-		    (events & MSDC_INT_CMDQ)) {
-			writel(events, host->base + MSDC_INT);
-			msdc_cmdq_irq(host, events);
-			break;
-	}
-#endif
 
 		if ((events & event_mask) & MSDC_INT_SDIOIRQ) {
 			msdc_enable_sdio_irq(host->mmc, 0);
@@ -1808,14 +1513,27 @@ static void msdc_init_hw(struct msdc_host *host)
 	writel(0, host->base + MSDC_IOCON);
 	sdr_set_field(host->base + MSDC_IOCON, MSDC_IOCON_DDLSEL, 0);
 	writel(0x403c0046, host->base + MSDC_PATCH_BIT);
+
+	/* modify CKGEN delay also need protect, or will data timeout */
+	msdc_gate_src_clock(host);
 	sdr_set_field(host->base + MSDC_PATCH_BIT, MSDC_CKGEN_MSDC_DLY_SEL,
-		      host->dev_comp->ckgen_delay);
+		      host->ckgen_delay);
+	msdc_ungate_src_clock(host);
+
 	writel(0xffff4089, host->base + MSDC_PATCH_BIT1);
 	sdr_set_bits(host->base + EMMC50_CFG0, EMMC50_CFG_CFCSTS_SEL);
 
 	if (host->dev_comp->stop_clk_fix) {
 		sdr_set_field(host->base + MSDC_PATCH_BIT1,
 			      MSDC_PATCH_BIT1_STOP_DLY, 3);
+		if (of_device_is_compatible(host->dev->of_node,
+					    "mediatek,mt8167-mmc")) {
+			sdr_set_field(host->base + MSDC_PATCH_BIT1,
+				      MSDC_PATCH_BIT1_STOP_DLY, 6);
+			sdr_set_field(host->base + MSDC_PATCH_BIT2,
+				      MSDC_PATCH_BIT2_POPENCNT, 0);
+		}
+
 		sdr_clr_bits(host->base + SDC_FIFO_CFG,
 			     SDC_FIFO_CFG_WRVALIDSEL);
 		sdr_clr_bits(host->base + SDC_FIFO_CFG,
@@ -1984,14 +1702,6 @@ static void msdc_ops_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 		if (!IS_ERR(mmc->supply.vqmmc) && host->vqmmc_enabled) {
 			regulator_disable(mmc->supply.vqmmc);
 			host->vqmmc_enabled = false;
-			host->pc_count++;
-#if defined(CONFIG_AMZN_METRICS_LOG) || defined(CONFIG_AMZN_MINERVA_METRICS_LOG)
-			if (host->metrics_enable)
-				mod_delayed_work(system_wq, &host->metrics_work, METRICS_DELAY);
-#endif
-			dev_info(host->dev, "crc/total %d/%d invalcrc %d datato %d cmdto %d reqto %d total_pc %d pc_sus %d\n",
-				host->crc_count, host->req_count, host->crc_invalid_count, host->datatimeout_count,
-				host->cmdtimeout_count, host->reqtimeout_count, host->pc_count, host->pc_suspend);
 		}
 		break;
 	default:
@@ -2066,9 +1776,6 @@ static int msdc_tune_resp_data(struct mmc_host *mmc, u32 opcode)
 	u32 tune_reg = host->dev_comp->pad_tune_reg;
 	int err;
 	int i, j;
-#ifdef CONFIG_MMC_TUNE_WINDOW_LOGS
-	struct msdc_delay_phase debug_fall_delay = { 0, };
-#endif
 
 	sdr_set_field(host->base + MSDC_PATCH_BIT, MSDC_INT_DAT_LATCH_CK_SEL,
 		      host->latch_ck);
@@ -2104,11 +1811,8 @@ static int msdc_tune_resp_data(struct mmc_host *mmc, u32 opcode)
 	}
 	final_rise_delay = get_best_delay(host, rise_delay);
 	/* if rising edge has enough margin, then do not scan falling edge */
-#ifdef CONFIG_MMC_TUNE_WINDOW_LOGS
-	if ((final_rise_delay.maxlen >= 12) && !NEED_TUNE_RSP_DAT(host))
-#else
-	if (final_rise_delay.maxlen >= 12)
-#endif
+	if (final_rise_delay.maxlen >= 12 ||
+	    (final_rise_delay.start == 0 && final_rise_delay.maxlen >= 4))
 		goto skip_fall;
 
 	sdr_set_bits(host->base + MSDC_IOCON, MSDC_IOCON_RSPL);
@@ -2137,12 +1841,7 @@ static int msdc_tune_resp_data(struct mmc_host *mmc, u32 opcode)
 			}
 		}
 	}
-#ifdef CONFIG_MMC_TUNE_WINDOW_LOGS
-	if (NEED_TUNE_RSP_DAT(host))
-		debug_fall_delay = get_best_delay(host, fall_delay);
-	if (final_rise_delay.maxlen < 12)
-#endif
-		final_fall_delay = get_best_delay(host, fall_delay);
+	final_fall_delay = get_best_delay(host, fall_delay);
 
 skip_fall:
 	final_maxlen = max(final_rise_delay.maxlen, final_fall_delay.maxlen);
@@ -2191,15 +1890,6 @@ skip_fall:
 	}
 
 	dev_info(host->dev, "Final cmd/data pad delay: %x\n", final_delay);
-#ifdef CONFIG_MMC_TUNE_WINDOW_LOGS
-	/* dump the debug message of rise/fall window */
-	if (NEED_TUNE_RSP_DAT(host)) {
-		dev_info(host->dev, "[%d]CALIB_RSLT: rise 0x%x,%d/%d, fall 0x%x,%d/%d\n", mmc->index,
-			rise_delay, final_rise_delay.final_phase, final_rise_delay.maxlen,
-			fall_delay, debug_fall_delay.final_phase, debug_fall_delay.maxlen);
-		SET_RSP_DAT_TUNED(host);
-	}
-#endif
 	return final_delay == 0xff ? -EIO : 0;
 }
 
@@ -2207,16 +1897,13 @@ static int msdc_tune_response(struct mmc_host *mmc, u32 opcode)
 {
 	struct msdc_host *host = mmc_priv(mmc);
 	u32 rise_delay = 0, fall_delay = 0;
-	struct msdc_delay_phase final_rise_delay, final_fall_delay = { 0, };
-	struct msdc_delay_phase internal_delay_phase = { 0, };
+	struct msdc_delay_phase final_rise_delay, final_fall_delay = { 0,};
+	struct msdc_delay_phase internal_delay_phase;
 	u8 final_delay, final_maxlen;
 	u32 internal_delay = 0;
 	u32 tune_reg = host->dev_comp->pad_tune_reg;
 	int cmd_err;
 	int i, j;
-#ifdef CONFIG_MMC_TUNE_WINDOW_LOGS
-	struct msdc_delay_phase debug_fall_delay = { 0, };
-#endif
 
 	if (mmc->ios.timing == MMC_TIMING_MMC_HS200 ||
 	    mmc->ios.timing == MMC_TIMING_UHS_SDR104)
@@ -2249,11 +1936,8 @@ static int msdc_tune_response(struct mmc_host *mmc, u32 opcode)
 	}
 	final_rise_delay = get_best_delay(host, rise_delay);
 	/* if rising edge has enough margin, then do not scan falling edge */
-#ifdef CONFIG_MMC_TUNE_WINDOW_LOGS
-	if ((final_rise_delay.maxlen >= 12) && !NEED_TUNE_RSP(host))
-#else
-	if (final_rise_delay.maxlen >= 12)
-#endif
+	if (final_rise_delay.maxlen >= 12 ||
+	    (final_rise_delay.start == 0 && final_rise_delay.maxlen >= 4))
 		goto skip_fall;
 
 	sdr_set_bits(host->base + MSDC_IOCON, MSDC_IOCON_RSPL);
@@ -2279,12 +1963,7 @@ static int msdc_tune_response(struct mmc_host *mmc, u32 opcode)
 			}
 		}
 	}
-#ifdef CONFIG_MMC_TUNE_WINDOW_LOGS
-	if (NEED_TUNE_RSP(host))
-		debug_fall_delay = get_best_delay(host, fall_delay);
-	if (final_rise_delay.maxlen < 12)
-#endif
-		final_fall_delay = get_best_delay(host, fall_delay);
+	final_fall_delay = get_best_delay(host, fall_delay);
 
 skip_fall:
 	final_maxlen = max(final_rise_delay.maxlen, final_fall_delay.maxlen);
@@ -2323,21 +2002,12 @@ skip_fall:
 		if (!cmd_err)
 			internal_delay |= (1 << i);
 	}
-	dev_dbg(host->dev, "Final internal delay: 0x%x\n", internal_delay);
+	dev_info(host->dev, "Final internal delay: 0x%x\n", internal_delay);
 	internal_delay_phase = get_best_delay(host, internal_delay);
 	sdr_set_field(host->base + tune_reg, MSDC_PAD_TUNE_CMDRRDLY,
 		      internal_delay_phase.final_phase);
 skip_internal:
-	dev_dbg(host->dev, "Final cmd pad delay: %x\n", final_delay);
-#ifdef CONFIG_MMC_TUNE_WINDOW_LOGS
-	/* dump the debug message of rise/fall window, note that internal is meaningless for us */
-	if (NEED_TUNE_RSP(host)) {
-		dev_info(host->dev, "[%d]CALIB_CMD: rise 0x%x,%d/%d, fall 0x%x,%d/%d\n", mmc->index,
-			rise_delay, final_rise_delay.final_phase, final_rise_delay.maxlen,
-			fall_delay, debug_fall_delay.final_phase, debug_fall_delay.maxlen);
-		SET_RSP_TUNED(host);
-	}
-#endif
+	dev_info(host->dev, "Final cmd pad delay: %x\n", final_delay);
 	return final_delay == 0xff ? -EIO : 0;
 }
 
@@ -2387,7 +2057,7 @@ static int hs400_tune_response(struct mmc_host *mmc, u32 opcode)
 		      final_cmd_delay.final_phase);
 	final_delay = final_cmd_delay.final_phase;
 
-	dev_dbg(host->dev, "Final cmd pad delay: %x\n", final_delay);
+	dev_info(host->dev, "Final cmd pad delay: %x\n", final_delay);
 	return final_delay == 0xff ? -EIO : 0;
 }
 
@@ -2395,13 +2065,10 @@ static int msdc_tune_data(struct mmc_host *mmc, u32 opcode)
 {
 	struct msdc_host *host = mmc_priv(mmc);
 	u32 rise_delay = 0, fall_delay = 0;
-	struct msdc_delay_phase final_rise_delay, final_fall_delay = { 0, };
+	struct msdc_delay_phase final_rise_delay, final_fall_delay = { 0,};
 	u8 final_delay, final_maxlen;
 	u32 tune_reg = host->dev_comp->pad_tune_reg;
 	int i, ret;
-#ifdef CONFIG_MMC_TUNE_WINDOW_LOGS
-	struct msdc_delay_phase debug_fall_delay = { 0, };
-#endif
 
 	sdr_set_field(host->base + MSDC_PATCH_BIT, MSDC_INT_DAT_LATCH_CK_SEL,
 		      host->latch_ck);
@@ -2420,11 +2087,8 @@ static int msdc_tune_data(struct mmc_host *mmc, u32 opcode)
 	}
 	final_rise_delay = get_best_delay(host, rise_delay);
 	/* if rising edge has enough margin, then do not scan falling edge */
-#ifdef CONFIG_MMC_TUNE_WINDOW_LOGS
-	if ((final_rise_delay.maxlen >= 12) && !NEED_TUNE_DAT(host))
-#else
-	if (final_rise_delay.maxlen >= 12)
-#endif
+	if (final_rise_delay.maxlen >= 12 ||
+	    (final_rise_delay.start == 0 && final_rise_delay.maxlen >= 4))
 		goto skip_fall;
 
 	sdr_set_bits(host->base + MSDC_IOCON, MSDC_IOCON_DSPL);
@@ -2440,12 +2104,7 @@ static int msdc_tune_data(struct mmc_host *mmc, u32 opcode)
 		if (!ret)
 			fall_delay |= (1 << i);
 	}
-#ifdef CONFIG_MMC_TUNE_WINDOW_LOGS
-	if (NEED_TUNE_DAT(host))
-		debug_fall_delay = get_best_delay(host, fall_delay);
-	if (final_rise_delay.maxlen < 12)
-#endif
-		final_fall_delay = get_best_delay(host, fall_delay);
+	final_fall_delay = get_best_delay(host, fall_delay);
 
 skip_fall:
 	final_maxlen = max(final_rise_delay.maxlen, final_fall_delay.maxlen);
@@ -2475,16 +2134,7 @@ skip_fall:
 		final_delay = final_fall_delay.final_phase;
 	}
 
-	dev_dbg(host->dev, "Final pad delay: %x\n", final_delay);
-#ifdef CONFIG_MMC_TUNE_WINDOW_LOGS
-	/* dump the debug message of rise/fall window */
-	if (NEED_TUNE_DAT(host)) {
-		dev_info(host->dev, "[%d]CALIB_DAT: rise 0x%x,%d/%d, fall 0x%x,%d/%d\n", mmc->index,
-			rise_delay, final_rise_delay.final_phase, final_rise_delay.maxlen,
-			fall_delay, debug_fall_delay.final_phase, debug_fall_delay.maxlen);
-		SET_DAT_TUNED(host);
-	}
-#endif
+	dev_info(host->dev, "Final data pad delay: %x\n", final_delay);
 	return final_delay == 0xff ? -EIO : 0;
 }
 
@@ -2493,6 +2143,11 @@ static int msdc_execute_tuning(struct mmc_host *mmc, u32 opcode)
 	struct msdc_host *host = mmc_priv(mmc);
 	int ret;
 	u32 tune_reg = host->dev_comp->pad_tune_reg;
+
+	/*run high-speed mode(which can execute tuning), use ckgen_delay as 0*/
+	msdc_gate_src_clock(host);
+	sdr_set_field(host->base + MSDC_PATCH_BIT, MSDC_CKGEN_MSDC_DLY_SEL, 0);
+	msdc_ungate_src_clock(host);
 
 	if (host->dev_comp->tune_resp_data_together) {
 		ret = msdc_tune_resp_data(mmc, opcode);
@@ -2523,14 +2178,8 @@ static int msdc_execute_tuning(struct mmc_host *mmc, u32 opcode)
 			ret = msdc_tune_data(mmc, opcode);
 			if (ret == -EIO)
 				dev_err(host->dev, "Tune data fail!\n");
-			if (ret) {
-				host->cmd19_fail++;
-#if defined(CONFIG_AMZN_METRICS_LOG) || defined(CONFIG_AMZN_MINERVA_METRICS_LOG)
-			if (host->metrics_enable)
-					mod_delayed_work(system_wq, &host->metrics_work, METRICS_DELAY);
-#endif
-			}
 		}
+
 	}
 
 	host->saved_tune_para.iocon = readl(host->base + MSDC_IOCON);
@@ -2577,17 +2226,6 @@ static void msdc_ack_sdio_irq(struct mmc_host *mmc)
 	msdc_enable_sdio_irq(mmc, 1);
 }
 
-#if defined(CONFIG_AMZN_METRICS_LOG) || defined(CONFIG_AMZN_MINERVA_METRICS_LOG)
-static void msdc_cd_irq(struct mmc_host *mmc)
-{
-	struct msdc_host *host = mmc_priv(mmc);
-
-	host->inserted++;
-	if (host->metrics_enable)
-		mod_delayed_work(system_wq, &host->metrics_work, METRICS_DELAY);
-}
-#endif
-
 static const struct mmc_host_ops mt_msdc_ops = {
 	.post_req = msdc_post_req,
 	.pre_req = msdc_pre_req,
@@ -2602,9 +2240,6 @@ static const struct mmc_host_ops mt_msdc_ops = {
 	.execute_tuning = msdc_execute_tuning,
 	.prepare_hs400_tuning = msdc_prepare_hs400_tuning,
 	.hw_reset = msdc_hw_reset,
-#if defined(CONFIG_AMZN_METRICS_LOG) || defined(CONFIG_AMZN_MINERVA_METRICS_LOG)
-	.cd_irq = msdc_cd_irq,
-#endif
 };
 
 static void msdc_of_property_parse(struct platform_device *pdev,
@@ -2612,6 +2247,9 @@ static void msdc_of_property_parse(struct platform_device *pdev,
 {
 	of_property_read_u32(pdev->dev.of_node, "mediatek,latch-ck",
 			     &host->latch_ck);
+
+	of_property_read_u32(pdev->dev.of_node, "ckgen-delay",
+			     &host->ckgen_delay);
 
 	of_property_read_u32(pdev->dev.of_node, "hs400-ds-delay",
 			     &host->hs400_ds_delay);
@@ -2629,56 +2267,6 @@ static void msdc_of_property_parse(struct platform_device *pdev,
 		host->hs400_cmd_resp_sel_rising = false;
 }
 
-#ifdef CONFIG_MTK_EMMC_HW_CQ
-static void msdc_cqhci_post_cqe_halt(struct mmc_host *mmc)
-{
-	struct msdc_host *host = mmc_priv(mmc);
-
-	sdr_set_field(host->base + MSDC_DMA_CTRL, MSDC_DMA_CTRL_STOP, 1);
-	msdc_reset_hw(host);
-}
-
-static void msdc_cqhci_pre_cqe_enable(struct mmc_host *mmc, bool en)
-{
-	struct msdc_host *host = mmc_priv(mmc);
-
-	if (en) {
-		/* enable busy check */
-		sdr_set_bits(host->base + MSDC_PATCH_BIT1, BIT(7));
-		/* default write data / busy timeout 20 * 1000ms */
-		msdc_set_busy_timeout_ms(host, 20 * 1000);
-		/* default read data timeout 100ms */
-		msdc_set_timeout(host, (100 * 1000 * 1000UL), 0);
-	} else {
-		/* disable busy check */
-		sdr_clr_bits(host->base + MSDC_PATCH_BIT1, BIT(7));
-	}
-}
-
-static int msdc_cqhci_pre_irq_complete(struct mmc_host *mmc, unsigned int err)
-{
-	struct msdc_host *host = mmc_priv(mmc);
-	int ret = 0;
-	u32 msdc_int, msdc_int_err = MSDC_INT_DATTMO |
-		MSDC_INT_DATCRCERR | MSDC_INT_CMDTMO | MSDC_INT_RSPCRCERR;
-
-	msdc_int = readl(host->base + MSDC_INT);
-	if (!err && (msdc_int & msdc_int_err)) {
-		writel(msdc_int, host->base + MSDC_INT);
-		ret = (unsigned int)-ETIMEDOUT;
-		pr_err("%s %d: msdc_int = 0x%x, err = %d\n",
-			__func__, __LINE__, msdc_int, err);
-	}
-
-	return ret;
-}
-
-static const struct cmdq_host_ops msdc_cmdq_ops = {
-	.post_cqe_halt = msdc_cqhci_post_cqe_halt,
-	.pre_irq_complete = msdc_cqhci_pre_irq_complete,
-	.pre_cqe_enable = msdc_cqhci_pre_cqe_enable,
-};
-#endif
 static int msdc_drv_probe(struct platform_device *pdev)
 {
 	struct mmc_host *mmc;
@@ -2784,10 +2372,7 @@ static int msdc_drv_probe(struct platform_device *pdev)
 	mmc->caps |= MMC_CAP_ERASE | MMC_CAP_CMD23;
 	/* MMC core transfer sizes tunable parameters */
 	mmc->max_segs = MAX_BD_NUM;
-	if (host->dev_comp->support_64g)
-		mmc->max_seg_size = BDMA_DESC_BUFLEN_EXT;
-	else
-		mmc->max_seg_size = BDMA_DESC_BUFLEN;
+	mmc->max_seg_size = BDMA_DESC_BUFLEN;
 	mmc->max_blk_size = 2048;
 	mmc->max_req_size = 512 * 1024;
 	mmc->max_blk_count = mmc->max_req_size / 512;
@@ -2796,22 +2381,6 @@ static int msdc_drv_probe(struct platform_device *pdev)
 	else
 		host->dma_mask = DMA_BIT_MASK(32);
 	mmc_dev(mmc)->dma_mask = &host->dma_mask;
-
-#ifdef CONFIG_MTK_EMMC_HW_CQ
-	if (mmc->caps2 & MMC_CAP2_CQE) {
-		host->cq_host = cmdq_pltfm_init(pdev);
-		host->cq_host->caps |= CMDQ_TASK_DESC_SZ_128;
-		host->cq_host->mmio = host->base + 0x800;
-		cmdq_init(host->cq_host, mmc, true);
-		host->cq_host->ops = &msdc_cmdq_ops;
-		host->cq_host->mmc->max_segs = 128;
-		/* cqhci describes data buffer length by 16bits
-		 * 0 means 65536 bytes, so we don't have to -1 here
-		 */
-		mmc->max_seg_size = min_t(unsigned int, mmc->max_seg_size,
-					  64 * 1024);
-	}
-#endif
 
 	host->timeout_clks = 3 * 1048576;
 	host->dma.gpd = dma_alloc_coherent(&pdev->dev,
@@ -2827,10 +2396,6 @@ static int msdc_drv_probe(struct platform_device *pdev)
 	msdc_init_gpd_bd(host, &host->dma);
 	INIT_DELAYED_WORK(&host->req_timeout, msdc_request_timeout);
 	spin_lock_init(&host->lock);
-#if defined(CONFIG_AMZN_METRICS_LOG) || defined(CONFIG_AMZN_MINERVA_METRICS_LOG)
-	host->metrics_enable = true;
-	INIT_DELAYED_WORK(&host->metrics_work, msdc_metrics_work);
-#endif
 
 	platform_set_drvdata(pdev, mmc);
 	msdc_ungate_clock(host);
@@ -2841,15 +2406,10 @@ static int msdc_drv_probe(struct platform_device *pdev)
 	if (ret)
 		goto release;
 
-#ifdef CONFIG_PM_DEVFREQ
-	pm_qos_add_request(&host->pm_qos, PM_QOS_VCORE_OPP,
-			   PM_QOS_VCORE_OPP_DEFAULT_VALUE);
-#endif
 	pm_runtime_set_active(host->dev);
 	pm_runtime_set_autosuspend_delay(host->dev, MTK_MMC_AUTOSUSPEND_DELAY);
 	pm_runtime_use_autosuspend(host->dev);
 	pm_runtime_enable(host->dev);
-	msdc_add_device_attrs(host, msdc_attrs);
 	ret = mmc_add_host(mmc);
 
 	if (ret)
@@ -2889,7 +2449,6 @@ static int msdc_drv_remove(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, NULL);
 	mmc_remove_host(host->mmc);
-	msdc_remove_device_attrs(host, msdc_attrs);
 	msdc_deinit_hw(host);
 	msdc_gate_clock(host);
 
@@ -2901,9 +2460,6 @@ static int msdc_drv_remove(struct platform_device *pdev)
 	dma_free_coherent(&pdev->dev, MAX_BD_NUM * sizeof(struct mt_bdma_desc),
 			host->dma.bd, host->dma.bd_addr);
 
-#ifdef CONFIG_PM_DEVFREQ
-	pm_qos_remove_request(&host->pm_qos);
-#endif
 	mmc_free_host(host->mmc);
 
 	return 0;
@@ -2970,9 +2526,6 @@ static int msdc_runtime_suspend(struct device *dev)
 
 	msdc_save_reg(host);
 	msdc_gate_clock(host);
-#ifdef CONFIG_PM_DEVFREQ
-	pm_qos_update_request(&host->pm_qos, VCORE_OPP_UNREQ);
-#endif
 	return 0;
 }
 
@@ -2981,46 +2534,17 @@ static int msdc_runtime_resume(struct device *dev)
 	struct mmc_host *mmc = dev_get_drvdata(dev);
 	struct msdc_host *host = mmc_priv(mmc);
 
-#ifdef CONFIG_PM_DEVFREQ
-	pm_qos_update_request(&host->pm_qos, VCORE_OPP_0);
-#endif
 	msdc_ungate_clock(host);
 	msdc_restore_reg(host);
 	return 0;
 }
 #endif
 
-#ifdef CONFIG_PM_SLEEP
-static int msdc_sys_suspend(struct device *dev)
-{
-	int ret = pm_runtime_force_suspend(dev);
-
-	if (ret < 0)
-		return ret;
-
-	return pinctrl_pm_select_sleep_state(dev);
-}
-
-static int msdc_sys_resume(struct device *dev)
-{
-	struct mmc_host *mmc = dev_get_drvdata(dev);
-	struct msdc_host *host =  mmc_priv(mmc);
-	int ret = pinctrl_pm_select_default_state(dev);
-
-	if (ret)
-		return ret;
-	if (host != NULL)
-		host->pc_suspend++;
-
-	return pm_runtime_force_resume(dev);
-}
-#endif
-
 static const struct dev_pm_ops msdc_dev_pm_ops = {
-	SET_SYSTEM_SLEEP_PM_OPS(msdc_sys_suspend, msdc_sys_resume)
+	SET_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend,
+				pm_runtime_force_resume)
 	SET_RUNTIME_PM_OPS(msdc_runtime_suspend, msdc_runtime_resume, NULL)
 };
-
 
 static struct platform_driver mt_msdc_driver = {
 	.probe = msdc_drv_probe,
