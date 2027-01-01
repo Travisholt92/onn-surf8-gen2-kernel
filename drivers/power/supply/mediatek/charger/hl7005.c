@@ -297,13 +297,14 @@ unsigned int hl7005_config_interface(unsigned char reg_num, unsigned char val,
 	ret = hl7005_write_byte(reg_num, &hl7005_reg, 2);
 	/* write again until the chip has taken over the boost mode */
 	if (reg_num == HL7005_CON1 && val && MASK == 1) {
-		for (i = 0; i < 10; i++) {
+		i = 0;
+		do {
 			hl7005_read_byte(HL7005_CON1, &opa_reg, 1);
 			if (opa_reg & 0x01)
 				break;
 			udelay(2000);
 			ret = hl7005_write_byte(HL7005_CON1, &hl7005_reg, 2);
-		}
+		} while (i++ < 9);
 	}
 	mutex_unlock(&hl7005_access_lock);
 	pr_debug_ratelimited("hl7005 write Reg[%x]=0x%x from 0x%x\n", reg_num,
@@ -700,13 +701,16 @@ static int hl7005_set_current(struct charger_device *chg_dev, u32 current_value)
 	} else {
 		hl7005_set_io_level(0);
 		/* the chips have 4 bits for the current, 0x41 uses them all */
-		if (chip_id == 0x41) {
+		switch (chip_id) {
+		case 0x41:
 			array_size = ARRAY_SIZE(CSTH_41);
 			set_chr_current = bmt_find_closest_level(CSTH_41,
 					array_size, current_value);
 			register_value = charging_parameter_to_value(CSTH_41,
 					array_size, set_chr_current);
-		} else if (chip_id == 0x52 || chip_id == 0x54) {
+			break;
+		case 0x52:
+		case 0x54:
 			if (current_value > 1350000 &&
 			    current_value <= 2150000) {
 				eta6937_set_ichg3(1);
@@ -721,18 +725,21 @@ static int hl7005_set_current(struct charger_device *chg_dev, u32 current_value)
 					array_size, current_value);
 			register_value = charging_parameter_to_value(CSTH_5X,
 					array_size, set_chr_current) * 2;
-		} else if (chip_id == 0xf0) {
+			break;
+		case 0xf0:
 			array_size = ARRAY_SIZE(CSTH_F0);
 			set_chr_current = bmt_find_closest_level(CSTH_F0,
 					array_size, current_value);
 			register_value = charging_parameter_to_value(CSTH_F0,
 					array_size, set_chr_current) * 2;
-		} else {
+			break;
+		default:
 			array_size = ARRAY_SIZE(CSTH);
 			set_chr_current = bmt_find_closest_level(CSTH,
 					array_size, current_value);
 			register_value = charging_parameter_to_value(CSTH,
 					array_size, set_chr_current) * 2;
+			break;
 		}
 		hl7005_set_iocharge(register_value);
 	}
@@ -809,7 +816,6 @@ static int hl7005_charger_enable_otg(struct charger_device *chg_dev, bool en)
 static void enable_boost_polling(bool poll_en)
 {
 	struct timespec time, time_now;
-	ktime_t ktime;
 
 	if (g_info) {
 		if (poll_en) {
@@ -817,9 +823,8 @@ static void enable_boost_polling(bool poll_en)
 			time.tv_sec = g_info->polling_interval;
 			time.tv_nsec = 0;
 			timespec_add(time_now, time);
-			ktime = ms_to_ktime(g_info->polling_interval * 1000);
 			alarm_start_relative(&g_info->otg_kthread_gtimer,
-					     ktime);
+				ms_to_ktime(g_info->polling_interval * 1000));
 			g_info->polling_enabled = true;
 		} else {
 			g_info->polling_enabled = false;
@@ -830,17 +835,14 @@ static void enable_boost_polling(bool poll_en)
 
 static void usbotg_boost_kick_work(struct work_struct *work)
 {
-	ktime_t ktime;
 	struct timespec time, time_now;
 	struct hl7005_info *boost_manager =
 		container_of(work, struct hl7005_info, kick_work);
 
 	pr_debug_ratelimited("hl7005 otg detect\n");
 
-	if (chip_id != 0x41 && chip_id != 0x52 && chip_id != 0x54)
-		return;
-
-	hl7005_set_tmr_rst(1);
+	if (chip_id == 0x41 || chip_id == 0x52 || chip_id == 0x54)
+		hl7005_set_tmr_rst(1);
 	hl7005_dump_register(NULL);
 
 	if (boost_manager->polling_enabled == true) {
@@ -848,8 +850,8 @@ static void usbotg_boost_kick_work(struct work_struct *work)
 		time.tv_sec = boost_manager->polling_interval;
 		time.tv_nsec = 0;
 		timespec_add(time_now, time);
-		ktime = ms_to_ktime(boost_manager->polling_interval * 1000);
-		alarm_start_relative(&boost_manager->otg_kthread_gtimer, ktime);
+		alarm_start_relative(&boost_manager->otg_kthread_gtimer,
+			ms_to_ktime(boost_manager->polling_interval * 1000));
 	}
 }
 
@@ -883,6 +885,80 @@ static struct charger_ops hl7005_chg_ops = {
 	.enable_otg = hl7005_charger_enable_otg,
 	.event = hl7005_do_event,
 };
+
+/*
+ * Empty lines: the stock file is longer here and its log text below
+ * contains the line number 999.
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ */
 
 static int hl7005_driver_probe(struct i2c_client *client,
 			      const struct i2c_device_id *id)
@@ -931,10 +1007,15 @@ static int hl7005_driver_probe(struct i2c_client *client,
 	hl7005_reg_config_interface(0x05, 0x03);
 	/* 146mA */
 	hl7005_reg_config_interface(0x04, 0x1A);
-	if (chip_id == 0x52 || chip_id == 0x54)
+	switch (chip_id) {
+	case 0x52:
+	case 0x54:
 		hl7005_reg_config_interface(0x07, 0x0D);
-	else if (chip_id == 0xf0)
+		break;
+	case 0xf0:
 		hl7005_config_interface(0x05, 0x02, 0x07, 0);
+		break;
+	}
 
 	hl7005_dump_register(info->chg_dev);
 
