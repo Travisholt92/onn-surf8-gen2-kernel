@@ -109,6 +109,9 @@
 #define log_err(format, args...) pr_info(MyTag format, ##args)
 #define log_ast(format, args...) pr_info(MyTag format, ##args)
 
+#include <linux/debugfs.h>
+static struct dentry *mtkisp_dbgfs;
+unsigned int Enable_ISP_LOG;
 /*******************************************************************
  *
  ********************************************************************/
@@ -226,6 +229,7 @@ struct wakeup_source isp_wake_lock;
 struct wake_lock isp_wake_lock;
 #endif
 
+static struct wakeup_source *clk_wake_lock;
 struct ISP_DAPC_REG_STRUCT gDAPCReg;
 static int gSecEnable;
 static int g_bWaitLock;
@@ -693,11 +697,11 @@ static unsigned int g_log_def_constraint;
 	(ISP_IRQ_CAMSV2_STATUS_VS1_ST | ISP_IRQ_CAMSV2_STATUS_TG_SOF1_ST |     \
 	 ISP_IRQ_CAMSV2_STATUS_PASS1_DON_ST)
 
-static signed int gEismetaRIdx;
-static signed int gEismetaWIdx;
+static unsigned int gEismetaRIdx;
+static unsigned int gEismetaWIdx;
 static signed int gEismetaInSOF;
-static signed int gEismetaRIdx_D;
-static signed int gEismetaWIdx_D;
+static unsigned int gEismetaRIdx_D;
+static unsigned int gEismetaWIdx_D;
 static signed int gEismetaInSOF_D;
 #define EISMETA_RINGSIZE 4
 
@@ -709,7 +713,7 @@ static /*volatile*/ wait_queue_head_t WaitQueueHead_EDBuf_WaitDeque;
 static /*volatile*/ wait_queue_head_t WaitQueueHead_EDBuf_WaitFrame;
 static spinlock_t SpinLockEDBufQueList;
 #define _MAX_SUPPORT_P2_FRAME_NUM_ 512
-#define _MAX_SUPPORT_P2_BURSTQ_NUM_ 4
+#define _MAX_SUPPORT_P2_BURSTQ_NUM_ 2
 static signed int P2_Support_BurstQNum = 2;
 #define _MAX_SUPPORT_P2_PACKAGE_NUM_                                           \
 	(_MAX_SUPPORT_P2_FRAME_NUM_ / _MAX_SUPPORT_P2_BURSTQ_NUM_)
@@ -721,6 +725,7 @@ struct ISP_EDBUF_STRUCT {
 	/* p2 duplicate CQ index(for recognize belong to which package) */
 	signed int p2dupCQIdx;
 	enum ISP_ED_BUF_STATE_ENUM bufSts; /* buffer status */
+	signed int p2Scenario;
 };
 static signed int P2_EDBUF_RList_FirstBufIdx;
 static signed int P2_EDBUF_RList_CurBufIdx;
@@ -738,6 +743,42 @@ struct ISP_EDBUF_MGR_STRUCT {
 	signed int dequedNum;
 	signed int p2Scenario;
 };
+
+static signed int compareRingBufNode(struct ISP_EDBUF_STRUCT ringBufNode,
+	struct ISP_ED_BUFQUE_STRUCT param)
+{
+	if ((ringBufNode.processID == param.processID) &&
+		 (ringBufNode.callerID == param.callerID) &&
+		 (ringBufNode.p2Scenario == param.p2Scenario)) {
+		return 1;
+	}
+	return 0;
+}
+
+static signed int compareMgrNode(struct ISP_EDBUF_MGR_STRUCT mgrNode,
+	struct ISP_ED_BUFQUE_STRUCT param)
+{
+	if ((mgrNode.processID == param.processID) &&
+		 (mgrNode.callerID == param.callerID) &&
+		 (mgrNode.p2dupCQIdx == param.p2dupCQIdx) &&
+		 (mgrNode.p2Scenario == param.p2Scenario) &&
+		 (mgrNode.dequedNum < mgrNode.frameNum)) {
+		return 1;
+	}
+	return 0;
+}
+
+static signed int compareMgrNodeLossely(struct ISP_EDBUF_MGR_STRUCT mgrNode,
+	struct ISP_ED_BUFQUE_STRUCT param)
+{
+	if ((mgrNode.processID == param.processID) &&
+		(mgrNode.callerID == param.callerID) &&
+		(mgrNode.p2Scenario == param.p2Scenario)) {
+		return 1;
+	}
+	return 0;
+}
+
 static signed int P2_EDBUF_MList_FirstBufIdx;
 /* static volatile signed int P2_EDBUF_MList_CurBufIdx=0;*/
 static signed int P2_EDBUF_MList_LastBufIdx;
@@ -987,6 +1028,9 @@ static unsigned int g_DmaErr_p1[nDMA_ERR] = { 0 };
 		signed int avaLen;\
 		unsigned int *ptr2 = &gSvLog[irq]._cnt[ppb][logT];\
 		unsigned int str_leng;\
+		if (Enable_ISP_LOG == 0) {\
+			break;\
+		} \
 		if (logT == _LOG_ERR) {\
 			str_leng = NORMAL_STR_LEN*ERR_PAGE;\
 		} else if (logT == _LOG_DBG) {\
@@ -1000,7 +1044,9 @@ static unsigned int g_DmaErr_p1[nDMA_ERR] = { 0 };
 		[gSvLog[irq]._cnt[ppb][logT]]);   \
 		avaLen = str_leng - 1 - gSvLog[irq]._cnt[ppb][logT];\
 		if (avaLen > 1) {\
-			snprintf((char *)(pDes), avaLen, fmt, ##__VA_ARGS__); \
+			if (snprintf((char *)(pDes), avaLen,\
+						fmt, ##__VA_ARGS__) < 0)\
+				log_err("snprintf error");\
 			if ('\0' !=     gSvLog[irq]._str[ppb][logT][str_leng -\
 				1]) { \
 				log_inf("(%d)(%d)log str over flow", irq,\
@@ -1029,7 +1075,9 @@ static unsigned int g_DmaErr_p1[nDMA_ERR] = { 0 };
 			[gSvLog[irq]._cnt[ppb][logT]]);   \
 		avaLen = str_leng - 1 - gSvLog[irq]._cnt[ppb][logT];\
 		if (avaLen > 1) {\
-			snprintf((char *)(pDes), avaLen, fmt, ##__VA_ARGS__);  \
+			if (snprintf((char *)(pDes), avaLen,\
+						fmt, ##__VA_ARGS__) < 0)\
+				log_err("snprintf error");\
 			if ('\0' !=\
 				gSvLog[irq]._str[ppb][logT][str_leng - 1]) { \
 				log_err("(%d)(%d)log str over flow", irq,\
@@ -1054,8 +1102,8 @@ static unsigned int g_DmaErr_p1[nDMA_ERR] = { 0 };
 		struct SV_LOG_STR *pSrc = &gSvLog[irq];\
 		char *ptr;\
 		unsigned int i;\
-		signed int ppb = 0;\
-		signed int logT     = 0;\
+		unsigned int ppb = 0;\
+		unsigned int logT     = 0;\
 		if (ppb_in > 1) {\
 			ppb     = 1;\
 		} else{\
@@ -1065,6 +1113,10 @@ static unsigned int g_DmaErr_p1[nDMA_ERR] = { 0 };
 			logT = _LOG_ERR;\
 		} else{\
 			logT = logT_in;\
+		} \
+		if (ppb < 0 || ppb >= LOG_PPNUM) {\
+			log_err("ppb out of boundary");\
+			break;\
 		} \
 		ptr = pSrc->_str[ppb][logT];\
 		if (pSrc->_cnt[ppb][logT] != 0) {\
@@ -1126,8 +1178,8 @@ static unsigned int g_DmaErr_p1[nDMA_ERR] = { 0 };
 		struct SV_LOG_STR *pSrc = &gSvLog[irq];\
 		char *ptr;\
 		unsigned int i;\
-		signed int ppb = 0;\
-		signed int logT     = 0;\
+		unsigned int ppb = 0;\
+		unsigned int logT     = 0;\
 		if (ppb_in > 1) {\
 			ppb     = 1;\
 		} else{\
@@ -1137,6 +1189,10 @@ static unsigned int g_DmaErr_p1[nDMA_ERR] = { 0 };
 			logT = _LOG_ERR;\
 		} else{\
 			logT = logT_in;\
+		} \
+		if (ppb < 0 || ppb >= LOG_PPNUM) {\
+			log_err("ppb out of boundary");\
+			break;\
 		} \
 		ptr     = pSrc->_str[ppb][logT];\
 		if (pSrc->_cnt[ppb][logT] != 0) {\
@@ -3470,7 +3526,7 @@ static inline void Prepare_Enable_ccf_clock(void)
 	if (ret)
 		log_err("cannot get CG_CAMSYS_CAMSV1 clock\n");
 
-	log_inf("ISP power/clock on");
+	log_dbg("ISP power/clock on");
 
 }
 
@@ -3496,7 +3552,7 @@ static inline void Disable_Unprepare_ccf_clock(void)
 	/* disable through smi API : CG_IMG_LARB2_SMI,*/
 	/* CG_MM_SMI_COMMON*/
 
-	log_inf("ISP power/clock off");
+	log_dbg("ISP power/clock off");
 }
 
 
@@ -3546,6 +3602,8 @@ static void ISP_EnableClock(bool En)
 		/*log_inf("CCF:prepare_enable clk"); */
 		spin_lock(&(IspInfo.SpinLockClock));
 		G_u4EnableClockCount++;
+		if (G_u4EnableClockCount == 1)
+			__pm_stay_awake(clk_wake_lock);
 		spin_unlock(&(IspInfo.SpinLockClock));
 		Prepare_Enable_ccf_clock();
 #endif
@@ -3574,6 +3632,8 @@ static void ISP_EnableClock(bool En)
 		/*log_inf("CCF:disable_unprepare clk\n"); */
 		spin_lock(&(IspInfo.SpinLockClock));
 		G_u4EnableClockCount--;
+		if (G_u4EnableClockCount == 0)
+			__pm_relax(clk_wake_lock);
 		spin_unlock(&(IspInfo.SpinLockClock));
 		Disable_Unprepare_ccf_clock();
 #endif
@@ -4587,11 +4647,19 @@ static signed int ISP_RTBC_ENQUE(signed int dma,
 	struct ISP_RT_BUF_INFO_STRUCT *prt_buf_info)
 {
 	signed int Ret = 0;
-	signed int rt_dma = dma;
+	unsigned int rt_dma = dma;
 	unsigned int buffer_exist = 0;
 	unsigned int i = 0;
 	unsigned int index = 0;
 
+	if ((rt_dma >= 0) && (rt_dma < _rt_dma_max_)) {
+		;
+	} else {
+		log_err("[rtbc][ENQUE]:real time buffer number error:rt_dma(%d)",
+			rt_dma);
+		Ret = -EFAULT;
+		return Ret;
+	}
 	/* check max */
 	if (pstRTBuf->ring_buf[rt_dma].total_count == ISP_RT_BUF_SIZE) {
 		log_err("[rtbc][ENQUE]:real	time buffer	number FULL:rt_dma(%d)",
@@ -4782,6 +4850,7 @@ static signed int ISP_RTBC_ENQUE(signed int dma,
 static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 			unsigned int VF_2, unsigned int VF_3, unsigned int VF_4)
 {
+	unsigned int ret = 0;
 	unsigned int z;
 	char str[128];
 	signed int strLeng = sizeof(str) - 1;
@@ -4794,7 +4863,9 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 	str[0] = '\0';
 	log_inf("current activated dmaport");
 	for (z = 0; z < _rt_dma_max_; z++) {
-		sprintf(str2, "%d_", pstRTBuf->ring_buf[z].active);
+		ret = sprintf(str2, "%d_", pstRTBuf->ring_buf[z].active);
+		if (ret < 0)
+			log_err("ret sprintf fail");
 		strncat(str, str2, strLeng - strlen(str));
 	}
 	log_inf("%s", str);
@@ -4806,8 +4877,10 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 		log_inf("current fillled buffer(%d):\n",
 			pstRTBuf->ring_buf[dma].total_count);
 		for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-			sprintf(str2, "%d_",
+			ret = sprintf(str2, "%d_",
 				pstRTBuf->ring_buf[dma].data[z].bFilled);
+			if (ret < 0)
+				log_err("ret sprintf fail");
 			strncat(str, str2, strLeng - strlen(str));
 		}
 		log_inf("%s", str);
@@ -4820,7 +4893,9 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 		log_inf("RCNT_RECORD:cur dma_en_recorder\n");
 		str[0] = '\0';
 		for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-			sprintf(str2, "%d_", dma_en_recorder[dma][z]);
+			ret = sprintf(str2, "%d_", dma_en_recorder[dma][z]);
+			if (ret < 0)
+				log_err("ret sprintf fail");
 			strncat(str, str2, strLeng - strlen(str));
 		}
 		log_inf("%s", str);
@@ -4828,7 +4903,9 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 		log_inf("RCNT_RECORD:inc record\n");
 		str[0] = '\0';
 		for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-			sprintf(str2, "%d_", mFwRcnt.INC[_IRQ][z]);
+			ret = sprintf(str2, "%d_", mFwRcnt.INC[_IRQ][z]);
+			if (ret < 0)
+				log_err("ret sprintf fail");
 			strncat(str, str2, strLeng - strlen(str));
 		}
 		log_inf("%s", str);
@@ -4847,8 +4924,10 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 		log_inf("current fillled buffer(%d):\n",
 			pstRTBuf->ring_buf[dma].total_count);
 		for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-			sprintf(str2, "%d_",
+			ret = sprintf(str2, "%d_",
 				pstRTBuf->ring_buf[dma].data[z].bFilled);
+			if (ret < 0)
+				log_err("ret sprintf fail");
 			strncat(str, str2, strLeng - strlen(str));
 		}
 		log_inf("%s", str);
@@ -4861,7 +4940,9 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 		log_inf("RCNT_RECORD:cur dma_en_recorder\n");
 		str[0] = '\0';
 		for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-			sprintf(str2, "%d_", dma_en_recorder[dma][z]);
+			ret = sprintf(str2, "%d_", dma_en_recorder[dma][z]);
+			if (ret < 0)
+				log_err("ret sprintf fail");
 			strncat(str, str2, strLeng - strlen(str));
 		}
 		log_inf("%s", str);
@@ -4869,7 +4950,9 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 		log_inf("RCNT_RECORD:inc record\n");
 		str[0] = '\0';
 		for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-			sprintf(str2, "%d_", mFwRcnt.INC[_IRQ][z]);
+			ret = sprintf(str2, "%d_", mFwRcnt.INC[_IRQ][z]);
+			if (ret < 0)
+				log_err("ret sprintf fail");
 			strncat(str, str2, strLeng - strlen(str));
 		}
 		log_inf("%s", str);
@@ -4891,8 +4974,10 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 		log_inf("current fillled buffer(%d):\n",
 			pstRTBuf->ring_buf[dma].total_count);
 		for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-			sprintf(str2, "%d_",
+			ret = sprintf(str2, "%d_",
 				pstRTBuf->ring_buf[dma].data[z].bFilled);
+			if (ret < 0)
+				log_err("ret sprintf fail");
 			strncat(str, str2, strLeng - strlen(str));
 		}
 		log_inf("%s", str);
@@ -4905,7 +4990,9 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 		log_inf("RCNT_RECORD:cur dma_en_recorder\n");
 		str[0] = '\0';
 		for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-			sprintf(str2, "%d_", dma_en_recorder[dma][z]);
+			ret = sprintf(str2, "%d_", dma_en_recorder[dma][z]);
+			if (ret < 0)
+				log_err("ret sprintf fail");
 			strncat(str, str2, strLeng - strlen(str));
 		}
 		log_inf("%s", str);
@@ -4913,7 +5000,9 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 		log_inf("RCNT_RECORD:inc record\n");
 		str[0] = '\0';
 		for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-			sprintf(str2, "%d_", mFwRcnt.INC[_IRQ_D][z]);
+			ret = sprintf(str2, "%d_", mFwRcnt.INC[_IRQ_D][z]);
+			if (ret < 0)
+				log_err("ret sprintf fail");
 			strncat(str, str2, strLeng - strlen(str));
 		}
 		log_inf("%s", str);
@@ -4929,8 +5018,10 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 		log_inf("current fillled buffer(%d):\n",
 			pstRTBuf->ring_buf[dma].total_count);
 		for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-			sprintf(str2, "%d_",
+			ret = sprintf(str2, "%d_",
 			pstRTBuf->ring_buf[dma].data[z].bFilled);
+			if (ret < 0)
+				log_err("ret sprintf fail");
 			strncat(str, str2, strLeng - strlen(str));
 		}
 		log_inf("%s", str);
@@ -4943,7 +5034,9 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 		log_inf("RCNT_RECORD:cur dma_en_recorder\n");
 		str[0] = '\0';
 		for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-			sprintf(str2, "%d_", dma_en_recorder[dma][z]);
+			ret = sprintf(str2, "%d_", dma_en_recorder[dma][z]);
+			if (ret < 0)
+				log_err("ret sprintf fail");
 			strncat(str, str2, strLeng - strlen(str));
 		}
 		log_inf("%s", str);
@@ -4951,7 +5044,9 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 		log_inf("RCNT_RECORD:inc record\n");
 		str[0] = '\0';
 		for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-			sprintf(str2, "%d_", mFwRcnt.INC[_IRQ_D][z]);
+			ret = sprintf(str2, "%d_", mFwRcnt.INC[_IRQ_D][z]);
+			if (ret < 0)
+				log_err("ret sprintf fail");
 			strncat(str, str2, strLeng - strlen(str));
 		}
 		log_inf("%s", str);
@@ -4971,8 +5066,11 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 			log_inf("current fillled buffer(%d):\n",
 				pstRTBuf->ring_buf[dma].total_count);
 			for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-				sprintf(str2, "%d_", pstRTBuf->ring_buf[dma]
+				ret = sprintf(str2, "%d_",
+					  pstRTBuf->ring_buf[dma]
 					.data[z].bFilled);
+				if (ret < 0)
+					log_err("ret sprintf fail");
 				strncat(str, str2, strLeng - strlen(str));
 			}
 			log_inf("%s", str);
@@ -4987,7 +5085,10 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 			log_inf("RCNT_RECORD:cur dma_en_recorder\n");
 			str[0] = '\0';
 			for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-				sprintf(str2, "%d_", dma_en_recorder[dma][z]);
+				ret = sprintf(str2, "%d_",
+					  dma_en_recorder[dma][z]);
+				if (ret < 0)
+					log_err("ret sprintf fail");
 				strncat(str, str2, strLeng - strlen(str));
 				log_inf("magic queue=0x%x", g_magQue[_camsv_1]
 					[z]);
@@ -4997,8 +5098,10 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 			log_inf("RCNT_RECORD:inc record\n");
 			str[0] = '\0';
 			for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-				sprintf(str2, "%d_",
+				ret = sprintf(str2, "%d_",
 					mFwRcnt.INC[_CAMSV_IRQ][z]);
+				if (ret < 0)
+					log_err("ret sprintf fail");
 				strncat(str, str2, strLeng - strlen(str));
 			}
 			log_inf("%s", str);
@@ -5021,8 +5124,10 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 		log_inf("current fillled buffer(%d):\n",
 			pstRTBuf->ring_buf[dma].total_count);
 		for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-			sprintf(str2, "%d_",
+			ret = sprintf(str2, "%d_",
 				pstRTBuf->ring_buf[dma].data[z].bFilled);
+			if (ret < 0)
+				log_err("ret sprintf fail");
 			strncat(str, str2, strLeng - strlen(str));
 		}
 		log_inf("%s", str);
@@ -5035,7 +5140,9 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 		log_inf("RCNT_RECORD:cur dma_en_recorder\n");
 		str[0] = '\0';
 		for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-			sprintf(str2, "%d_", dma_en_recorder[dma][z]);
+			ret = sprintf(str2, "%d_", dma_en_recorder[dma][z]);
+			if (ret < 0)
+				log_err("ret sprintf fail");
 			strncat(str, str2, strLeng - strlen(str));
 			log_inf("magic queue=0x%x", g_magQue[_camsv_2][z]);
 		}
@@ -5044,7 +5151,10 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 		log_inf("RCNT_RECORD:inc record\n");
 		str[0] = '\0';
 		for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-			sprintf(str2, "%d_", mFwRcnt.INC[_CAMSV_D_IRQ][z]);
+			ret = sprintf(str2, "%d_",
+						  mFwRcnt.INC[_CAMSV_D_IRQ][z]);
+			if (ret < 0)
+				log_err("ret sprintf fail");
 			strncat(str, str2, strLeng - strlen(str));
 		}
 		log_inf("%s", str);
@@ -5064,7 +5174,7 @@ static signed int ISP_RTBC_DEQUE(signed int dma,
 				struct ISP_DEQUE_BUF_INFO_STRUCT *pdeque_buf)
 {
 	signed int Ret = 0;
-	signed int rt_dma = dma;
+	unsigned int rt_dma = dma;
 	unsigned int i = 0;
 	unsigned int index = 0, out = 0;
 
@@ -5079,6 +5189,15 @@ static signed int ISP_RTBC_DEQUE(signed int dma,
 
 	DMA_TRANS(dma, out);
 	pdeque_buf->sof_cnt = sof_count[out];
+
+	if ((rt_dma >= 0) && (rt_dma < _rt_dma_max_)) {
+		;
+	} else {
+		log_err("rt_dma number error");
+		Ret = -EFAULT;
+		return Ret;
+	}
+
 	/* in SOF, "start" is next buffer index */
 	for (i = 0; i < pstRTBuf->ring_buf[rt_dma].total_count; i++) {
 		index = (pstRTBuf->ring_buf[rt_dma].start + i) %
@@ -5182,7 +5301,7 @@ static unsigned int m_LastMNum[_rt_dma_max_] = { 0 }; /* imgo/rrzo */
 static long ISP_Buf_CTRL_FUNC(unsigned long Param)
 {
 	signed int Ret = 0;
-	signed int rt_dma;
+	unsigned int rt_dma;
 	unsigned int reg_val = 0;
 	unsigned int reg_val2 = 0;
 	unsigned int camsv_reg_cal[2] = {0, 0};
@@ -5666,8 +5785,11 @@ static long ISP_Buf_CTRL_FUNC(unsigned long Param)
 						pstRTBuf->ring_buf[rt_dma]
 						.data[x].base_vAddr);
 
-					log_err("[rtbc][replace3]can't find thespecified Addr(0x%x)\n",
+					log_err("[rtbc][replace3]can't find Addr(0x%x)\n",
 					rt_buf_info.base_pAddr);
+					spin_unlock_irqrestore(
+					&(IspInfo.SpinLockIrq[irqT_Lock]),
+					flags);
 					return -EFAULT;
 					}
 				}
@@ -7979,7 +8101,7 @@ static signed int ISP_DONE_Buf_Time(enum eISPIrq irqT, union CQ_RTBC_FBC *pFbc,
 				unsigned long usec)
 {
 	int i, k, m;
-	int i_dma;
+	unsigned int i_dma;
 	unsigned int curr;
 	/* unsigned     int     reg_fbc; */
 	/* unsigned int reg_val = 0; */
@@ -8020,6 +8142,14 @@ static signed int ISP_DONE_Buf_Time(enum eISPIrq irqT, union CQ_RTBC_FBC *pFbc,
 			pstRTBuf->ring_buf[ch_rrzo].active);
 		return 0;
 	}
+
+	if ((_working_dma >= 0) && (_working_dma < _rt_dma_max_)) {
+		;
+	} else {
+		log_err("_working_dma number error");
+		return 0;
+	}
+
 	/* isr cb timing shift err handle */
 	if (_dma_cur_fbc.Bits.WCNT > 0) {
 		if (_dma_cur_fbc.Bits.WCNT >
@@ -8067,6 +8197,13 @@ static signed int ISP_DONE_Buf_Time(enum eISPIrq irqT, union CQ_RTBC_FBC *pFbc,
 			} else {
 				i_dma = ch_rrzo;
 				/* reg_fbc = ch_rrzo_fbc; */
+			}
+
+			if ((i_dma >= 0) && (i_dma < _rt_dma_max_)) {
+				;
+			} else {
+				log_err("i_dma number error");
+				continue;
 			}
 			/*      */
 			if (pstRTBuf->ring_buf[i_dma].empty_count == 0) {
@@ -8129,8 +8266,7 @@ static signed int ISP_DONE_Buf_Time(enum eISPIrq irqT, union CQ_RTBC_FBC *pFbc,
 
 					break;
 				}
-				if (1) {
-			/* (IspInfo.DebugMask & ISP_DBG_INT_2) { */
+				if (IspInfo.DebugMask & ISP_DBG_INT_2) {
 					for (m = 0;
 						m < ISP_RT_BUF_SIZE;) {
 						log_err("dma_%d,cur_%d,bFilled_%d != EMPTY(%d %d %d	%d)\n",
@@ -8407,6 +8543,7 @@ static signed int ISP_ED_BufQue_Erase(signed int idx, int listTag)
 		P2_EDBUF_MgrList[idx].p2dupCQIdx = -1;
 		P2_EDBUF_MgrList[idx].frameNum = 0;
 		P2_EDBUF_MgrList[idx].dequedNum = 0;
+		P2_EDBUF_MgrList[idx].p2Scenario = -1;
 		/* [2] update first     index */
 		if (P2_EDBUF_MgrList[tmpIdx].p2dupCQIdx == -1) {
 			/* traverse     count needed, cuz user may erase the
@@ -8454,6 +8591,7 @@ static signed int ISP_ED_BufQue_Erase(signed int idx, int listTag)
 		P2_EDBUF_RingList[idx].callerID = 0x0;
 		P2_EDBUF_RingList[idx].p2dupCQIdx = -1;
 		P2_EDBUF_RingList[idx].bufSts = ISP_ED_BUF_STATE_NONE;
+		P2_EDBUF_RingList[idx].p2Scenario = -1;
 		EDBufQueRemainNodeCnt--;
 		/* [2]update first index */
 		if (P2_EDBUF_RingList[tmpIdx].bufSts == ISP_ED_BUF_STATE_NONE) {
@@ -8524,11 +8662,10 @@ static signed int ISP_ED_BufQue_Get_FirstMatBuf(
 			if (P2_EDBUF_MList_FirstBufIdx <=
 			    P2_EDBUF_MList_LastBufIdx) {
 				for (i = P2_EDBUF_MList_FirstBufIdx;
-				     i <= P2_EDBUF_MList_LastBufIdx; i++) {
-					if ((P2_EDBUF_MgrList[i].processID ==
-					     param.processID) &&
-					    (P2_EDBUF_MgrList[i].callerID ==
-					     param.callerID)) {
+					 i <= P2_EDBUF_MList_LastBufIdx;
+					 i++) {
+					if (compareMgrNodeLossely(
+						 P2_EDBUF_MgrList[i], param)) {
 						idx = i;
 						break;
 					}
@@ -8536,10 +8673,8 @@ static signed int ISP_ED_BufQue_Get_FirstMatBuf(
 			} else {
 				for (i = P2_EDBUF_MList_FirstBufIdx;
 				     i < _MAX_SUPPORT_P2_PACKAGE_NUM_; i++) {
-					if ((P2_EDBUF_MgrList[i].processID ==
-					     param.processID) &&
-					    (P2_EDBUF_MgrList[i].callerID ==
-					     param.callerID)) {
+					if (compareMgrNodeLossely(
+						P2_EDBUF_MgrList[i], param)) {
 						idx = i;
 						break;
 					}
@@ -8550,12 +8685,8 @@ static signed int ISP_ED_BufQue_Get_FirstMatBuf(
 		for (i = 0;
 		     i <= P2_EDBUF_MList_LastBufIdx;
 		     i++) {
-			if ((P2_EDBUF_MgrList[i]
-					  .processID ==
-				  param.processID) &&
-				 (P2_EDBUF_MgrList[i]
-					  .callerID ==
-				  param.callerID)) {
+			if (compareMgrNodeLossely(
+				P2_EDBUF_MgrList[i], param)) {
 				idx = i;
 				break;
 			}
@@ -8567,14 +8698,8 @@ static signed int ISP_ED_BufQue_Get_FirstMatBuf(
 			    P2_EDBUF_MList_LastBufIdx) {
 				for (i = P2_EDBUF_MList_FirstBufIdx;
 				     i <= P2_EDBUF_MList_LastBufIdx; i++) {
-					if ((P2_EDBUF_MgrList[i].processID ==
-					     param.processID) &&
-					    (P2_EDBUF_MgrList[i].callerID ==
-					     param.callerID) &&
-					    (P2_EDBUF_MgrList[i].p2dupCQIdx ==
-					     param.p2dupCQIdx) &&
-					    (P2_EDBUF_MgrList[i].dequedNum <
-					     P2_EDBUF_MgrList[i].frameNum)) {
+					if (compareMgrNode(
+						P2_EDBUF_MgrList[i], param)) {
 					/* avoid race that dupCQ_1 of
 					 * buffer2 enqued while dupCQ_1
 					 * of buffer1 have beend deque done
@@ -8587,14 +8712,8 @@ static signed int ISP_ED_BufQue_Get_FirstMatBuf(
 			} else {
 				for (i = P2_EDBUF_MList_FirstBufIdx;
 				     i < _MAX_SUPPORT_P2_PACKAGE_NUM_; i++) {
-					if ((P2_EDBUF_MgrList[i].processID ==
-					     param.processID) &&
-					    (P2_EDBUF_MgrList[i].callerID ==
-					     param.callerID) &&
-					    (P2_EDBUF_MgrList[i].p2dupCQIdx ==
-					     param.p2dupCQIdx) &&
-					    (P2_EDBUF_MgrList[i].dequedNum <
-					     P2_EDBUF_MgrList[i].frameNum)) {
+					if (compareMgrNode(
+						P2_EDBUF_MgrList[i], param)) {
 						idx = i;
 						break;
 					}
@@ -8606,19 +8725,8 @@ static signed int ISP_ED_BufQue_Get_FirstMatBuf(
 		  i <= P2_EDBUF_MList_LastBufIdx;
 		  i++) {
 
-			if ((P2_EDBUF_MgrList[i]
-			  .processID ==
-			  param.processID) &&
-				(P2_EDBUF_MgrList[i]
-				.callerID ==
-				param.callerID) &&
-				(P2_EDBUF_MgrList[i]
-				.p2dupCQIdx ==
-				param.p2dupCQIdx) &&
-				(P2_EDBUF_MgrList[i]
-				.dequedNum <
-				P2_EDBUF_MgrList[i]
-				.frameNum)) {
+			if (compareMgrNode(
+				P2_EDBUF_MgrList[i], param)) {
 				idx = i;
 				break;
 			}
@@ -8631,10 +8739,8 @@ static signed int ISP_ED_BufQue_Get_FirstMatBuf(
 		if (P2_EDBUF_RList_FirstBufIdx <= P2_EDBUF_RList_LastBufIdx) {
 			for (i = P2_EDBUF_RList_FirstBufIdx;
 				i <= P2_EDBUF_RList_LastBufIdx; i++) {
-				if ((P2_EDBUF_RingList[i].processID ==
-					param.processID)
-				    && (P2_EDBUF_RingList[i].callerID ==
-					param.callerID)) {
+				if (compareRingBufNode(
+					P2_EDBUF_RingList[i], param)) {
 					idx = i;
 					break;
 				}
@@ -8642,10 +8748,8 @@ static signed int ISP_ED_BufQue_Get_FirstMatBuf(
 		} else {
 			for (i = P2_EDBUF_RList_FirstBufIdx;
 				i < _MAX_SUPPORT_P2_FRAME_NUM_; i++) {
-				if ((P2_EDBUF_RingList[i].processID ==
-					param.processID)
-				    && (P2_EDBUF_RingList[i].callerID ==
-					param.callerID)) {
+				if (compareRingBufNode(
+					P2_EDBUF_RingList[i], param)) {
 					idx = i;
 					break;
 				}
@@ -8654,10 +8758,8 @@ static signed int ISP_ED_BufQue_Get_FirstMatBuf(
 			} else {
 				for (i = 0; i <= P2_EDBUF_RList_LastBufIdx;
 					i++) {
-					if ((P2_EDBUF_RingList[i].processID ==
-						param.processID) &&
-					    (P2_EDBUF_RingList[i].callerID ==
-						param.callerID)) {
+					if (compareRingBufNode(
+						P2_EDBUF_RingList[i], param)) {
 						idx = i;
 						break;
 					}
@@ -8695,7 +8797,8 @@ static signed int ISP_ED_BufQue_CTRL_FUNC(struct ISP_ED_BUFQUE_STRUCT param)
 		if (((P2_EDBUF_MList_LastBufIdx + 1) %
 			_MAX_SUPPORT_P2_PACKAGE_NUM_) ==
 		    P2_EDBUF_MList_FirstBufIdx &&
-		    (P2_EDBUF_MList_LastBufIdx != -1)) {
+		    (P2_EDBUF_MList_LastBufIdx != -1) &&
+		    (P2_EDBUF_MList_FirstBufIdx >= 0)) {
 			log_err("F/L(%d,%d),(%d_%d,%d), RF/C/L(%d,%d,%d),(%d,%d,%d)",
 				P2_EDBUF_MList_FirstBufIdx,
 				P2_EDBUF_MList_LastBufIdx, param.frameNum,
@@ -8712,10 +8815,7 @@ static signed int ISP_ED_BufQue_CTRL_FUNC(struct ISP_ED_BUFQUE_STRUCT param)
 					.bufSts,
 				P2_EDBUF_RingList[P2_EDBUF_RList_LastBufIdx]
 					.bufSts);
-			spin_unlock(&(SpinLockEDBufQueList));
-			log_err("p2	ring buffer	list is	full, enque	Fail.");
-			ret = -EFAULT;
-			return ret;
+			log_err("p2 ring buffer list is full, drop frame.");
 		}
 		if (P2_EDBUF_MList_LastBufIdx != -1) {
 #if 0
@@ -8774,12 +8874,15 @@ static signed int ISP_ED_BufQue_CTRL_FUNC(struct ISP_ED_BUFQUE_STRUCT param)
 			P2_EDBUF_RingList[P2_EDBUF_RList_LastBufIdx]
 				.bufSts =
 				ISP_ED_BUF_STATE_ENQUE;
+			P2_EDBUF_RingList[P2_EDBUF_RList_LastBufIdx]
+				.p2Scenario = param.p2Scenario;
 			EDBufQueRemainNodeCnt++;
 
 			/* [3] add new buffer package in manager list */
 			if (param.p2burstQIdx == 0) {
-				if (P2_EDBUF_MList_FirstBufIdx ==
-					P2_EDBUF_MList_LastBufIdx
+				if (P2_EDBUF_MList_FirstBufIdx >= 0
+				    && P2_EDBUF_MList_FirstBufIdx ==
+				    P2_EDBUF_MList_LastBufIdx
 				    && P2_EDBUF_MgrList
 				    [P2_EDBUF_MList_FirstBufIdx].p2dupCQIdx ==
 				    -1) {
@@ -8810,6 +8913,9 @@ static signed int ISP_ED_BufQue_CTRL_FUNC(struct ISP_ED_BUFQUE_STRUCT param)
 					param.frameNum;
 				P2_EDBUF_MgrList[P2_EDBUF_MList_LastBufIdx]
 					.dequedNum = 0;
+				P2_EDBUF_MgrList[P2_EDBUF_MList_LastBufIdx]
+					.p2Scenario =
+					param.p2Scenario;
 			}
 		/* [4]update global     index */
 		ISP_ED_BufQue_Update_GPtr(P2_EDBUF_RLIST_TAG);
@@ -9018,6 +9124,7 @@ static signed int ISP_ED_BufQue_CTRL_FUNC(struct ISP_ED_BUFQUE_STRUCT param)
 			P2_EDBUF_RingList[i].processID = 0x0;
 			P2_EDBUF_RingList[i].callerID = 0x0;
 			P2_EDBUF_RingList[i].bufSts = ISP_ED_BUF_STATE_NONE;
+			P2_EDBUF_RingList[i].p2Scenario = -1;
 		}
 		P2_EDBUF_RList_FirstBufIdx = 0;
 		P2_EDBUF_RList_CurBufIdx = 0;
@@ -9029,6 +9136,7 @@ static signed int ISP_ED_BufQue_CTRL_FUNC(struct ISP_ED_BUFQUE_STRUCT param)
 			P2_EDBUF_MgrList[i].p2dupCQIdx = -1;
 			P2_EDBUF_MgrList[i].frameNum = 0;
 			P2_EDBUF_MgrList[i].dequedNum = 0;
+			P2_EDBUF_MgrList[i].p2Scenario = -1;
 		}
 		P2_EDBUF_MList_FirstBufIdx = 0;
 		P2_EDBUF_MList_LastBufIdx = -1;
@@ -9217,7 +9325,10 @@ static signed int ISP_MARK_IRQ(struct ISP_WAIT_IRQ_STRUCT irqinfo)
 
 	/* 2. record mark time */
 	idx = my_get_pow_idx(irqinfo.UserInfo.Status);
-
+	if (idx < 0 || idx >= 32) {
+		log_err("idx out of boundary");
+		return -EFAULT;
+	}
 	sec = cpu_clock(0);     /* ns */
 	do_div(sec, 1000);      /*     usec */
 	usec = do_div(sec, 1000000);    /* sec and usec */
@@ -9261,7 +9372,7 @@ static signed int ISP_GET_MARKtoQEURY_TIME(struct ISP_WAIT_IRQ_STRUCT *irqinfo)
 
 	unsigned long long sec = 0;
 	unsigned long usec = 0;
-	int idx;
+	unsigned int idx;
 
 	enum eISPIrq eIrq = _IRQ;
 
@@ -9300,6 +9411,10 @@ static signed int ISP_GET_MARKtoQEURY_TIME(struct ISP_WAIT_IRQ_STRUCT *irqinfo)
 		|| (irqinfo->UserInfo.Type < 0)) {
 		log_err("invalid type(%d), max(%d)", irqinfo->UserInfo.Type,
 			ISP_IRQ_TYPE_AMOUNT);
+		Ret = -EFAULT;
+		return Ret;
+	}
+	if (idx < 0) {
 		Ret = -EFAULT;
 		return Ret;
 	}
@@ -9743,7 +9858,7 @@ static signed int ISP_WaitIrq_v3(struct ISP_WAIT_IRQ_STRUCT *WaitIrq)
 	/* old: unsigned int flags;*/ /* FIX to avoid build warning */
 	enum eISPIrq eIrq = _IRQ;
 	/*      int cnt = 0;*/
-	int idx = my_get_pow_idx(WaitIrq->UserInfo.Status);
+	unsigned int idx = my_get_pow_idx(WaitIrq->UserInfo.Status);
 	struct timeval time_getrequest;
 	struct timeval time_ready2return;
 	bool freeze_passbysigcnt = false;
@@ -9800,6 +9915,9 @@ static signed int ISP_WaitIrq_v3(struct ISP_WAIT_IRQ_STRUCT *WaitIrq)
 		|| (WaitIrq->UserInfo.Type < 0)) {
 		log_err("invalid type(%d), max(%d)\n",
 			WaitIrq->UserInfo.Type, ISP_IRQ_TYPE_AMOUNT);
+		return 0;
+	}
+	if (idx < 0) {
 		return 0;
 	}
 
@@ -11323,12 +11441,16 @@ IrqStatus[ISP_IRQ_TYPE_INT_SENINF4] =
 			(unsigned int)(sec);
 		IspInfo.IrqInfo.LastestSigTime_sec[ISP_IRQ_TYPE_INT_P1_ST][0] =
 			(unsigned int)(usec);
-		IspInfo.IrqInfo.Eismeta[ISP_IRQ_TYPE_INT_P1_ST][gEismetaWIdx]
-			.tLastSOF2P1done_sec =
-			(unsigned int)(sec);
-		IspInfo.IrqInfo.Eismeta[ISP_IRQ_TYPE_INT_P1_ST][gEismetaWIdx]
-			.tLastSOF2P1done_usec =
-			(unsigned int)(usec);
+		if ((gEismetaWIdx >= 0) && (gEismetaWIdx < EISMETA_RINGSIZE)) {
+			IspInfo.IrqInfo
+			    .Eismeta[ISP_IRQ_TYPE_INT_P1_ST][gEismetaWIdx]
+				.tLastSOF2P1done_sec =
+				(unsigned int)(sec);
+			IspInfo.IrqInfo
+			    .Eismeta[ISP_IRQ_TYPE_INT_P1_ST][gEismetaWIdx]
+				.tLastSOF2P1done_usec =
+				(unsigned int)(usec);
+		}
 		gEismetaInSOF = 1;
 		gEismetaWIdx = ((gEismetaWIdx + 1) % EISMETA_RINGSIZE);
 		if (sof_pass1done[0] == 1)
@@ -13291,6 +13413,7 @@ static signed int ISP_open(struct inode *pInode, struct file *pFile)
 		P2_EDBUF_RingList[i].callerID = 0x0;
 		P2_EDBUF_RingList[i].p2dupCQIdx = -1;
 		P2_EDBUF_RingList[i].bufSts = ISP_ED_BUF_STATE_NONE;
+		P2_EDBUF_RingList[i].p2Scenario = -1;
 	}
 	P2_EDBUF_RList_FirstBufIdx = 0;
 	P2_EDBUF_RList_CurBufIdx = 0;
@@ -13301,6 +13424,7 @@ static signed int ISP_open(struct inode *pInode, struct file *pFile)
 		P2_EDBUF_MgrList[i].callerID = 0x0;
 		P2_EDBUF_MgrList[i].p2dupCQIdx = -1;
 		P2_EDBUF_MgrList[i].dequedNum = 0;
+		P2_EDBUF_MgrList[i].p2Scenario = -1;
 	}
 	P2_EDBUF_MList_FirstBufIdx = 0;
 	P2_EDBUF_MList_LastBufIdx = -1;
@@ -13926,6 +14050,7 @@ static signed int ISP_probe(struct platform_device *pDev)
 #else
 	wake_lock_init(&isp_wake_lock, WAKE_LOCK_SUSPEND, "isp_lock_wakelock");
 #endif
+	clk_wake_lock = wakeup_source_register(&pDev->dev, "isp_clk_wakelock");
 
 	/*      */
 	INIT_WORK(&IspInfo.ScheduleWorkVD, ISP_ScheduleWork_VD);
@@ -14676,7 +14801,7 @@ int32_t ISP_BeginGCECallback(uint32_t taskID,
 {
 	log_dbg("+,taskID(%d)", taskID);
 
-	*regCount = sizeof(addressToDump) / sizeof(uint32_t);
+	*regCount = sizeof(addressToDump) / sizeof(uint32_t *);
 	*regAddress = (uint32_t *) addressToDump;
 
 	log_dbg("-,*regCount(%d)", *regCount);
@@ -14688,7 +14813,8 @@ int32_t ISP_EndGCECallback(uint32_t taskID,
 		uint32_t regCount, uint32_t *regValues)
 {
 #define PER_LINE_LOG_SIZE       10
-	int32_t i, j, pos;
+	int32_t i, j;
+	uint32_t pos;
 	/* uint32_t     add[PER_LINE_LOG_SIZE]; */
 	uint32_t *add[PER_LINE_LOG_SIZE];
 	uint32_t val[PER_LINE_LOG_SIZE];
@@ -15772,7 +15898,8 @@ static signed int __init ISP_Init(void)
 		m_LastMNum[i] = 0;
 #endif
 
-
+	Enable_ISP_LOG = 0;
+	ISP_DBG_Init();
 	log_dbg("- X. Ret: %d.", Ret);
 	return Ret;
 }
@@ -15809,8 +15936,68 @@ static void __exit ISP_Exit(void)
 	/* free the     memory areas */
 	kfree(pBuf_kmalloc);
 	kfree(pLog_kmalloc);
+	ISP_DBG_Deinit();
 
 	/*      */
+}
+
+static void process_dbg_opt(const char *opt)
+{
+	int ret;
+	int isp_log;
+
+	log_inf("ISP debug cmd %s\n", opt);
+	if (strncmp(opt, "log:", 4) == 0) {
+		/*ex: echo log:0 > /d/mtkisp */
+		ret = sscanf(opt, "log:%d\n", &isp_log);
+		if (ret != 1) {
+			log_inf("%d error to parse cmd %s\n", __LINE__, opt);
+		} else {
+			Enable_ISP_LOG = isp_log;
+			log_inf("ISP debug log %d\n", Enable_ISP_LOG);
+		}
+	}
+}
+
+static void process_dbg_cmd(char *cmd)
+{
+	char *tok;
+
+	log_inf("[ISP]%s\n", cmd);
+	while ((tok = strsep(&cmd, " ")) != NULL)
+		process_dbg_opt(tok);
+}
+
+static ssize_t debug_write(struct file *file,
+	const char __user *ubuf, size_t count, loff_t *ppos)
+{
+	const int debug_bufmax = 512 - 1;
+	size_t ret;
+	char cmd_buffer[512];
+
+	ret = count;
+	if (count > debug_bufmax)
+		count = debug_bufmax;
+	if (copy_from_user(&cmd_buffer, ubuf, count))
+		return -EFAULT;
+	cmd_buffer[count] = 0;
+	process_dbg_cmd(cmd_buffer);
+	return ret;
+}
+
+static const struct file_operations debug_fops = {
+	.write = debug_write,
+};
+
+void ISP_DBG_Init(void)
+{
+	mtkisp_dbgfs = debugfs_create_file("mtkisp",
+		S_IFREG | 0444, NULL, (void *)0, &debug_fops);
+}
+
+void ISP_DBG_Deinit(void)
+{
+	debugfs_remove(mtkisp_dbgfs);
 }
 
 /******************************************************************************
