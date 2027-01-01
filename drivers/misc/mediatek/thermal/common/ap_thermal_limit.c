@@ -25,25 +25,40 @@
 #include <tscpu_settings.h> /* needed by tscpu_warn */
 #include <ap_thermal_limit.h>
 #include <mt-plat/aee.h>
+#if (CONFIG_THERMAL_AEE_RR_REC == 1)
+#include <mtk_ram_console.h>
+#endif
 
-
-#ifndef CONFIG_MACH_MT8168
 #if defined(ATM_USES_PPM)
 #include "mtk_ppm_api.h"
 #else
+#ifndef CONFIG_MACH_MT8168
 #include "mt_cpufreq.h"
 #endif
 #endif
+
 #if defined(THERMAL_VPU_SUPPORT)
-#if defined(CONFIG_MTK_VPU_SUPPORT)
+#if defined(CONFIG_MTK_APUSYS_SUPPORT)
+#include "apu_power_table.h"
+#else
 #include "vpu_dvfs.h"
 #endif
 #endif
+
+#if defined(THERMAL_MDLA_SUPPORT)
+#if defined(CONFIG_MTK_APUSYS_SUPPORT)
+#include "apu_power_table.h"
+#else
+#include "mdla_dvfs.h"
+#endif
+#endif
+
+
 /*=============================================================
  * Local variable definition
  *=============================================================
  */
-#define AP_THERMO_LMT_MAX_USERS				(3)
+#define AP_THERMO_LMT_MAX_USERS				(5)
 
 /*=============================================================
  * Local variable definition
@@ -55,6 +70,10 @@ static unsigned int apthermolmt_curr_cpu_pwr_lim = 0x7FFFFFFF;
 static unsigned int apthermolmt_prev_vpu_pwr_lim;
 static unsigned int apthermolmt_curr_vpu_pwr_lim = 0x7FFFFFFF;
 #endif
+#if defined(THERMAL_MDLA_SUPPORT)
+static unsigned int apthermolmt_prev_mdla_pwr_lim;
+static unsigned int apthermolmt_curr_mdla_pwr_lim = 0x7FFFFFFF;
+#endif
 static unsigned int apthermolmt_prev_gpu_pwr_lim;
 static unsigned int apthermolmt_curr_gpu_pwr_lim = 0x7FFFFFFF;
 
@@ -62,6 +81,7 @@ static struct apthermolmt_user _dummy = {
 	.log = "dummy ",
 	.cpu_limit = 0x7FFFFFFF,
 	.vpu_limit = 0x7FFFFFFF,
+	.mdla_limit = 0x7FFFFFFF,
 	.gpu_limit = 0x7FFFFFFF,
 	.ptr = &_dummy
 };
@@ -70,11 +90,12 @@ static struct apthermolmt_user _gp = {
 	.log = "set_gp_power ",
 	.cpu_limit = 0x7FFFFFFF,
 	.vpu_limit = 0x7FFFFFFF,
+	.mdla_limit = 0x7FFFFFFF,
 	.gpu_limit = 0x7FFFFFFF,
 	.ptr = &_gp
 };
 static struct apthermolmt_user *_users[AP_THERMO_LMT_MAX_USERS] = {
-						&_gp, &_dummy, &_dummy };
+			&_gp, &_dummy, &_dummy, &_dummy, &_dummy};
 
 static unsigned int gp_prev_cpu_pwr_limit;
 static unsigned int gp_curr_cpu_pwr_limit;
@@ -131,6 +152,7 @@ int apthermolmt_register_user(struct apthermolmt_user *handle, char *log)
 			handle->log = log;
 			handle->cpu_limit = 0x7FFFFFFF;
 			handle->vpu_limit = 0x7FFFFFFF;
+			handle->mdla_limit = 0x7FFFFFFF;
 			handle->gpu_limit = 0x7FFFFFFF;
 			handle->ptr = &_users[i];
 			return 0;
@@ -173,9 +195,11 @@ struct apthermolmt_user *handle, unsigned int limit)
 
 	mutex_lock(&apthermolmt_cpu_mutex);
 
-#if AP_THERMO_LMT_MAX_USERS == 3
+#if AP_THERMO_LMT_MAX_USERS == 5
 	final_limit = MIN(_users[0]->cpu_limit, _users[1]->cpu_limit);
 	final_limit = MIN(final_limit, _users[2]->cpu_limit);
+	final_limit = MIN(final_limit, _users[3]->cpu_limit);
+	final_limit = MIN(final_limit, _users[4]->cpu_limit);
 #else
 #error "handle this!"
 #endif
@@ -195,13 +219,8 @@ struct apthermolmt_user *handle, unsigned int limit)
 		mt_ppm_cpu_thermal_protect((final_limit != 0x7FFFFFFF) ?
 							final_limit : 0);
 #else
-#ifdef CONFIG_VIRTUAL_SENSOR_THERMAL
-		thermal_budget_notify((final_limit != 0x7FFFFFFF) ?
-							final_limit : 0);
-#else
 		mt_cpufreq_thermal_protect((final_limit != 0x7FFFFFFF) ?
 							final_limit : 0);
-#endif
 #endif
 		if (time_after(jiffies, timeout))
 			tscpu_warn("blocked in cpu limit %u over 100ms\n",
@@ -224,9 +243,11 @@ struct apthermolmt_user *handle, unsigned int limit)
 	/* decide min VPU limit */
 	handle->vpu_limit = limit;
 
-#if AP_THERMO_LMT_MAX_USERS == 3
+#if AP_THERMO_LMT_MAX_USERS == 5
 	final_limit = MIN(_users[0]->vpu_limit, _users[1]->vpu_limit);
 	final_limit = MIN(final_limit, _users[2]->vpu_limit);
+	final_limit = MIN(final_limit, _users[3]->vpu_limit);
+	final_limit = MIN(final_limit, _users[4]->vpu_limit);
 #else
 #error "handle this!"
 #endif
@@ -235,10 +256,18 @@ struct apthermolmt_user *handle, unsigned int limit)
 	apthermolmt_curr_vpu_pwr_lim = final_limit;
 
 	if (apthermolmt_prev_vpu_pwr_lim != apthermolmt_curr_vpu_pwr_lim) {
-#if defined(CONFIG_MTK_VPU_SUPPORT)
 		int opp = 0;
 
 		if (final_limit != 0x7FFFFFFF) {
+#ifdef CONFIG_MTK_APUSYS_SUPPORT
+			for (opp = 0; opp < APU_OPP_NUM - 1; opp++) {
+				if (final_limit >= vpu_power_table[opp].power)
+					break;
+			}
+			apusys_thermal_en_throttle_cb(VPU0, opp);
+		} else
+			apusys_thermal_dis_throttle_cb(VPU0);
+#else
 			for (opp = 0; opp < VPU_OPP_NUM - 1; opp++) {
 				if (final_limit >= vpu_power_table[opp].power)
 					break;
@@ -253,6 +282,56 @@ struct apthermolmt_user *handle, unsigned int limit)
 EXPORT_SYMBOL(apthermolmt_set_vpu_power_limit);
 #endif
 
+#if defined(THERMAL_MDLA_SUPPORT)
+void apthermolmt_set_mdla_power_limit(
+struct apthermolmt_user *handle, unsigned int limit)
+{
+	unsigned int final_limit;
+
+	if (!handle || !(handle->ptr))
+		return;
+
+	/* decide min MDLA limit */
+	handle->mdla_limit = limit;
+
+#if AP_THERMO_LMT_MAX_USERS == 5
+	final_limit = MIN(_users[0]->mdla_limit, _users[1]->mdla_limit);
+	final_limit = MIN(final_limit, _users[2]->mdla_limit);
+	final_limit = MIN(final_limit, _users[3]->mdla_limit);
+	final_limit = MIN(final_limit, _users[4]->mdla_limit);
+#else
+#error "handle this!"
+#endif
+
+	apthermolmt_prev_mdla_pwr_lim = apthermolmt_curr_mdla_pwr_lim;
+	apthermolmt_curr_mdla_pwr_lim = final_limit;
+
+	if (apthermolmt_prev_mdla_pwr_lim != apthermolmt_curr_mdla_pwr_lim) {
+		int opp = 0;
+		if (final_limit != 0x7FFFFFFF) {
+#ifdef CONFIG_MTK_APUSYS_SUPPORT
+			for (opp = 0; opp < APU_OPP_NUM - 1; opp++) {
+				if (final_limit >= mdla_power_table[opp].power)
+					break;
+			}
+			apusys_thermal_en_throttle_cb(MDLA0, opp);
+		} else
+			apusys_thermal_dis_throttle_cb(MDLA0);
+#else
+			for (opp = 0; opp < MDLA_OPP_NUM - 1; opp++) {
+				if (final_limit >= mdla_power_table[opp].power)
+					break;
+			}
+			mdla_thermal_en_throttle_cb(0xff, opp);
+		} else
+			mdla_thermal_dis_throttle_cb();
+#endif
+		tscpu_dprintk("%s %u\n", __func__, final_limit);
+	}
+}
+EXPORT_SYMBOL(apthermolmt_set_mdla_power_limit);
+#endif
+
 void apthermolmt_set_gpu_power_limit(
 struct apthermolmt_user *handle, unsigned int limit)
 {
@@ -264,9 +343,11 @@ struct apthermolmt_user *handle, unsigned int limit)
 	/* decide min GPU limit */
 	handle->gpu_limit = limit;
 
-#if AP_THERMO_LMT_MAX_USERS == 3
+#if AP_THERMO_LMT_MAX_USERS == 5
 	final_limit = MIN(_users[0]->gpu_limit, _users[1]->gpu_limit);
 	final_limit = MIN(final_limit, _users[2]->gpu_limit);
+	final_limit = MIN(final_limit, _users[3]->gpu_limit);
+	final_limit = MIN(final_limit, _users[4]->gpu_limit);
 #else
 #error "handle this!"
 #endif
@@ -317,11 +398,23 @@ unsigned int apthermolmt_get_cpu_power_limit(void)
 }
 EXPORT_SYMBOL(apthermolmt_get_cpu_power_limit);
 
+unsigned int apthermolmt_get_cpu_min_power(void)
+{
+	return tscpu_get_min_cpu_pwr();
+}
+EXPORT_SYMBOL(apthermolmt_get_cpu_min_power);
+
 unsigned int apthermolmt_get_gpu_power_limit(void)
 {
 	return apthermolmt_curr_gpu_pwr_lim;
 }
 EXPORT_SYMBOL(apthermolmt_get_gpu_power_limit);
+
+unsigned int apthermolmt_get_gpu_min_power(void)
+{
+	return tscpu_get_min_gpu_pwr();
+}
+EXPORT_SYMBOL(apthermolmt_get_gpu_min_power);
 
 #if defined(THERMAL_VPU_SUPPORT)
 unsigned int apthermolmt_get_vpu_power_limit(void)
@@ -329,5 +422,25 @@ unsigned int apthermolmt_get_vpu_power_limit(void)
 	return apthermolmt_curr_vpu_pwr_lim;
 }
 EXPORT_SYMBOL(apthermolmt_get_vpu_power_limit);
+
+unsigned int apthermolmt_get_vpu_min_power(void)
+{
+	return tscpu_get_min_vpu_pwr();
+}
+EXPORT_SYMBOL(apthermolmt_get_vpu_min_power);
+#endif
+
+#if defined(THERMAL_MDLA_SUPPORT)
+unsigned int apthermolmt_get_mdla_power_limit(void)
+{
+	return apthermolmt_curr_mdla_pwr_lim;
+}
+EXPORT_SYMBOL(apthermolmt_get_mdla_power_limit);
+
+unsigned int apthermolmt_get_mdla_min_power(void)
+{
+	return tscpu_get_min_mdla_pwr();
+}
+EXPORT_SYMBOL(apthermolmt_get_mdla_min_power);
 #endif
 
