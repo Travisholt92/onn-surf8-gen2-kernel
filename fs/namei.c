@@ -4070,6 +4070,9 @@ retry:
 	if (IS_ERR(name))
 		return PTR_ERR(name);
 
+	if (name->name && strstr(name->name, "com.android.networkstack.inprocess"))
+		dump_stack();
+
 	switch (type) {
 	case LAST_DOTDOT:
 		error = -ENOTEMPTY;
@@ -4205,6 +4208,9 @@ retry:
 				&path, &last, &type);
 	if (IS_ERR(name))
 		return PTR_ERR(name);
+
+	if (name->name && strstr(name->name, "com.android.networkstack.inprocess"))
+		dump_stack();
 
 	error = -EISDIR;
 	if (type != LAST_NORM)
