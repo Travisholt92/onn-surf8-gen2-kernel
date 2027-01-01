@@ -156,6 +156,8 @@ mtk_smi_larb_bind(struct device *dev, struct device *master, void *data)
 	unsigned int         i;
 
 	if (larb->larb_gen->need_larbid) {
+		if (larb->larbid < 0)
+			return -ENODEV;
 		larb->mmu = &smi_iommu->larb_imu[larb->larbid].mmu;
 		return 0;
 	}

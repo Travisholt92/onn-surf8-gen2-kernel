@@ -773,7 +773,8 @@ static int mtk_cooler_fps_register_ltf(void)
 	for (i = MAX_NUM_INSTANCE_MTK_COOLER_FPS; i-- > 0; ) {
 		char temp[20] = { 0 };
 
-		sprintf(temp, "mtk-cl-fps%02d", i);
+		if (sprintf(temp, "mtk-cl-fps%02d", i) < 0)
+			continue;
 		/* put fps state to cooler devdata */
 		cl_fps_dev[i] = mtk_thermal_cooling_device_register(
 						temp, (void *) &cl_fps_state[i],
@@ -845,7 +846,7 @@ static ssize_t mtk_cl_fps_proc_write(
 struct file *filp, const char __user *buffer, size_t count, loff_t *data)
 {
 	int len = 0;
-	char desc[128];
+	char desc[128] = {0};
 	int klog_on, fps0, fps1, fps2, fps3;
 
 	len = (count < (sizeof(desc) - 1)) ? count : (sizeof(desc) - 1);

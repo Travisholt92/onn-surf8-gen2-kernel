@@ -42,7 +42,7 @@ enum mtu3_vbus_id_state {
 
 struct extcon_dev *g_extcon_edev;
 /* first host plug after boot: enable OTG boost later */
-static int first_vbus_on = 1;
+int first_vbus_on = 1;
 
 static void toggle_opstate(struct ssusb_mtk *ssusb)
 {
