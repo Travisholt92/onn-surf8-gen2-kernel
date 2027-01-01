@@ -36,17 +36,8 @@ unsigned int mt_cpufreq_find_close_freq(unsigned int cluster_id,
 {
 	enum mt_cpu_dvfs_id id = (enum mt_cpu_dvfs_id) cluster_id;
 	struct mtk_cpu_dvfs *p = id_to_cpu_dvfs(id);
-	int idx;
+	int idx = search_available_freq_idx(p, freq, CPUFREQ_RELATION_L);
 	unsigned int temp;
-
-	if (p == NULL)
-		return 0;
-	idx = search_available_freq_idx(p, freq, CPUFREQ_RELATION_L);
-
-	if (!cpu_dvfs_is_available(p)) {
-		pr_debug("<< %s():%d\n", __func__, __LINE__);
-		return 0;
-	}
 
 	if (idx < 0)
 		idx = 0;
@@ -71,14 +62,6 @@ EXPORT_SYMBOL(mt_cpufreq_get_cur_freq);
 unsigned int mt_cpufreq_get_cur_freq_idx(enum mt_cpu_dvfs_id id)
 {
 	struct mtk_cpu_dvfs *p = id_to_cpu_dvfs(id);
-
-	if (p == NULL)
-		return 0;
-
-	if (!cpu_dvfs_is_available(p)) {
-		pr_debug("<< %s():%d\n", __func__, __LINE__);
-		return 0;
-	}
 
 	return p->idx_opp_tbl;
 }

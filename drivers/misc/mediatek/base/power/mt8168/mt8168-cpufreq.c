@@ -673,7 +673,7 @@ static int mtk_cpufreq_init(struct cpufreq_policy *policy)
 	unsigned int freq;
 	unsigned long freq_long, rate;
 	struct dev_pm_opp *opp;
-	unsigned int opp_idx = 0;
+	int opp_idx = 0;
 	int lv;
 
 	struct mtk_cpu_dvfs *p =  id_to_cpu_dvfs(MT_CPU_DVFS_L);
@@ -700,18 +700,18 @@ static int mtk_cpufreq_init(struct cpufreq_policy *policy)
 		dev_pm_opp_remove(info->cpu_dev, 1700000000ul);
 		dev_pm_opp_remove(info->cpu_dev, 1633000000ul);
 		dev_pm_opp_remove(info->cpu_dev, 1056000000ul);
-		dev_pm_opp_remove(info->cpu_dev, 987000000ul);
-		dev_pm_opp_remove(info->cpu_dev, 918000000ul);
+		dev_pm_opp_remove(info->cpu_dev,  987000000ul);
+		dev_pm_opp_remove(info->cpu_dev,  918000000ul);
 
 		dev_pm_opp_add(info->cpu_dev, 2201000000ul, 1025000ul);
-		dev_pm_opp_add(info->cpu_dev, 2089000000ul, 993750ul);
-		dev_pm_opp_add(info->cpu_dev, 1978000000ul, 962500ul);
-		dev_pm_opp_add(info->cpu_dev, 1889000000ul, 937500ul);
-		dev_pm_opp_add(info->cpu_dev, 1800000000ul, 912500ul);
-		dev_pm_opp_add(info->cpu_dev, 1711000000ul, 887500ul);
-		dev_pm_opp_add(info->cpu_dev, 1622000000ul, 862500ul);
-		dev_pm_opp_add(info->cpu_dev, 1033000000ul, 700000ul);
-		dev_pm_opp_add(info->cpu_dev, 941000000ul, 67500ul);
+		dev_pm_opp_add(info->cpu_dev, 2089000000ul,  993750ul);
+		dev_pm_opp_add(info->cpu_dev, 1978000000ul,  962500ul);
+		dev_pm_opp_add(info->cpu_dev, 1889000000ul,  937500ul);
+		dev_pm_opp_add(info->cpu_dev, 1800000000ul,  912500ul);
+		dev_pm_opp_add(info->cpu_dev, 1711000000ul,  887500ul);
+		dev_pm_opp_add(info->cpu_dev, 1622000000ul,  862500ul);
+		dev_pm_opp_add(info->cpu_dev, 1033000000ul,  700000ul);
+		dev_pm_opp_add(info->cpu_dev,  941000000ul,  675000ul);
 	}
 
 	ret = dev_pm_opp_init_cpufreq_table(info->cpu_dev, &freq_table);
