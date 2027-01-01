@@ -28,7 +28,6 @@
 #include <mt-plat/mtk_perfobserver.h>
 #endif
 
-#include <linux/arm-smccc.h>
 #include <mt-plat/mtk_secure_api.h>
 
 #define VPU_TRACE_ENABLED
@@ -115,7 +114,7 @@ inline struct vpu_device *vpu_get_vpu_device(void)
 	return vpu_device;
 }
 
-inline struct vpu_core *vpu_get_vpu_core(unsigned int core)
+inline struct vpu_core *vpu_get_vpu_core(int core)
 {
 	struct vpu_device *vpu_device = vpu_get_vpu_device();
 
@@ -224,8 +223,7 @@ void MET_Events_DVFS_Trace(struct vpu_device *vpu_device)
 	vpu_met_event_dvfs(vcore_opp, apu_freq, apu_if_freq);
 }
 
-void MET_Events_BusyRate_Trace(struct vpu_device *vpu_device,
-			       unsigned int core)
+void MET_Events_BusyRate_Trace(struct vpu_device *vpu_device, int core)
 {
 	unsigned long total_time;
 	unsigned long busy_time;
@@ -1316,11 +1314,10 @@ static int vpu_map_mva_of_bin(struct vpu_core *vpu_core, uint64_t bin_pa)
 
 	mva_reset_vector = g_vpu_mva_reset_vector[core];
 	mva_main_program = g_vpu_mva_main_program[core];
-	binpa_reset_vector = bin_pa +
-			     VPU_DDR_SHIFT_RESET_VECTOR * (uint64_t)core;
+	binpa_reset_vector = bin_pa + VPU_DDR_SHIFT_RESET_VECTOR * core;
 	binpa_main_program = binpa_reset_vector + VPU_OFFSET_MAIN_PROGRAM;
 	binpa_iram_data = bin_pa + VPU_OFFSET_MAIN_PROGRAM_IMEM +
-				VPU_DDR_SHIFT_IRAM_DATA * (uint64_t)core;
+				VPU_DDR_SHIFT_IRAM_DATA * core;
 
 	LOG_DBG("%s(core:%d), pa resvec/mainpro(0x%lx/0x%lx)\n",
 					__func__, core,
@@ -1334,7 +1331,7 @@ static int vpu_map_mva_of_bin(struct vpu_core *vpu_core, uint64_t bin_pa)
 	mem_param.phy_addr = binpa_reset_vector;
 	mem_param.kva_addr = vpu_core->bin_base +
 				VPU_OFFSET_RESET_VECTOR +
-				VPU_DDR_SHIFT_RESET_VECTOR * (uint64_t)core;
+				VPU_DDR_SHIFT_RESET_VECTOR * core;
 	ret = vpu_alloc_shared_memory(vpu_device, &vpu_core->reset_vector,
 					&mem_param);
 	LOG_DBG("reset vector va (0x%lx),pa(0x%x)",
@@ -1352,7 +1349,7 @@ static int vpu_map_mva_of_bin(struct vpu_core *vpu_core, uint64_t bin_pa)
 	mem_param.phy_addr = binpa_main_program;
 	mem_param.kva_addr = vpu_core->bin_base +
 				VPU_OFFSET_MAIN_PROGRAM +
-				VPU_DDR_SHIFT_RESET_VECTOR * (uint64_t)core;
+				VPU_DDR_SHIFT_RESET_VECTOR * core;
 	ret = vpu_alloc_shared_memory(vpu_device, &vpu_core->main_program,
 					&mem_param);
 	LOG_DBG("main program va (0x%lx),pa(0x%x)",
@@ -1370,7 +1367,7 @@ static int vpu_map_mva_of_bin(struct vpu_core *vpu_core, uint64_t bin_pa)
 	mem_param.phy_addr = binpa_iram_data;
 	mem_param.kva_addr = vpu_core->bin_base +
 				VPU_OFFSET_MAIN_PROGRAM_IMEM +
-				VPU_DDR_SHIFT_IRAM_DATA * (uint64_t)core;
+				VPU_DDR_SHIFT_IRAM_DATA * core;
 
 	ret = vpu_alloc_shared_memory(vpu_device, &vpu_core->iram_data,
 					&mem_param);
@@ -1483,8 +1480,7 @@ int vpu_set_power(struct vpu_user *user, struct vpu_power *power)
 	int ret = 0;
 	struct vpu_device *vpu_device = NULL;
 	struct vpu_core *vpu_core = NULL;
-	int i = 0;
-	unsigned int core = 0xFF;
+	int i = 0, core = -1;
 
 	vpu_device = dev_get_drvdata(user->dev);
 
@@ -1496,7 +1492,7 @@ int vpu_set_power(struct vpu_user *user, struct vpu_power *power)
 		}
 	}
 
-	if (core >= vpu_device->core_num || core == 0xFF) {
+	if (core >= vpu_device->core_num || core < 0) {
 		LOG_ERR("wrong core index (0x%x/%d/%d)",
 				power->core, core, vpu_device->core_num);
 		ret = -1;
@@ -1506,6 +1502,7 @@ int vpu_set_power(struct vpu_user *user, struct vpu_power *power)
 	LOG_INF("[vpu_%d] set power opp:%d, pid=%d, tid=%d\n",
 			core, power->opp_step,
 			user->open_pid, user->open_tgid);
+
 
 	vpu_core = vpu_device->vpu_core[core];
 	ret = vpu_set_power_set_opp(vpu_core, power);
@@ -2030,8 +2027,7 @@ int vpu_hw_boot_sequence(struct vpu_core *vpu_core)
 	uint64_t ptr_axi_1;
 	unsigned int reg_value = 0;
 	int core = vpu_core->core;
-	struct timespec start = {0};
-	struct timespec end = {0};
+	struct timespec start, end;
 	uint64_t boot_latency = 0;
 
 	vpu_trace_begin("%s", __func__);
@@ -2477,18 +2473,11 @@ int vpu_debug_func_core_state(struct vpu_core *vpu_core,
 	return 0;
 }
 
-enum MTK_APUSYS_KERNEL_OP {
-	MTK_VPU_SMC_INIT = 0,
-	MTK_APUSYS_KERNEL_OP_NUM
-};
-
 int vpu_boot_up(struct vpu_core *vpu_core, bool secure)
 {
 	struct vpu_device *vpu_device = vpu_core->vpu_device;
 	int ret = 0;
 	int core;
-	struct arm_smccc_res res;
-
 	/*secure flag is for sdsp force shut down*/
 
 	core = vpu_core->core;
@@ -2532,10 +2521,6 @@ int vpu_boot_up(struct vpu_core *vpu_core, bool secure)
 	LOG_DBG("[vpu_%d] init_reg done\n", core);
 
 	if (!secure) {
-		arm_smccc_smc(MTK_SIP_APUSYS_CONTROL,
-						MTK_VPU_SMC_INIT,
-						0, 0, 0, 0, 0, 0, &res);
-
 		ret = vpu_hw_boot_sequence(vpu_core);
 		if (ret) {
 			LOG_ERR("[vpu_%d]fail to do boot sequence\n", core);
@@ -2937,8 +2922,7 @@ int vpu_hw_processing_request(struct vpu_core *vpu_core,
 	int ret;
 	struct vpu_algo *algo = NULL;
 	bool need_reload = false;
-	struct timespec start = {0};
-	struct timespec end = {0};
+	struct timespec start, end;
 	uint64_t latency = 0;
 	uint64_t load_latency = 0;
 	int core = vpu_core->core;
@@ -4395,7 +4379,7 @@ int vpu_dump_util(struct seq_file *s, struct vpu_device *gvpu_device)
 }
 
 int vpu_set_power_parameter(struct vpu_device *vpu_device, uint8_t param,
-				int argc, unsigned int *args)
+				int argc, int *args)
 {
 	int ret = 0;
 
@@ -4741,8 +4725,7 @@ int vpu_lock_set_power(struct vpu_device *vpu_device,
 {
 	struct vpu_core *vpu_core = NULL;
 	int ret = -1;
-	int i;
-	unsigned int core = 0xFF;
+	int i, core = -1;
 
 	mutex_lock(&vpu_device->power_lock_mutex);
 	for (i = 0 ; i < vpu_device->core_num ; i++) {
@@ -4752,7 +4735,7 @@ int vpu_lock_set_power(struct vpu_device *vpu_device,
 		}
 	}
 
-	if (core >= vpu_device->core_num || core == 0xFF) {
+	if (core >= vpu_device->core_num || core < 0) {
 		LOG_ERR("wrong core index (0x%x/%d/%d)",
 			vpu_lock_power->core, core, vpu_device->core_num);
 		ret = -1;
@@ -4787,8 +4770,7 @@ int vpu_unlock_set_power(struct vpu_device *vpu_device,
 {
 	struct vpu_core *vpu_core = NULL;
 	int ret = -1;
-	int i;
-	unsigned int core = 0xFF;
+	int i, core = -1;
 
 	mutex_lock(&vpu_device->power_lock_mutex);
 	for (i = 0 ; i < vpu_device->core_num ; i++) {
@@ -4798,7 +4780,7 @@ int vpu_unlock_set_power(struct vpu_device *vpu_device,
 		}
 	}
 
-	if (core >= vpu_device->core_num || core == 0xFF) {
+	if (core >= vpu_device->core_num || core < 0) {
 		LOG_ERR("wrong core index (0x%x/%d/%d)",
 			vpu_lock_power->core, core, vpu_device->core_num);
 		ret = false;
