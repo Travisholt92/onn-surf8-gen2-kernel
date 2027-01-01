@@ -1562,8 +1562,7 @@ retry:
 		if (unlikely(uc_cpu->group[clamp_id][group_id].tasks)) {
 #ifdef CONFIG_SCHED_DEBUG
 			WARN(1, "invalid CPU[%d] clamp group [%u:%u] refcount: [%u]\n",
-			     cpu, clamp_id, group_id,
-			     uc_cpu->group[clamp_id][group_id].tasks);
+			     cpu, clamp_id, group_id, uc_cpu->group[clamp_id][group_id].tasks);
 #endif
 			uc_cpu->group[clamp_id][group_id].tasks = 0;
 		}
@@ -7466,11 +7465,6 @@ int sched_cpu_deactivate(unsigned int cpu)
 static void sched_rq_cpu_starting(unsigned int cpu)
 {
 	struct rq *rq = cpu_rq(cpu);
-	struct rq_flags rf;
-
-	rq_lock_irqsave(rq, &rf);
-	walt_set_window_start(rq, &rf);
-	rq_unlock_irqrestore(rq, &rf);
 
 	rq->calc_load_update = calc_load_update;
 	update_max_interval();
