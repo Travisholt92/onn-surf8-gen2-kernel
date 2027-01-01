@@ -53,6 +53,7 @@
 	defined(CONFIG_MACH_MT6799) || \
 	defined(CONFIG_MACH_MT6580) || \
 	defined(CONFIG_MACH_MT6765) || \
+	defined(CONFIG_MACH_MT8168) || \
 	defined(CONFIG_MACH_MT6761) || \
 	defined(CONFIG_MACH_MT3967) || \
 	defined(CONFIG_MACH_MT6771) || \
