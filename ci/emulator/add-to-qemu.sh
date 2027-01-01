@@ -11,6 +11,7 @@ config MT8168_TABLET
     depends on AARCH64
     depends on TCG
     select ARM_GIC
+    select ARM_GICV5
     select SERIAL_MM
 K
 sed -i "/^arm_common_ss = ss.source_set()/a arm_common_ss.add(when: 'CONFIG_MT8168_TABLET', if_true: files('mt8168.c'))" hw/arm/meson.build
