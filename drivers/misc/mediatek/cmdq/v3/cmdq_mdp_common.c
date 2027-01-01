@@ -117,7 +117,6 @@ struct mdp_thread {
 	bool acquired;
 	bool allow_dispatch;
 	bool secure;
-	bool mtee;
 };
 
 struct mdp_context {
@@ -654,10 +653,6 @@ static void cmdq_mdp_lock_thread(struct cmdqRecStruct *handle)
 
 	/* make this thread can be dispath again */
 	mdp_ctx.thread[thread].allow_dispatch = true;
-
-	if (!mdp_ctx.thread[thread].task_count)
-		mdp_ctx.thread[thread].mtee = handle->secData.mtee;
-
 	mdp_ctx.thread[thread].task_count++;
 
 	CMDQ_PROF_END(current->pid, __func__);
@@ -707,8 +702,6 @@ void cmdq_mdp_unlock_thread(struct cmdqRecStruct *handle)
 			mdp_ctx.thread[thread].acquired ? "true" : "false");
 	mdp_ctx.thread[thread].task_count--;
 
-	if (!mdp_ctx.thread[thread].task_count)
-		mdp_ctx.thread[thread].mtee = false;
 	/* if no task on thread, release to cmdq core */
 	/* no need to release thread since secure path use static thread */
 	if (!mdp_ctx.thread[thread].task_count && !handle->secData.is_secure) {
@@ -845,15 +838,8 @@ static s32 cmdq_mdp_find_free_thread(struct cmdqRecStruct *handle)
 	if (cmdq_mdp_check_engine_waiting_unlock(handle) < 0)
 		return CMDQ_INVALID_THREAD;
 
-	if (handle->secData.is_secure) {
-		thread = handle->ctrl->get_thread_id(handle->scenario);
-
-		if (mdp_ctx.thread[thread].task_count &&
-			mdp_ctx.thread[thread].mtee != handle->secData.mtee)
-			return CMDQ_INVALID_THREAD;
-
-		return thread;
-	}
+	if (handle->secData.is_secure)
+		return handle->ctrl->get_thread_id(handle->scenario);
 #endif
 	conflict = cmdq_mdp_check_engine_conflict(handle, &thread);
 	if (conflict) {
@@ -916,18 +902,12 @@ static s32 cmdq_mdp_consume_handle(void)
 	bool acquired = false;
 	struct CmdqCBkStruct *callback = cmdq_core_get_group_cb();
 	bool force_inorder = false;
-	bool secure_run = false;
 
 	/* operation for tasks_wait list need task mutex */
 	mutex_lock(&mdp_task_mutex);
 
 	CMDQ_PROF_MMP(cmdq_mmp_get_event()->consume_done, MMPROFILE_FLAG_START,
 		current->pid, 0);
-
-	handle = list_first_entry_or_null(&mdp_ctx.tasks_wait, typeof(*handle),
-		list_entry);
-	if (handle)
-		secure_run = handle->secData.is_secure;
 
 	/* loop waiting list for pending handles */
 	list_for_each_entry_safe(handle, temp, &mdp_ctx.tasks_wait,
@@ -941,14 +921,6 @@ static s32 cmdq_mdp_consume_handle(void)
 				"skip force inorder handle:0x%p engine:0x%llx\n",
 				handle, handle->engineFlag);
 			continue;
-		}
-
-		if (secure_run != handle->secData.is_secure) {
-			mutex_unlock(&mdp_thread_mutex);
-			CMDQ_LOG(
-				"skip secure inorder handle:%p engine:%#llx\n",
-				handle, handle->engineFlag);
-			break;
 		}
 
 		handle->thread = cmdq_mdp_find_free_thread(handle);
@@ -1227,7 +1199,8 @@ s32 cmdq_mdp_handle_sec_setup(struct cmdqSecDataStruct *secData,
 			CMDQ_ERR("copy_from_user failed src:%#llx size:%#llx\n",
 				secData->ispMeta.ispBufs[i].va,
 				handle->secData.ispMeta.ispBufs[i].size);
-			kfree(CMDQ_U32_PTR(handle->secData.ispMeta.ispBufs[i].va));
+			kfree(CMDQ_U32_PTR(
+				handle->secData.ispMeta.ispBufs[i].va));
 			handle->secData.ispMeta.ispBufs[i].size = 0;
 			return -ENOMEM;
 		}
@@ -1256,7 +1229,6 @@ s32 cmdq_mdp_handle_sec_setup(struct cmdqSecDataStruct *secData,
 	}
 	handle->secData.addrMetadatas =
 		(cmdqU32Ptr_t)(unsigned long)p_metadatas;
-
 	return 0;
 #else
 	return 0;
@@ -1334,6 +1306,8 @@ s32 cmdq_mdp_handle_flush(struct cmdqRecStruct *handle)
 	if (handle->profile_exec)
 		cmdq_pkt_perf_end(handle->pkt);
 
+#ifndef CONFIG_MTK_IN_HOUSE_TEE_SUPPORT
+
 #if defined(CONFIG_MTK_SEC_VIDEO_PATH_SUPPORT) || \
 	defined(CONFIG_MTK_CAM_SECURITY_SUPPORT)
 	if (handle->secData.is_secure) {
@@ -1343,6 +1317,8 @@ s32 cmdq_mdp_handle_flush(struct cmdqRecStruct *handle)
 		/* prevent flush directly since engine conflict with normal */
 		handle->thread = CMDQ_INVALID_THREAD;
 	}
+#endif
+
 #endif
 
 	/* finalize it */
@@ -1440,6 +1416,8 @@ s32 cmdq_mdp_flush_async(struct cmdqCommandStruct *desc, bool user_space,
 		}
 	}
 
+#ifndef CONFIG_MTK_IN_HOUSE_TEE_SUPPORT
+
 #if defined(CONFIG_MTK_SEC_VIDEO_PATH_SUPPORT) || \
 	defined(CONFIG_MTK_CAM_SECURITY_SUPPORT)
 	if (handle->secData.is_secure) {
@@ -1449,6 +1427,8 @@ s32 cmdq_mdp_flush_async(struct cmdqCommandStruct *desc, bool user_space,
 		/* prevent flush directly since engine conflict with normal */
 		handle->thread = CMDQ_INVALID_THREAD;
 	}
+#endif
+
 #endif
 
 	if (handle->profile_exec)
@@ -1584,7 +1564,7 @@ s32 cmdq_mdp_wait(struct cmdqRecStruct *handle,
 
 	wait_cnt = atomic_inc_return(&handle->wait_protect);
 	if (wait_cnt != 1) {
-		CMDQ_LOG(
+		CMDQ_ERR(
 			"wait twice:%d submit:%llu trigger:%llu wait:%llu irq:%llu wakeup:%llu\n",
 			wait_cnt,
 			handle->submit, handle->trigger, handle->beginWait,
@@ -2383,10 +2363,6 @@ static void cmdq_mdp_begin_task_virtual(struct cmdqRecStruct *handle,
 
 	pmqos_curr_record =
 		kzalloc(sizeof(struct mdp_pmqos_record), GFP_KERNEL);
-	if (unlikely(!pmqos_curr_record)) {
-		CMDQ_ERR("alloc pmqos_curr_record fail\n");
-		return;
-	}
 	handle->user_private = pmqos_curr_record;
 
 	do_gettimeofday(&curr_time);
@@ -2674,10 +2650,6 @@ static void cmdq_mdp_end_task_virtual(struct cmdqRecStruct *handle,
 
 	mdp_curr_pmqos = (struct mdp_pmqos *)handle->prop_addr;
 	pmqos_curr_record = (struct mdp_pmqos_record *)handle->user_private;
-	if (unlikely(!pmqos_curr_record)) {
-		CMDQ_ERR("alloc pmqos_curr_record fail\n");
-		return;
-	}
 	pmqos_curr_record->submit_tm = curr_time;
 
 	for (i = 0; i < size; i++) {

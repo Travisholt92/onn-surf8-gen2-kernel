@@ -32,14 +32,7 @@
 #endif
 #include "mrdump_private.h"
 #include "mrdump_mini.h"
-#ifdef CONFIG_SEC_DEBUG
-#include <linux/sec_debug.h>
-#endif
 #include <mt-plat/mtk_ram_console.h>
-
-/* for arm_smccc_smc */
-#include <linux/arm-smccc.h>
-#include <uapi/linux/psci.h>
 
 static char mrdump_lk[12];
 bool mrdump_ddr_reserve_ready;
@@ -59,23 +52,31 @@ static inline unsigned long get_linear_memory_size(void)
 	return (unsigned long)high_memory - PAGE_OFFSET;
 }
 
-/* no export symbol to aee_exception_reboot, only used in exception flow */
-/* PSCI v1.1 extended power state encoding for SYSTEM_RESET2 function */
-#define PSCI_1_1_FN_SYSTEM_RESET2       0x84000012
-#define PSCI_1_1_RESET2_TYPE_VENDOR_SHIFT   31
-#define PSCI_1_1_RESET2_TYPE_VENDOR     \
-	(1 << PSCI_1_1_RESET2_TYPE_VENDOR_SHIFT)
 
+/* no export symbol to aee_exception_reboot, only used in exception flow */
 static void aee_exception_reboot(void)
 {
-	struct arm_smccc_res res;
-	int opt1 = 1, opt2 = 0;
+#ifdef CONFIG_MTK_WATCHDOG
+	int res;
+	struct wd_api *wd_api = NULL;
 
-	arm_smccc_smc(PSCI_1_1_FN_SYSTEM_RESET2,
-		PSCI_1_1_RESET2_TYPE_VENDOR | opt1,
-		opt2, 0, 0, 0, 0, 0, &res);
+	/* config reset mode */
+	int mode = WD_SW_RESET_BYPASS_PWR_KEY;
+
+	res = get_wd_api(&wd_api);
+	if (res < 0) {
+		pr_info("arch_reset, get wd api error %d\n", res);
+		while (1)
+			cpu_relax();
+	} else {
+		pr_info("exception reboot\n");
+		mode += WD_SW_RESET_KEEP_DDR_RESERVE;
+		wd_api->wd_sw_reset(mode);
+	}
+#else
+	emergency_restart();
+#endif
 }
-
 
 /*save stack as binary into buf,
  *return value
@@ -140,6 +141,8 @@ void ipanic_recursive_ke(struct pt_regs *regs, struct pt_regs *excp_regs,
 				&saved_regs, "Kernel NestedPanic");
 	}
 	mrdump_mini_ke_cpu_regs(excp_regs);
+	mrdump_mini_per_cpu_regs(cpu, regs, current);
+	dis_D_inner_flush_all();
 	aee_exception_reboot();
 }
 EXPORT_SYMBOL(ipanic_recursive_ke);
@@ -163,13 +166,19 @@ int mrdump_common_die(int fiq_step, int reboot_reason, const char *msg,
 	aee_rr_rec_scp();
 #endif
 	__mrdump_create_oops_dump(reboot_reason, regs, msg);
-	mrdump_mini_ke_cpu_regs(regs);
+
 	switch (reboot_reason) {
 	case AEE_REBOOT_MODE_KERNEL_OOPS:
+#ifdef CONFIG_MTK_RAM_CONSOLE
+		aee_rr_rec_exp_type(AEE_EXP_TYPE_KE);
+#endif
 		__show_regs(regs);
 		dump_stack();
 		break;
 	case AEE_REBOOT_MODE_KERNEL_PANIC:
+#ifdef CONFIG_MTK_RAM_CONSOLE
+		aee_rr_rec_exp_type(AEE_EXP_TYPE_KE);
+#endif
 #ifndef CONFIG_DEBUG_BUGVERBOSE
 		dump_stack();
 #endif
@@ -184,16 +193,8 @@ int mrdump_common_die(int fiq_step, int reboot_reason, const char *msg,
 		break;
 	}
 
-#ifdef CONFIG_SEC_DEBUG
-#ifndef CONFIG_MACH_MT6739
-	sec_debug_dump_info();
-#endif
-#endif
-
-#ifdef CONFIG_SEC_DEBUG_AUTO_COMMENT
-	dump_backtrace_auto_comment(regs, NULL);
-#endif
-
+	mrdump_mini_ke_cpu_regs(regs);
+	dis_D_inner_flush_all();
 	aee_wdt_zap_locks();
 	console_unlock();
 	aee_exception_reboot();
@@ -207,15 +208,8 @@ int ipanic(struct notifier_block *this, unsigned long event, void *ptr)
 
 #ifdef CONFIG_MTK_RAM_CONSOLE
 	fiq_step = AEE_FIQ_STEP_KE_IPANIC_START;
-	aee_rr_rec_exp_type(AEE_EXP_TYPE_KE);
 #endif
-
 	crash_setup_regs(&saved_regs, NULL);
-
-#ifdef CONFIG_SEC_DEBUG
-	sec_upload_cause(ptr);
-#endif
-
 	return mrdump_common_die(fiq_step,
 				 AEE_REBOOT_MODE_KERNEL_PANIC,
 				 "Kernel Panic", &saved_regs);
@@ -228,13 +222,7 @@ static int ipanic_die(struct notifier_block *self, unsigned long cmd, void *ptr)
 
 #ifdef CONFIG_MTK_RAM_CONSOLE
 	fiq_step = AEE_FIQ_STEP_KE_IPANIC_DIE;
-	aee_rr_rec_exp_type(AEE_EXP_TYPE_KE);
 #endif
-
-#ifdef CONFIG_SEC_DEBUG
-	sec_upload_cause((void *)(dargs->str));
-#endif
-
 	return mrdump_common_die(fiq_step,
 				 AEE_REBOOT_MODE_KERNEL_OOPS,
 				 "Kernel Oops", dargs->regs);
