@@ -13,7 +13,8 @@
 
 #define MMDVFS_LOG_TAG	"MMDVFS"
 
-#define MMDVFSMSG(string, args...) pr_debug(string, ##args)
+#define MMDVFSMSG(string, args...) \
+	pr_notice("[pid=%d]" string, current->tgid, ##args)
 
 #define MMDVFSDEBUG(level, x...)	\
 	do {				\
