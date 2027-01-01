@@ -14,6 +14,7 @@
  * GNU General Public License for more details.
  *
  */
+
 #include <linux/atomic.h>
 #include <linux/device.h>
 #include <linux/err.h>
@@ -44,6 +45,8 @@
 #include <linux/sched/task.h>
 #include <linux/sched/clock.h>
 #include <linux/delay.h>
+#include <linux/jiffies.h>
+#include <linux/sched/cputime.h>
 #include "ion.h"
 #include "ion_priv.h"
 #include "compat_ion.h"
@@ -55,6 +58,8 @@
 #ifdef CONFIG_MTK_IOMMU_V2
 #include <mach/pseudo_m4u.h>
 #endif
+
+#include <trace/systrace_mark.h>
 
 static atomic_long_t total_heap_bytes;
 
@@ -118,7 +123,7 @@ void ion_client_buf_add(struct ion_heap *heap, struct ion_client *client,
 	u64 total_size;
 
 	client->hnd_cnt++;
-	if (heap->type == (int)ION_HEAP_TYPE_MULTIMEDIA_SEC)
+	if (heap->type == ION_HEAP_TYPE_MULTIMEDIA_SEC)
 		total_size =
 		atomic64_add_return(size, &client->total_size[SECURE_HEAP]);
 	else if (heap->type == ION_HEAP_TYPE_SYSTEM)
@@ -158,7 +163,7 @@ void ion_client_buf_sub(struct ion_heap *heap, struct ion_client *client,
 	long long total_size;
 
 	client->hnd_cnt--;
-	if (heap->type == (int)ION_HEAP_TYPE_MULTIMEDIA_SEC) {
+	if (heap->type == ION_HEAP_TYPE_MULTIMEDIA_SEC) {
 		total_size =
 		atomic64_sub_return(size, &client->total_size[SECURE_HEAP]);
 		if (total_size < 0) {
@@ -203,7 +208,7 @@ void ion_client_buf_sub(struct ion_heap *heap, struct ion_client *client,
 u64 ion_client_buf_dump(struct ion_heap *heap, struct ion_client *client)
 {
 #ifdef ION_RECORD_TOTAL_SIZE_SUPPORT
-	if (heap->type == (int)ION_HEAP_TYPE_MULTIMEDIA_SEC)
+	if (heap->type == ION_HEAP_TYPE_MULTIMEDIA_SEC)
 		return (u64)(atomic64_read(&client->total_size[SECURE_HEAP]));
 	else if (heap->type == ION_HEAP_TYPE_SYSTEM)
 		return (u64)(atomic64_read(&client->total_size[SYSTEM_HEAP]));
@@ -356,7 +361,7 @@ static struct ion_buffer *ion_buffer_create(struct ion_heap *heap,
 	INIT_LIST_HEAD(&buffer->attachments);
 #endif
 	mutex_init(&buffer->lock);
-	if (heap->type == (int)ION_HEAP_TYPE_MULTIMEDIA_SEC)
+	if (heap->type == ION_HEAP_TYPE_MULTIMEDIA_SEC)
 		goto exit;
 	/*
 	 * this will set up dma addresses for the sglist -- it is not
@@ -411,7 +416,9 @@ static void _ion_buffer_destroy(struct kref *kref)
 	mutex_unlock(&dev->buffer_lock);
 	atomic_long_sub(buffer->size, &total_heap_bytes);
 
-	if (heap->flags & ION_HEAP_FLAG_DEFER_FREE)
+	if (unlikely(buffer->flags & ION_FLAG_FREE_WITHOUT_DEFER))
+		ion_buffer_destroy(buffer);
+	else if (heap->flags & ION_HEAP_FLAG_DEFER_FREE)
 		ion_heap_freelist_add(heap, buffer);
 	else
 		ion_buffer_destroy(buffer);
@@ -510,9 +517,8 @@ static void ion_handle_get(struct ion_handle *handle)
 	kref_get(&handle->ref);
 }
 
-/* Must hold the client lock */
 static struct ion_handle *ion_handle_get_check_overflow(
-				struct ion_handle *handle)
+							struct ion_handle *handle)
 {
 	if (atomic_read(&handle->ref.refcount.refs) + 1 == 0)
 		return ERR_PTR(-EOVERFLOW);
@@ -545,8 +551,7 @@ static void user_ion_handle_get(struct ion_handle *handle)
 }
 
 /* Must hold the client lock */
-static struct ion_handle *
-user_ion_handle_get_check_overflow(struct ion_handle *handle)
+static struct ion_handle *user_ion_handle_get_check_overflow(struct ion_handle *handle)
 {
 	if (handle->user_ref_count + 1 == 0)
 		return ERR_PTR(-EOVERFLOW);
@@ -577,7 +582,6 @@ static int user_ion_handle_put_nolock(struct ion_handle *handle)
 
 	if (--handle->user_ref_count == 0)
 		ret = ion_handle_put_nolock(handle);
-
 	return ret;
 }
 
@@ -607,9 +611,9 @@ struct ion_handle *ion_handle_get_by_id_nolock(struct ion_client *client,
 	handle = idr_find(&client->idr, id);
 	if (handle)
 		return ion_handle_get_check_overflow(handle);
-
-	IONDBG("%s: can't get handle by id:%d\n", __func__, id);
-	return ERR_PTR(-EINVAL);
+	else
+		IONDBG("%s: can't get handle by id:%d\n", __func__, id);
+	return  ERR_PTR(-EINVAL);
 }
 
 
@@ -664,7 +668,15 @@ struct ion_handle *__ion_alloc(struct ion_client *client, size_t len,
 	int ret;
 	unsigned long long start, end;
 	unsigned int heap_mask = ~0;
+	unsigned int alloc_err_heap = 0;
+	unsigned long jiffies_s = jiffies;
+	u64 utime, stime_s, stime_e, stime_d;
+	static DEFINE_RATELIMIT_STATE(show_mem_ratelimit, HZ * 10, 1);
+#ifdef CONFIG_ION_RBIN_HEAP
+	bool rbin_try = false;
+#endif
 
+	task_cputime(current, &utime, &stime_s);
 	pr_debug("%s: len %zu align %zu heap_id_mask %u flags %x\n", __func__,
 		 len, align, heap_id_mask, flags);
 
@@ -673,6 +685,13 @@ struct ion_handle *__ion_alloc(struct ion_client *client, size_t len,
 	 */
 	if (heap_id_mask == heap_mask)
 		heap_id_mask = ION_HEAP_MULTIMEDIA_MASK;
+
+#ifdef CONFIG_ION_RBIN_HEAP
+	if (heap_id_mask == ION_HEAP_CAMERA_MASK) {
+		rbin_try = true;
+		heap_id_mask = ION_HEAP_RBIN_MASK;
+	}
+#endif
 
 	/*
 	 * traverse the list of heaps available in this system in priority
@@ -687,26 +706,36 @@ struct ion_handle *__ion_alloc(struct ion_client *client, size_t len,
 		return ERR_PTR(-EINVAL);
 	}
 
-    /* add by k.zhang for sgtable_init KE bug */
-	if ((len > 1024 * 1024 * 1024)) {
-		IONMSG("%s error: size (%zu) is more than 1G !!\n",
-		       __func__, len);
-		return ERR_PTR(-EINVAL);
-	}
 	/*avoid camelcase, will modify in a letter*/
 	mmprofile_log_ex(ion_mmp_events[PROFILE_ALLOC], MMPROFILE_FLAG_START,
 			 (unsigned long)client, len);
 	start = sched_clock();
 
 	down_read(&dev->lock);
+#ifdef CONFIG_ION_RBIN_HEAP
+repeat:
+#endif
 	plist_for_each_entry(heap, &dev->heaps, node) {
 		/* if the caller didn't specify this heap id */
 		if (!((1 << heap->id) & heap_id_mask))
 			continue;
+		systrace_mark_begin("%s(%s, %zu, 0x%x, 0x%x)\n",
+			__func__, heap->name, len, heap_id_mask, flags);
 		buffer = ion_buffer_create(heap, dev, len, align, flags);
+		systrace_mark_end();
 		if (!IS_ERR(buffer))
 			break;
+		if (IS_ERR(buffer))
+			alloc_err_heap |= (1 << heap->id);
 	}
+
+#ifdef CONFIG_ION_RBIN_HEAP
+	if (rbin_try && (!buffer || IS_ERR(buffer))) {
+		rbin_try = false;
+		heap_id_mask = ION_HEAP_CAMERA_MASK;
+		goto repeat;
+	}
+#endif
 	up_read(&dev->lock);
 
 	if (!buffer) {
@@ -715,9 +744,18 @@ struct ion_handle *__ion_alloc(struct ion_client *client, size_t len,
 	}
 
 	if (IS_ERR(buffer)) {
-		IONMSG("%s buffer is error 0x%lx, heap_mask: 0x%x.\n",
+		IONMSG("%s error 0x%lx, heap_mask: 0x%x size:%zu align:%zu.\n",
 		       __func__, (unsigned long)buffer,
-		       heap_id_mask);
+		       heap_id_mask, len, align);
+		IONMSG("error heap:0x%x\n", alloc_err_heap);
+		plist_for_each_entry(heap, &dev->heaps, node) {
+			if (!((1 << heap->id) & alloc_err_heap))
+				continue;
+			if (IS_ERR_OR_NULL(heap->debug_show))
+				continue;
+			IONMSG("heap[%s][%d] show:\n", heap->name, heap->id);
+			heap->debug_show(heap, NULL, NULL);
+		}
 		return ERR_CAST(buffer);
 	}
 
@@ -760,9 +798,23 @@ struct ion_handle *__ion_alloc(struct ion_client *client, size_t len,
 			 (unsigned long)client, (unsigned long)handle);
 
 #ifdef CONFIG_MTK_ION
+#ifdef ION_HISTORY_RECORD
 	ion_history_count_kick(true, len);
 #endif
+#endif
 
+
+	task_cputime(current, &utime, &stime_e);
+	stime_d = stime_e - stime_s;
+	do_div(stime_d, NSEC_PER_MSEC);
+	if (!IS_ERR(handle) && stime_d > 100) {
+		pr_info("%s ion_heap_id: %d mask=0x%x timeJS(ms):%u/%llu len:0x%zx",
+			__func__, heap->id, heap_id_mask,
+			jiffies_to_msecs(jiffies - jiffies_s),
+			stime_d, len);
+		if (__ratelimit(&show_mem_ratelimit))
+			show_mem(0, NULL);
+	}
 	return handle;
 }
 
@@ -774,8 +826,7 @@ struct ion_handle *ion_alloc(struct ion_client *client, size_t len,
 }
 EXPORT_SYMBOL(ion_alloc);
 
-void user_ion_free_nolock(struct ion_client *client,
-			  struct ion_handle *handle)
+void user_ion_free_nolock(struct ion_client *client, struct ion_handle *handle)
 {
 	bool valid_handle;
 
@@ -796,13 +847,16 @@ void ion_free_nolock(struct ion_client *client,
 		     struct ion_handle *handle)
 {
 	WARN_ON(client != handle->client);
+
 	if (!ion_handle_validate(client, handle)) {
 		WARN(1, "%s: invalid handle passed to free.\n", __func__);
 		return;
 	}
 	ion_handle_put_nolock(handle);
 #ifdef CONFIG_MTK_ION
+#ifdef ION_HISTORY_RECORD
 	ion_history_count_kick(false, 0);
+#endif
 #endif
 }
 
@@ -1158,19 +1212,6 @@ struct ion_client *ion_client_create(struct ion_device *dev,
 	rb_link_node(&client->node, parent, p);
 	rb_insert_color(&client->node, &dev->clients);
 
-#if IS_ENABLED(CONFIG_DEBUG_FS)
-	client->debug_root = debugfs_create_file(client->display_name, 0664,
-						 dev->clients_debug_root,
-						 client, &debug_client_fops);
-	if (!client->debug_root) {
-		char buf[256], *path;
-
-		path = dentry_path(dev->clients_debug_root, buf, 256);
-		pr_err("Failed to create client debugfs at %s/%s\n",
-		       path, client->display_name);
-	}
-#endif
-
 #if IS_ENABLED(CONFIG_PROC_FS)
 	client->proc_root = proc_create_data(client->display_name,
 					     S_IFREG | 0664,
@@ -1202,8 +1243,15 @@ void ion_client_destroy(struct ion_client *client)
 {
 	struct ion_device *dev = client->dev;
 	struct rb_node *n;
+	struct task_struct *task = current->group_leader;
+	char task_comm[TASK_COMM_LEN];
+	pid_t pid;
+	unsigned long long time_s, time_e_lock, time_e_unlock;
 
 	pr_debug("%s: %d\n", __func__, __LINE__);
+	get_task_comm(task_comm, task);
+	pid = task_pid_nr(task);
+	time_s = sched_clock();
 	while ((n = rb_first(&client->handles))) {
 		struct ion_handle *handle = rb_entry(n, struct ion_handle,
 						     node);
@@ -1224,6 +1272,12 @@ void ion_client_destroy(struct ion_client *client)
 
 	idr_destroy(&client->idr);
 
+	time_e_unlock = sched_clock();
+	if ((time_e_unlock - time_s) > 50000000) // 50ms
+		IONMSG("%s unlock warnning, time:%llu, task:%s (%d)\n",
+		       __func__, (time_e_unlock - time_s),
+		       task_comm, pid);
+
 	down_write(&dev->lock);
 	if (client->task)
 		put_task_struct(client->task);
@@ -1235,6 +1289,12 @@ void ion_client_destroy(struct ion_client *client)
 	proc_remove(client->proc_root);
 #endif
 	up_write(&dev->lock);
+
+	time_e_lock = sched_clock();
+	if ((time_e_lock - time_s) > 100000000) // 100ms
+		IONMSG("%s warnning, time:%llu, task:%s (%d)\n",
+		       __func__, (time_e_lock - time_s),
+		       task_comm, pid);
 
 	kfree(client->display_name);
 	kfree(client->name);
@@ -1277,7 +1337,8 @@ static int ion_iommu_heap_type(struct ion_buffer *buffer)
 
 	if (buffer->heap->type == (int)ION_HEAP_TYPE_FB ||
 	    buffer->heap->type == (int)ION_HEAP_TYPE_MULTIMEDIA ||
-	    buffer->heap->type == (int)ION_HEAP_TYPE_MULTIMEDIA_SEC) {
+	    buffer->heap->type == (int)ION_HEAP_TYPE_MULTIMEDIA_SEC ||
+	    buffer->heap->type == (int)ION_HEAP_TYPE_RBIN) {
 		return 1;
 	}
 	return 0;
@@ -1410,10 +1471,10 @@ static void ion_dma_buf_detatch(struct dma_buf *dmabuf,
 		return;
 	}
 
-	free_duped_table(a->table);
 	mutex_lock(&buffer->lock);
 	list_del(&a->list);
 	mutex_unlock(&buffer->lock);
+	free_duped_table(a->table);
 
     //pr_notice("%s, %d\n", __func__, __LINE__);
 	kfree(a);
@@ -1471,12 +1532,17 @@ retry:
 						heap->ops->get_table(buffer,
 								a->table);
 					} else {
-						mutex_unlock(&buffer->lock);
 						IONMSG(
 						       "error, heap:%u get_table not support!\n",
 						       heap->id);
 					}
 					mutex_unlock(&buffer->lock);
+
+					dma_sync_sg_for_device(attachment->dev,
+							       a->table->sgl,
+							       a->table->nents,
+							       direction);
+
 					return a->table;
 				}
 				mutex_unlock(&buffer->lock);
@@ -1771,7 +1837,7 @@ static int ion_dma_buf_begin_cpu_access(struct dma_buf *dmabuf,
 
 	if (ion_iommu_heap_type(buffer) ||
 	    buffer->heap->type == (int)ION_HEAP_TYPE_SYSTEM) {
-		IONMSG("%s iommu device, to cache sync\n", __func__);
+		IONDBG("%s iommu device, to cache sync\n", __func__);
 
 		mutex_lock(&buffer->lock);
 		list_for_each_entry(a, &buffer->attachments, list) {
@@ -1794,7 +1860,7 @@ static int ion_dma_buf_end_cpu_access(struct dma_buf *dmabuf,
 
 	if (ion_iommu_heap_type(buffer) ||
 	    buffer->heap->type == (int)ION_HEAP_TYPE_SYSTEM) {
-		IONMSG("%s iommu device, to cache sync\n", __func__);
+		IONDBG("%s iommu device, to cache sync\n", __func__);
 
 		mutex_lock(&buffer->lock);
 		list_for_each_entry(a, &buffer->attachments, list) {
@@ -2010,7 +2076,6 @@ int ion_sync_for_device(struct ion_client *client, int fd)
 {
 	struct dma_buf *dmabuf;
 	struct ion_buffer *buffer;
-	struct device *dev;
 
 	dmabuf = dma_buf_get(fd);
 	if (IS_ERR(dmabuf)) {
@@ -2029,23 +2094,33 @@ int ion_sync_for_device(struct ion_client *client, int fd)
 	buffer = dmabuf->priv;
 
 #ifdef CONFIG_MTK_ION
-	if (buffer->heap->type == (int)ION_HEAP_TYPE_FB ||
-	    buffer->heap->type == (int)ION_HEAP_TYPE_MULTIMEDIA_SEC) {
+#ifdef CONFIG_MTK_IOMMU_V2
+	if (ion_iommu_heap_type(buffer) &&
+	    buffer->heap->type != (int)ION_HEAP_TYPE_MULTIMEDIA_SEC)
+		dma_sync_sg_for_device(g_iommu_device,
+				       buffer->sg_table->sgl,
+				       buffer->sg_table->nents,
+				       DMA_BIDIRECTIONAL);
+	else if (buffer->heap->type != (int)ION_HEAP_TYPE_FB  &&
+		 buffer->heap->type != (int)ION_HEAP_TYPE_MULTIMEDIA_SEC)
+		dma_sync_sg_for_device(g_ion_device->dev.this_device,
+				       buffer->sg_table->sgl,
+				       buffer->sg_table->nents,
+				       DMA_BIDIRECTIONAL);
+	else
 		IONMSG("%s: can not support heap type(%d) id (%d) to sync\n",
 		       __func__, buffer->heap->type, buffer->heap->id);
-		dma_buf_put(dmabuf);
-		return 0;
-	}
-#ifdef CONFIG_MTK_IOMMU_V2
-	dev = ion_iommu_heap_type(buffer) ?
-		g_iommu_device : g_ion_device->dev.this_device;
 #else
-	dev = g_ion_device->dev.this_device;
+	if (buffer->heap->type != (int)ION_HEAP_TYPE_FB &&
+	    buffer->heap->type != (int)ION_HEAP_TYPE_MULTIMEDIA_SEC)
+		dma_sync_sg_for_device(g_ion_device->dev.this_device,
+				       buffer->sg_table->sgl,
+				       buffer->sg_table->nents,
+				       DMA_BIDIRECTIONAL);
+	else
+		IONMSG("%s: can not support heap type(%d) id (%d) to sync\n",
+		       __func__, buffer->heap->type, buffer->heap->id);
 #endif
-	dma_sync_sg_for_device(dev,
-			       buffer->sg_table->sgl,
-			       buffer->sg_table->nents,
-			       DMA_BIDIRECTIONAL);
 #endif
 
 	dma_buf_put(dmabuf);
@@ -2159,8 +2234,8 @@ static size_t ion_debug_heap_total(struct ion_client *client,
 			/* for exception dump ion_mm_heap info */
 		    (id == ION_HEAP_TYPE_MULTIMEDIA &&
 		     (type == ION_HEAP_TYPE_SYSTEM ||
-		      type == (int)ION_HEAP_TYPE_MULTIMEDIA ||
-		      type == (int)ION_HEAP_TYPE_MULTIMEDIA_SEC))) {
+		      type == ION_HEAP_TYPE_MULTIMEDIA ||
+		      type == ION_HEAP_TYPE_MULTIMEDIA_SEC))) {
 			client->dbg_hnd_cnt++;
 			size += handle->buffer->size;
 		}
@@ -2536,7 +2611,7 @@ struct ion_device *ion_device_create(long (*custom_ioctl)
 
 	ret = ion_init_sysfs();
 	if (ret) {
-		pr_info("ion: failed to add sysfs attributes.\n");
+		pr_err("ion: failed to add sysfs attributes.\n");
 		goto err_sysfs;
 	}
 
@@ -2663,28 +2738,39 @@ struct ion_handle *ion_drv_get_handle(struct ion_client *client,
 {
 	struct ion_handle *handle;
 
-	mutex_lock(&client->lock);
 	if (from_kernel) {
 		handle = kernel_handle;
-		if (IS_ERR_OR_NULL(handle) ||
-		    !ion_handle_validate(client, handle))
-			goto err;
-		handle = ion_handle_get_check_overflow(handle);
+
+		if (IS_ERR_OR_NULL(handle)) {
+			IONMSG("%s handle invalid, handle = 0x%lx.\n",
+			       __func__,
+			       (unsigned long)handle);
+			return ERR_PTR(-EINVAL);
+		}
+
+		mutex_lock(&client->lock);
+		if (!ion_handle_validate(client, handle)) {
+			IONMSG("%s handle invalid, handle=0x%lx\n",
+			       __func__,
+			       (unsigned long)handle);
+			mutex_unlock(&client->lock);
+			return ERR_PTR(-EINVAL);
+		}
+		ion_handle_get(handle);
+		mutex_unlock(&client->lock);
 	} else {
+		mutex_lock(&client->lock);
 		handle = ion_handle_get_by_id_nolock(client, user_handle);
+		if (IS_ERR_OR_NULL(handle)) {
+			IONMSG("%s handle invalid, handle_id=%d\n",
+			       __func__,
+			       user_handle);
+			mutex_unlock(&client->lock);
+			return ERR_PTR(-EINVAL);
+		}
+		mutex_unlock(&client->lock);
 	}
-
-	if (IS_ERR_OR_NULL(handle))
-		goto err;
-
-	mutex_unlock(&client->lock);
 	return handle;
-err:
-	IONMSG("%s handle invalid, kernel:%d, handle=0x%lx, handle_id=%d\n",
-	       __func__, from_kernel, (unsigned long)handle, user_handle);
-	mutex_unlock(&client->lock);
-	return ERR_PTR(-EINVAL);
-
 }
 
 int ion_drv_put_kernel_handle(void *kernel_handle)
@@ -2722,29 +2808,21 @@ struct ion_buffer *ion_drv_file_to_buffer(struct file *file)
 {
 	struct dma_buf *dmabuf;
 	struct ion_buffer *buffer = NULL;
-	const char *pathname = NULL;
 
-	if (!file)
-		goto file2buf_exit;
-	if (!(file->f_path.dentry))
-		goto file2buf_exit;
+	if (!file || !is_dma_buf_file(file))
+		return ERR_PTR(-EINVAL);
 
-	pathname = file->f_path.dentry->d_name.name;
-	if (!pathname)
-		goto file2buf_exit;
-
-	if (strstr(pathname, "dmabuf")) {
-		dmabuf = file->private_data;
-		if (dmabuf->ops == &dma_buf_ops)
-			buffer = dmabuf->priv;
+	dmabuf = file->private_data;
+	if (!dmabuf) {
+		IONMSG("%s warnning, dmabuf is NULL\n", __func__);
+		return ERR_PTR(-EINVAL);
+	}
+	if (dmabuf->ops == &dma_buf_ops) {
+		buffer = dmabuf->priv;
+		return buffer;
 	}
 
-file2buf_exit:
-
-	if (buffer)
-		return buffer;
-	else
-		return ERR_PTR(-EINVAL);
+	return ERR_PTR(-EINVAL);
 }
 
 /* ===================================== */
