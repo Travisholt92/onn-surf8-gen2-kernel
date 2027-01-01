@@ -1083,7 +1083,6 @@ static void mtk_read_hp_detection_parameter(struct mtk_hpdet_param *hpdet_param)
 	hpdet_param->resistance_second_threshold = 1000;
 	/* Resistance Threshold of phase 1 and phase 0 */
 }
-
 static int mtk_calculate_impedance_formula(int pcm_offset, int aux_diff)
 {
 	/* The formula is from DE programming guide */
@@ -1091,11 +1090,8 @@ static int mtk_calculate_impedance_formula(int pcm_offset, int aux_diff)
 	/* R = V /I */
 	/* V = auxDiff * (1800mv /auxResolution)  /TrimBufGain */
 	/* I =  pcmOffset * DAC_constant * Gsdm * Gibuf */
-	long val = 3600000 / pcm_offset * aux_diff;
-
-	return (int)DIV_ROUND_CLOSEST(val, 7832);
+	return DIV_ROUND_CLOSEST(3600000 / pcm_offset * aux_diff, 7832);
 }
-
 static int mtk_calculate_hp_impedance(int dc_init, int dc_input,
 				      short pcm_offset,
 				      const unsigned int detect_times)
@@ -6147,7 +6143,6 @@ static int mtk_mt6357_codec_dev_probe(struct platform_device *pdev)
 		pdev->dev.dma_mask = &pdev->dev.coherent_dma_mask;
 	if (pdev->dev.of_node) {
 		dev_set_name(&pdev->dev, "%s", MT_SOC_CODEC_NAME);
-		pdev->name = pdev->dev.kobj.name;
 		/* check if use hp depop flow */
 		of_property_read_u32(pdev->dev.of_node,
 				     "use_hp_depop_flow",

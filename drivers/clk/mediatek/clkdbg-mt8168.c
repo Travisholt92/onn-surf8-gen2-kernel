@@ -9,7 +9,7 @@
 #include "clkdbg.h"
 
 #define DUMP_INIT_STATE		0
-
+#define DEFAULT_CYCLE_COUNT	519
 /*
  * clkdbg dump_regs
  */
@@ -19,6 +19,7 @@ enum {
 	infracfg,
 	scpsys,
 	apmixedsys,
+	mcusys,
 	audiosys,
 	mfgsys,
 	mmsys,
@@ -36,16 +37,17 @@ enum {
  */
 
 static struct regbase rb[] = {
-	[topckgen] = REGBASE_V(0x10000000, topckgen),
-	[infracfg] = REGBASE_V(0x10001000, infracfg),
-	[scpsys]   = REGBASE_V(0x10006000, scpsys),
-	[apmixedsys]  = REGBASE_V(0x1000c000, apmixedsys),
-	[audiosys]    = REGBASE_V(0x11220000, audiosys),
-	[mfgsys]   = REGBASE_V(0x13000000, mfgsys),
-	[mmsys]    = REGBASE_V(0x14000000, mmsys),
-	[camsys]   = REGBASE_V(0x15000000, camsys),
-	[vdecsys]  = REGBASE_V(0x16000000, vdecsys),
-	[vencsys]  = REGBASE_V(0x17000000, vencsys),
+	[topckgen]   = REGBASE_V(0x10000000, topckgen),
+	[infracfg]   = REGBASE_V(0x10001000, infracfg),
+	[scpsys]     = REGBASE_V(0x10006000, scpsys),
+	[apmixedsys] = REGBASE_V(0x1000c000, apmixedsys),
+	[mcusys]     = REGBASE_V(0x10200000, mcusys),
+	[audiosys]   = REGBASE_V(0x11220000, audiosys),
+	[mfgsys]     = REGBASE_V(0x13000000, mfgsys),
+	[mmsys]      = REGBASE_V(0x14000000, mmsys),
+	[camsys]     = REGBASE_V(0x15000000, camsys),
+	[vdecsys]    = REGBASE_V(0x16000000, vdecsys),
+	[vencsys]    = REGBASE_V(0x17000000, vencsys),
 };
 
 #define REGNAME(_base, _ofs, _name)	\
@@ -152,7 +154,7 @@ static void __init init_regbase(void)
 	do { writel(val, addr); wmb(); } while (0) /* sync write */
 
 #define FMCLK(_t, _i, _n) { .type = _t, .id = _i, .name = _n }
-#define CKGEN_K1 0x3
+#define CKGEN_K1 1
 
 static const struct fmeter_clk fclks[] = {
 	FMCLK(CKGEN,  1, "axi_ck"),
@@ -270,14 +272,16 @@ static const struct fmeter_clk fclks[] = {
 };
 
 #define CLK_MISC_CFG_0		(rb[topckgen].virt + 0x104)
+#define CLK_MISC_CFG_1		(rb[topckgen].virt + 0x108)
 #define CLK_DBG_CFG		(rb[topckgen].virt + 0x10C)
 #define CLK26CALI_0		(rb[topckgen].virt + 0x220)
 #define CLK26CALI_1		(rb[topckgen].virt + 0x224)
+#define BUS_PLL_DIVIDER_CFG	(rb[mcusys].virt + 0x7c0)
 
 static unsigned int mt_get_ckgen_freq(unsigned int ID)
 {
 	int output = 0, i = 0;
-	unsigned int temp, clk_dbg_cfg, clk_misc_cfg_0, clk26cali_1 = 0;
+	unsigned int tmp, clk_dbg_cfg, clk_misc_cfg_0, clk26cali_1, clk26cali_0;
 
 	clk_dbg_cfg = clk_readl(CLK_DBG_CFG);
 	clk_writel(CLK_DBG_CFG, (clk_dbg_cfg & 0xFFFFC0FC)|(ID << 8)|(0x1));
@@ -285,23 +289,28 @@ static unsigned int mt_get_ckgen_freq(unsigned int ID)
 	clk_misc_cfg_0 = clk_readl(CLK_MISC_CFG_0);
 	clk_writel(CLK_MISC_CFG_0, (clk_misc_cfg_0 & 0x00FFFFFF));
 
+	clk26cali_0 = clk_readl(CLK26CALI_0);
 	clk26cali_1 = clk_readl(CLK26CALI_1);
+	clk_writel(CLK26CALI_1,
+		  (clk26cali_1 & ~(0x3FF0000)) | (DEFAULT_CYCLE_COUNT << 16));
+	udelay(1);
 	clk_writel(CLK26CALI_0, 0x1000);
 	clk_writel(CLK26CALI_0, 0x1010);
 
 	while (clk_readl(CLK26CALI_0) & 0x10) {
-		mdelay(10);
+		udelay(50);
 		i++;
 		if (i > 10)
 			break;
 	}
 
-	temp = clk_readl(CLK26CALI_1) & 0xFFFF;
-
-	output = (temp * 26000) / 1024;
+	tmp = clk_readl(CLK26CALI_1);
+	output = ((tmp  & 0xFFFF) * 26000) / (DEFAULT_CYCLE_COUNT + 1);
 
 	clk_writel(CLK_DBG_CFG, clk_dbg_cfg);
 	clk_writel(CLK_MISC_CFG_0, clk_misc_cfg_0);
+	clk_writel(CLK26CALI_0, clk26cali_0);
+	clk_writel(CLK26CALI_1, clk26cali_1);
 
 	if (i > 10)
 		return 0;
@@ -313,7 +322,13 @@ static unsigned int mt_get_ckgen_freq(unsigned int ID)
 static unsigned int mt_get_abist_freq(unsigned int ID)
 {
 	int output = 0, i = 0;
-	unsigned int temp, clk_dbg_cfg, clk_misc_cfg_0, clk26cali_1 = 0;
+	unsigned int tmp, clk_dbg_cfg, clk26cali_1, clk26cali_0;
+	unsigned int clk_misc_cfg_0, clk_misc_cfg_1;
+	unsigned int bus_pll_divider_cfg;
+
+	/* enable 36: Armpll_ll_mon_ck = armpll / 2 */
+	bus_pll_divider_cfg = clk_readl(BUS_PLL_DIVIDER_CFG);
+	clk_writel(BUS_PLL_DIVIDER_CFG, (bus_pll_divider_cfg & ~0xff) | 1);
 
 	clk_dbg_cfg = clk_readl(CLK_DBG_CFG);
 	clk_writel(CLK_DBG_CFG, (clk_dbg_cfg & 0xFFC0FFFC)|(ID << 16));
@@ -321,29 +336,34 @@ static unsigned int mt_get_abist_freq(unsigned int ID)
 	clk_misc_cfg_0 = clk_readl(CLK_MISC_CFG_0);
 	clk_writel(CLK_MISC_CFG_0,
 		  (clk_misc_cfg_0 & 0x00FFFFFF) | (CKGEN_K1 << 24));
+	clk_misc_cfg_1 = clk_readl(CLK_MISC_CFG_1);
+	clk_writel(CLK_MISC_CFG_1,
+		  (clk_misc_cfg_1 & 0x00FFFFFF) | (CKGEN_K1 << 8) | CKGEN_K1);
 
+	clk26cali_0 = clk_readl(CLK26CALI_0);
 	clk26cali_1 = clk_readl(CLK26CALI_1);
-	clk_writel(CLK26CALI_1, (clk26cali_1 & ~(0x3FF0000)) | 0x1FF0000);
-	mdelay(1);
+	clk_writel(CLK26CALI_1,
+		  (clk26cali_1 & ~(0x3FF0000)) | (DEFAULT_CYCLE_COUNT << 16));
+	udelay(1);
 	clk_writel(CLK26CALI_0, 0x1000);
 	clk_writel(CLK26CALI_0, 0x1010);
 
 	while (clk_readl(CLK26CALI_0) & 0x10) {
-		mdelay(10);
+		udelay(50);
 		i++;
-		if (i > 10) {
-			pr_err("%s(): ID timeout %d\n", __func__, ID);
+		if (i > 10)
 			break;
-		}
 	}
 
-	temp = clk_readl(CLK26CALI_1) & 0xFFFF;
+	tmp = clk_readl(CLK26CALI_1);
+	output = ((tmp  & 0xFFFF) * 26000) / (DEFAULT_CYCLE_COUNT + 1);
 
-	output = (temp * 26000) / 512;
-
-	clk_writel(CLK26CALI_0, 0x0000);
 	clk_writel(CLK_DBG_CFG, clk_dbg_cfg);
 	clk_writel(CLK_MISC_CFG_0, clk_misc_cfg_0);
+	clk_writel(CLK_MISC_CFG_1, clk_misc_cfg_1);
+	clk_writel(CLK26CALI_0, clk26cali_0);
+	clk_writel(CLK26CALI_1, clk26cali_1);
+	clk_writel(BUS_PLL_DIVIDER_CFG, bus_pll_divider_cfg);
 
 	if (i > 10)
 		return 0;

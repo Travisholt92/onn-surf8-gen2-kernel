@@ -258,9 +258,9 @@ static struct usb_interface_descriptor mtp_interface_desc = {
 	.bDescriptorType        = USB_DT_INTERFACE,
 	.bInterfaceNumber       = 0,
 	.bNumEndpoints          = 3,
-	.bInterfaceClass        = USB_CLASS_STILL_IMAGE,
-	.bInterfaceSubClass     = 1,
-	.bInterfaceProtocol     = 1,
+	.bInterfaceClass        = USB_CLASS_VENDOR_SPEC,
+	.bInterfaceSubClass     = USB_SUBCLASS_VENDOR_SPEC,
+	.bInterfaceProtocol     = 0,
 };
 
 static struct usb_interface_descriptor ptp_interface_desc = {
@@ -765,12 +765,9 @@ int mtp_get_mtp_server(void)
 void mtp_dbg_dump(void)
 {
 	static char string[MTP_QUEUE_DBG_STR_SZ];
-	int ret;
 
-	ret = sprintf(string, "NOT MtpServer, task info<%d,%s>\n", current->pid,
+	sprintf(string, "NOT MtpServer, task info<%d,%s>\n", current->pid,
 			 current->comm);
-	if (ret < 0)
-		MTP_QUEUE_DBG("%s-%d, sprintf fail\n", __func__, __LINE__);
 	MTP_QUEUE_DBG("%s\n", string);
 
 #ifdef CONFIG_MEDIATEK_SOLUTION
@@ -819,21 +816,11 @@ static ssize_t mtp_read(struct file *fp, char __user *buf,
 		goto done;
 	}
 
-	spin_lock_irq(&dev->lock);
-
 	/* update cdev after online */
 	cdev = dev->cdev;
 
-	if (dev->state == STATE_OFFLINE) {
-		spin_unlock_irq(&dev->lock);
-		return -ENODEV;
-	}
+	spin_lock_irq(&dev->lock);
 	if (dev->ep_out->desc) {
-		if (!cdev) {
-			spin_unlock_irq(&dev->lock);
-			return -ENODEV;
-		}
-
 		len = usb_ep_align_maybe(cdev->gadget, dev->ep_out, count);
 		if (len > MTP_BULK_BUFFER_SIZE) {
 			spin_unlock_irq(&dev->lock);
@@ -1810,17 +1797,13 @@ static void do_monitor_work(struct work_struct *work)
 	char string_container[128];
 
 	r = sprintf(string_container, "IN <");
-	if (r >= 0 && r < ARRAY_SIZE(string_container))
-		for (i = 0; i < MTP_MAX_MONITOR_TYPE; i++)
-			r += sprintf(string_container + r, "%d ",
-				monitor_in_cnt[i]);
+	for (i = 0; i < MTP_MAX_MONITOR_TYPE; i++)
+		r += sprintf(string_container + r, "%d ", monitor_in_cnt[i]);
 	MTP_DBG("%s>\n", string_container);
 
 	r = sprintf(string_container, "OUT <");
-	if (r >= 0 && r < ARRAY_SIZE(string_container))
-		for (i = 0; i < MTP_MAX_MONITOR_TYPE; i++)
-			r += sprintf(string_container + r, "%d ",
-				monitor_out_cnt[i]);
+	for (i = 0; i < MTP_MAX_MONITOR_TYPE; i++)
+		r += sprintf(string_container + r, "%d ", monitor_out_cnt[i]);
 	MTP_DBG("%s>\n", string_container);
 
 	if (likely(!monitor_time))
@@ -1828,10 +1811,8 @@ static void do_monitor_work(struct work_struct *work)
 
 	/* TIME PROFILING */
 	r = sprintf(string_container, "TIME <");
-	if (r >= 0 && r < ARRAY_SIZE(string_container))
-		for (i = 0; i < MTP_MAX_MONITOR_TYPE; i++)
-			r += sprintf(string_container + r, "%lld ",
-				ktime_ns[i]);
+	for (i = 0; i < MTP_MAX_MONITOR_TYPE; i++)
+		r += sprintf(string_container + r, "%lld ", ktime_ns[i]);
 	MTP_DBG("%s>\n", string_container);
 
 monitor_work_exit:
@@ -2031,11 +2012,6 @@ mtp_function_unbind(struct usb_configuration *c, struct usb_function *f)
 	struct usb_request *req;
 	int i;
 
-	if (dev->wq) {
-		flush_workqueue(dev->wq);
-		pr_debug("[USB]: %s flush workqueue\n", __func__);
-	}
-
 	mtp_string_defs[INTERFACE_STRING_INDEX].id = 0;
 	while ((req = mtp_req_get(dev, &dev->tx_idle)))
 		mtp_request_free(req, dev->ep_in);
@@ -2043,11 +2019,7 @@ mtp_function_unbind(struct usb_configuration *c, struct usb_function *f)
 		mtp_request_free(dev->rx_req[i], dev->ep_out);
 	while ((req = mtp_req_get(dev, &dev->intr_idle)))
 		mtp_request_free(req, dev->ep_intr);
-
-	spin_lock_irq(&dev->lock);
 	dev->state = STATE_OFFLINE;
-	dev->cdev = NULL;
-	spin_unlock_irq(&dev->lock);
 	kfree(f->os_desc_table);
 	f->os_desc_n = 0;
 }

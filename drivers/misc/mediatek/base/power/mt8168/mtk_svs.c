@@ -343,11 +343,11 @@ struct svs_bank {
 	bool init02_support;
 	bool mon_mode_support;
 	s32 volt_offset;
-	u32 opp_freqs[16];
-	u32 freqs_pct[16];
-	u32 opp_volts[16];
-	u32 init02_volts[16];
-	u32 volts[16];
+	u32 *opp_freqs;
+	u32 *freqs_pct;
+	u32 *opp_volts;
+	u32 *init02_volts;
+	u32 *volts;
 	u32 reg_data[3][reg_num];
 	u32 freq_base;
 	u32 vboot;
@@ -434,14 +434,14 @@ static void release_mtk_svs_lock(unsigned long flags)
 
 static u32 percent(u32 numerator, u32 denominator)
 {
-	u32 pct;
+	u32 percent;
 
 	/* If not divide 1000, "numerator * 100" would be data overflow. */
 	numerator /= 1000;
 	denominator /= 1000;
-	pct = ((numerator * 100) + denominator - 1) / denominator;
+	percent = ((numerator * 100) + denominator - 1) / denominator;
 
-	return pct;
+	return percent;
 }
 
 static u32 svs_readl(struct mtk_svs *svs, enum reg_index i)
@@ -728,14 +728,6 @@ static inline void svs_init01_isr_handler(struct mtk_svs *svs)
 		svsb->dc_voffset_in = 0;
 
 	svsb->age_voffset_in = svs_readl(svs, AGEVALUES) & 0xffff;
-
-	/*
-	 * always dump the Vproc DC offset here,
-	 * that is the gap data we want to track & statistic
-	 */
-	pr_notice("[SVS] INIT2VALS %d, %d, VDESIGN30 %d\n",
-		  svsb->dc_voffset_in & 0xffff, svsb->age_voffset_in,
-		  svs_readl(svs, VDESIGN30) & 0xff);
 
 	svs_writel(svs, 0x0, SVSEN);
 	svs_writel(svs, 0x1, INTSTS);
@@ -1153,9 +1145,9 @@ static int svs_is_support(struct mtk_svs *svs)
 
 	/* get svs efuse by nvmem */
 	cell = nvmem_cell_get(svs->dev, "svs-calibration-data");
-	if (IS_ERR_OR_NULL(cell)) {
+	if (IS_ERR(cell)) {
 		pr_err("no \"svs-calibration-data\" from dts? disable svs\n");
-		return -EPERM;
+		return PTR_ERR(cell);
 	}
 
 	svs->efuse = (u32 *)nvmem_cell_read(cell, &len);
@@ -1171,7 +1163,7 @@ static int svs_is_support(struct mtk_svs *svs)
 
 	/* get thermal efuse by nvmem */
 	cell = nvmem_cell_get(svs->dev, "calibration-data");
-	if (IS_ERR_OR_NULL(cell)) {
+	if (IS_ERR(cell)) {
 		pr_err("no \"calibration-data\" from dts? disable mon mode\n");
 		svs->thermal_efuse = NULL;
 		for (idx = 0; idx < svsp->bank_num; idx++) {
@@ -1198,6 +1190,7 @@ static int svs_resource_setup(struct mtk_svs *svs)
 	struct device_node *np = NULL;
 	struct dev_pm_opp *opp;
 	unsigned long freq;
+	size_t opp_size;
 	int count, ret;
 	u32 idx, i;
 
@@ -1272,6 +1265,27 @@ static int svs_resource_setup(struct mtk_svs *svs)
 			       svsb->name, svsb->opp_count, count);
 			return count;
 		}
+
+		opp_size = 4 * svsb->opp_count;
+		svsb->opp_volts = kmalloc(opp_size, GFP_KERNEL);
+		if (!svsb->opp_volts)
+			return -ENOMEM;
+
+		svsb->init02_volts = kmalloc(opp_size, GFP_KERNEL);
+		if (!svsb->init02_volts)
+			return -ENOMEM;
+
+		svsb->volts = kmalloc(opp_size, GFP_KERNEL);
+		if (!svsb->volts)
+			return -ENOMEM;
+
+		svsb->opp_freqs = kmalloc(opp_size, GFP_KERNEL);
+		if (!svsb->opp_freqs)
+			return -ENOMEM;
+
+		svsb->freqs_pct = kmalloc(opp_size, GFP_KERNEL);
+		if (!svsb->freqs_pct)
+			return -ENOMEM;
 
 		for (i = 0, freq = (u32)-1; i < svsb->opp_count; i++, freq--) {
 			opp = dev_pm_opp_find_freq_floor(svsb->dev, &freq);
@@ -1375,16 +1389,27 @@ static ssize_t svs_debug_proc_write(struct file *file,
 {
 	struct svs_bank *svsb = (struct svs_bank *)PDE_DATA(file_inode(file));
 	struct mtk_svs *svs = dev_get_drvdata(svsb->dev);
+	char *buf = (char *)__get_free_page(GFP_USER);
 	unsigned long flags;
 	int enabled, ret;
-	char *buf = NULL;
 
-	if (count >= PAGE_SIZE)
+	if (svsb->phase == SVS_PHASE_ERROR)
+		return count;
+
+	if (!buf)
+		return -ENOMEM;
+
+	if (count >= PAGE_SIZE) {
+		free_page((unsigned long)buf);
 		return -EINVAL;
+	}
 
-	buf = (char *)memdup_user_nul(buffer, count);
-	if (IS_ERR(buf))
-		return PTR_ERR(buf);
+	if (copy_from_user(buf, buffer, count)) {
+		free_page((unsigned long)buf);
+		return -EFAULT;
+	}
+
+	buf[count] = '\0';
 
 	ret = kstrtoint(buf, 10, &enabled);
 	if (ret)
@@ -1402,11 +1427,10 @@ static ssize_t svs_debug_proc_write(struct file *file,
 		svs_writel(svs, 0x0, SVSEN);
 		svs_writel(svs, 0x00ffffff, INTSTS);
 		release_mtk_svs_lock(flags);
-		svsb->phase = SVS_PHASE_ERROR;
-		svs_set_volts(svsb, true);
 	}
 
-	kfree(buf);
+	svsb->phase = SVS_PHASE_ERROR;
+	svs_set_volts(svsb, true);
 
 	return count;
 }
@@ -1510,15 +1534,23 @@ static ssize_t svs_volt_offset_proc_write(struct file *file,
 					  size_t count, loff_t *pos)
 {
 	struct svs_bank *svsb = (struct svs_bank *)PDE_DATA(file_inode(file));
-	char *buf = NULL;
+	char *buf = (char *)__get_free_page(GFP_USER);
 	int ret, volt_offset;
 
-	if (count >= PAGE_SIZE)
-		return -EINVAL;
+	if (!buf)
+		return -ENOMEM;
 
-	buf = (char *)memdup_user_nul(buffer, count);
-	if (IS_ERR(buf))
-		return PTR_ERR(buf);
+	if (count >= PAGE_SIZE) {
+		free_page((unsigned long)buf);
+		return -EINVAL;
+	}
+
+	if (copy_from_user(buf, buffer, count)) {
+		free_page((unsigned long)buf);
+		return -EFAULT;
+	}
+
+	buf[count] = '\0';
 
 	if (!kstrtoint(buf, 10, &volt_offset)) {
 		svsb->volt_offset = volt_offset;
@@ -1526,8 +1558,6 @@ static ssize_t svs_volt_offset_proc_write(struct file *file,
 		if (ret)
 			return ret;
 	}
-
-	kfree(buf);
 
 	return count;
 }
@@ -1563,7 +1593,7 @@ static int svs_create_svs_procfs(struct mtk_svs *svs)
 	}
 
 	for (i = 0; i < ARRAY_SIZE(svs_entries); i++) {
-		if (!proc_create_data(svs_entries[i].name, 0660,
+		if (!proc_create_data(svs_entries[i].name, 0664,
 				      svs_dir, svs_entries[i].fops, svs)) {
 			pr_err("create /proc/svs/%s failed\n",
 			       svs_entries[i].name);
@@ -1584,7 +1614,7 @@ static int svs_create_svs_procfs(struct mtk_svs *svs)
 		}
 
 		for (i = 0; i < ARRAY_SIZE(bank_entries); i++) {
-			if (!proc_create_data(bank_entries[i].name, 0660,
+			if (!proc_create_data(bank_entries[i].name, 0664,
 					      bank_dir, bank_entries[i].fops,
 					      svsb)) {
 				pr_err("create /proc/svs/%s/%s failed\n",
@@ -1767,7 +1797,7 @@ static int __init svs_init(void)
 	return 0;
 }
 
-late_initcall(svs_init);
+late_initcall_sync(svs_init);
 
 MODULE_DESCRIPTION("MediaTek SVS Driver v1.0");
 MODULE_LICENSE("GPL");

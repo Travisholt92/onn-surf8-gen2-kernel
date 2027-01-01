@@ -37,6 +37,10 @@
 #include <linux/suspend.h>
 #include "extd_platform.h"
 
+/* #include <linux/switch.h> */
+#include <linux/extcon.h>
+#include <../../../extcon/extcon.h>
+
 
 #define EXTD_DEVNAME "hdmitx"
 #define EXTD_DEV_ID(id) (((id)>>16)&0x0ff)
@@ -49,6 +53,11 @@ static struct class *extd_class;
 
 static const struct EXTD_DRIVER *extd_driver[DEV_MAX_NUM];
 static const struct EXTD_DRIVER *extd_factory_driver[DEV_MAX_NUM - 1];
+
+struct extcon_dev *hdmi_extcon;
+static const unsigned int hdmi_cable[] = {
+	EXTCON_DISP_HDMI,
+	EXTCON_NONE,};
 
 static void external_display_enable(unsigned long param)
 {
@@ -393,6 +402,27 @@ static int mtk_extd_mgr_probe(struct platform_device *pdev)
 		if (extd_driver[i] != 0 && extd_driver[i]->post_init != 0)
 			extd_driver[i]->post_init();
 	}
+
+/*HDMI add 'extcon' for audio Framework,
+ * Since Android Q, Audio Framework detect HDMI event through 'extcon'
+ * rather than 'switch'
+ */
+	hdmi_extcon = devm_extcon_dev_allocate(&pdev->dev, hdmi_cable);
+	if (IS_ERR(hdmi_extcon)) {
+		pr_debug("Couldn't allocate HDMI extcon device\n");
+		return PTR_ERR(hdmi_extcon);
+	}
+
+	hdmi_extcon->dev.init_name = "HDMI_audio_extcon";
+
+	ret = devm_extcon_dev_register(&pdev->dev, hdmi_extcon);
+	if (ret) {
+		pr_debug("failed to register HDMI extcon: %d\n", ret);
+		return ret;
+	}
+
+	/*device_rename(&(hdmi_extcon->dev), "hdmi_audio_extcon");*/
+	/*device_rename API is not recommended*/
 
 	EXTDINFO("[%s] out\n", __func__);
 	return 0;

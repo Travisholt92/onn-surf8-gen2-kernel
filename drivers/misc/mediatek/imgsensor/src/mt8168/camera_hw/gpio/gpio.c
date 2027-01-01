@@ -77,23 +77,20 @@ static enum IMGSENSOR_RETURN gpio_release(void *pinstance)
 
 	pgpio->ppinctrl = devm_pinctrl_get(&pplatform_dev->dev);
 	if (IS_ERR(pgpio->ppinctrl)) {
-		cam_pr_err("%s : Cannot find camera pinctrl!", __func__);
+		cam_pr_debug("%s : Cannot find camera pinctrl!", __func__);
 		ret = IMGSENSOR_RETURN_ERROR;
 	}
 
 	for (i = GPIO_CTRL_STATE_CAM0_PDN_L;
 		i < GPIO_CTRL_STATE_MAX_NUM;
 		i += 2) {
-		if (i == GPIO_CTRL_STATE_CAM0_PDN_L ||
-		    i == GPIO_CTRL_STATE_CAM1_PDN_L)
-			continue;
 		mutex_lock(&pinctrl_mutex);
 		if (gpio_pinctrl_list[i].ppinctrl_lookup_names != NULL &&
 			pgpio->ppinctrl_state[i] != NULL &&
 			  !IS_ERR(pgpio->ppinctrl_state[i]) &&
 				pinctrl_select_state(pgpio->ppinctrl,
 						pgpio->ppinctrl_state[i])) {
-			cam_pr_err(
+			cam_pr_debug(
 			    "%s : pinctrl err, PinIdx %d name %s\n",
 			    __func__,
 			    i,
@@ -114,7 +111,7 @@ static enum IMGSENSOR_RETURN gpio_init(void *pinstance)
 
 	pgpio->ppinctrl = devm_pinctrl_get(&pplatform_dev->dev);
 	if (IS_ERR(pgpio->ppinctrl)) {
-		cam_pr_err("%s : Cannot find camera pinctrl!", __func__);
+		cam_pr_debug("%s : Cannot find camera pinctrl!", __func__);
 		ret = IMGSENSOR_RETURN_ERROR;
 	}
 
@@ -127,7 +124,7 @@ static enum IMGSENSOR_RETURN gpio_init(void *pinstance)
 
 			if (pgpio->ppinctrl_state[i] == NULL ||
 			    IS_ERR(pgpio->ppinctrl_state[i])) {
-				cam_pr_err(
+				cam_pr_debug(
 				    "%s : pinctrl err, %s\n",
 				    __func__,
 				    pgpio_pinctrl->ppinctrl_lookup_names);
@@ -195,7 +192,7 @@ static enum IMGSENSOR_RETURN gpio_set(
 	if (ppinctrl_state != NULL && !IS_ERR(ppinctrl_state))
 		pinctrl_select_state(pgpio->ppinctrl, ppinctrl_state);
 	else
-		cam_pr_err("%s : pinctrl err, PinIdx %d, Val %d\n",
+		cam_pr_debug("%s : pinctrl err, PinIdx %d, Val %d\n",
 			__func__,
 			pin,
 			pin_state);

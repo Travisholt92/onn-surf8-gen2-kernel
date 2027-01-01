@@ -151,7 +151,7 @@ int get_vpu_platform_floor_opp(void)
 }
 EXPORT_SYMBOL(get_vpu_platform_floor_opp);
 
-int get_vpu_ceiling_opp(unsigned int core)
+int get_vpu_ceiling_opp(int core)
 {
 	struct vpu_core *vpu_core = NULL;
 
@@ -588,8 +588,7 @@ int vpu_enable_regulator_and_clock(struct vpu_core *vpu_core)
 {
 	struct vpu_device *vpu_device = vpu_core->vpu_device;
 	int core = vpu_core->core;
-	struct timespec start = {0};
-	struct timespec end = {0};
+	struct timespec start, end;
 	uint64_t pm_on_latency = 0;
 
 #ifdef MTK_VPU_FPGA_PORTING
@@ -736,8 +735,7 @@ int vpu_disable_regulator_and_clock(struct vpu_core *vpu_core)
 	struct vpu_device *vpu_device = vpu_core->vpu_device;
 	int ret = 0;
 	int core = vpu_core->core;
-	struct timespec start = {0};
-	struct timespec end = {0};
+	struct timespec start, end;
 	uint64_t pm_off_latency = 0;
 
 #ifdef MTK_VPU_FPGA_PORTING

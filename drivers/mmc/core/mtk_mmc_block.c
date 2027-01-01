@@ -154,8 +154,6 @@ void mt_bio_queue_alloc(struct task_struct *thread, struct request_queue *q)
 	int i;
 	pid_t pid;
 	struct mt_bio_context *ctx = BTAG_CTX(mtk_btag_mmc);
-	if (!ctx)
-		return;
 
 	pid = task_pid_nr(thread);
 
@@ -174,8 +172,6 @@ void mt_bio_queue_free(struct task_struct *thread)
 	int i;
 	pid_t pid;
 	struct mt_bio_context *ctx = BTAG_CTX(mtk_btag_mmc);
-	if (!ctx)
-		return;
 
 	pid = task_pid_nr(thread);
 
@@ -275,12 +271,9 @@ static void mt_bio_context_eval(struct mt_bio_context *ctx)
 		ctx->workload.percent = 1;
 	} else {
 		period = ctx->workload.period;
-		if (period > 0) {
-			ctx->workload.percent =
-				((__u32)ctx->workload.usage * 100) / (__u32)period;
-		} else {
-			ctx->workload.percent = 0;
-		}
+		do_div(period, 100);
+		ctx->workload.percent =
+			(__u32)ctx->workload.usage / (__u32)period;
 	}
 
 	mtk_btag_throughput_eval(&ctx->throughput);
