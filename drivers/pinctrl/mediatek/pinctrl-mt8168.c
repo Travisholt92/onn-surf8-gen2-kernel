@@ -1420,7 +1420,7 @@ static void mtk_rsel_r1r0_set_samereg(struct mtk_pinctrl *pctl,
 	unsigned int i;
 	unsigned int reg_addr;
 	unsigned int bit_r0, bit_r1;
-	unsigned int reg_value;
+	unsigned int reg_value = 0;
 	const struct mtk_pin_info *rsel_pin;
 	bool find = false;
 

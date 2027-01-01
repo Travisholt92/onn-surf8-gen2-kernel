@@ -478,11 +478,10 @@ static int _hdmi_config_rdma_kthread(void *data)
 		ret = wait_event_interruptible(hdmi_config_rdma_wq,
 					 atomic_read(&hdmi_config_rdma_event));
 		if (ret < 0) {
-			EXTDINFO("%s wait hdmi rdma event ret=%d\n",
+			EXTDMSG("%s wait hdmi rdma event ret=%d\n",
 				 __func__, ret);
 		} else {
 			atomic_set(&hdmi_config_rdma_event, 0);
-
 			/* hdmi config rdma indepenent, instead of config wdma
 			 * and rdma in the same cmdq task
 			 */

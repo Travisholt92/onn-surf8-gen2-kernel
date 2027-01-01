@@ -29,31 +29,17 @@ extern int mtk_dbgtop_dfd_timeout(int value_abnormal, int value_normal);
 
 static struct dfd_drv *drv;
 
+/* rebuilt from the stock code: no watchdog settings here */
 /* return -1 for error indication */
 int dfd_setup(int version)
 {
 	int ret;
 	int dfd_doe;
-	struct wd_api *wd_api = NULL;
 
 	if (drv && (drv->enabled == 1) && (drv->base_addr > 0)) {
 		/* check support or not first */
 		if (check_dfd_support() == 0)
 			return -1;
-
-		/* get watchdog api */
-		ret = get_wd_api(&wd_api);
-		if (ret < 0)
-			return ret;
-
-#ifdef CONFIG_MTK_DBGTOP
-		mtk_dbgtop_dfd_timeout(drv->rg_dfd_timeout, 0);
-#else
-		wd_api->wd_dfd_count_en(1);
-		wd_api->wd_dfd_thermal1_dis(1);
-		wd_api->wd_dfd_thermal2_dis(0);
-		wd_api->wd_dfd_timeout(drv->rg_dfd_timeout);
-#endif
 
 		if (drv->mem_reserve && drv->cachedump_en) {
 			dfd_doe = DFD_CACHE_DUMP_ENABLE;
@@ -87,22 +73,32 @@ int dfd_setup(int version)
 		return -1;
 }
 
-static int __init fdt_get_chosen(unsigned long node, const char *uname,
+/* rebuilt from the stock code */
+static int __init fdt_get_chosen_dfd(unsigned long node, const char *uname,
 		int depth, void *data)
 {
+	struct dfd_drv *dfd = (struct dfd_drv *)data;
+	const void *prop;
+
 	if (depth != 1 || (strcmp(uname, "chosen") != 0
 				&& strcmp(uname, "chosen@0") != 0))
 		return 0;
 
-	*(unsigned long *)data = node;
+	prop = of_get_flat_dt_prop(node, "dfd,base_addr_msb", NULL);
+	dfd->base_addr_msb = (prop) ? of_read_number(prop, 1) : 0;
+
+	prop = of_get_flat_dt_prop(node, "dfd,cache_dump_support", NULL);
+	dfd->mem_reserve = (prop) ? of_read_number(prop, 1) : 0;
+
+	prop = of_get_flat_dt_prop(node, "dfd,base_addr", NULL);
+	dfd->base_addr = (prop) ? (u64) of_read_number(prop, 2) : 0;
+
 	return 1;
 }
 
 static int __init dfd_init(void)
 {
 	struct device_node *dev_node, *infra_node;
-	unsigned long node;
-	const void *prop;
 	unsigned int val;
 
 	drv = kzalloc(sizeof(struct dfd_drv), GFP_KERNEL);
@@ -129,7 +125,7 @@ static int __init dfd_init(void)
 		else
 			drv->rg_dfd_timeout = val;
 	} else
-		return -ENODEV;
+		goto out;
 
 	/* for cachedump enable */
 	dev_node = of_find_compatible_node(NULL, NULL,
@@ -150,48 +146,28 @@ static int __init dfd_init(void)
 		}
 	}
 
-	if (drv->enabled == 0)
-		return 0;
+	of_scan_flat_dt(fdt_get_chosen_dfd, drv);
 
-	of_scan_flat_dt(fdt_get_chosen, &node);
-	if (node) {
-		prop = of_get_flat_dt_prop(node, "dfd,base_addr_msb", NULL);
-		drv->base_addr_msb = (prop) ? of_read_number(prop, 1) : 0;
-	} else {
-		drv->base_addr_msb = 0;
-	}
+	if (drv->enabled && drv->base_addr && drv->base_addr_msb) {
+		infra_node = of_find_compatible_node(NULL, NULL,
+				"mediatek,infracfg_ao");
+		if (infra_node) {
+			void __iomem *infra = of_iomap(infra_node, 0);
 
-	of_scan_flat_dt(fdt_get_chosen, &node);
-	if (node) {
-		prop = of_get_flat_dt_prop(node,
-			"dfd,cache_dump_support", NULL);
-		drv->mem_reserve = (prop) ? of_read_number(prop, 1) : 0;
-	} else {
-		drv->mem_reserve = 0;
-	}
-
-	infra_node = of_find_compatible_node(NULL, NULL,
-			"mediatek,infracfg_ao");
-	if (infra_node) {
-		void __iomem *infra = of_iomap(infra_node, 0);
-
-		if (infra && drv->base_addr_msb) {
-			infra += dfd_infra_base();
-			writel(readl(infra)
-				| (drv->base_addr_msb >> dfd_ap_addr_offset()),
-				infra);
+			if (infra && drv->base_addr_msb) {
+				infra += dfd_infra_base();
+				writel(readl(infra) | (drv->base_addr_msb
+					>> dfd_ap_addr_offset()), infra);
+			}
+			dfd_setup(DFD_BASIC_DUMP);
+			return 0;
 		}
 	}
 
-	/* get base address if enabled */
-	of_scan_flat_dt(fdt_get_chosen, &node);
-	if (node) {
-		prop = of_get_flat_dt_prop(node, "dfd,base_addr", NULL);
-		drv->base_addr = (prop) ? (u64) of_read_number(prop, 2) : 0;
-	} else
-		return -ENODEV;
-
-	return 0;
+out:
+	kfree(drv);
+	drv = NULL;
+	return -ENODEV;
 }
 
 core_initcall(dfd_init);

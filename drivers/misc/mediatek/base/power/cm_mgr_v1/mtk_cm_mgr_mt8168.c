@@ -42,7 +42,9 @@
 #include <mt-plat/mtk_io.h>
 #include <mt-plat/aee.h>
 #include <trace/events/mtk_events.h>
+#ifdef MET_SUPPORT
 #include <mt-plat/met_drv.h>
+#endif /* MET_SUPPORT */
 
 #include <mtk_cm_mgr.h>
 #include <mtk_cm_mgr_platform_data.h>
@@ -56,6 +58,16 @@
 #if defined(CONFIG_MTK_TINYSYS_SSPM_SUPPORT) && defined(USE_CM_MGR_AT_SSPM)
 #include <sspm_ipi.h>
 #endif /* CONFIG_MTK_TINYSYS_SSPM_SUPPORT */
+
+
+#if defined(CONFIG_MACH_MT6771)
+#include <mtk_spm_vcore_dvfs.h>
+#endif /* defined(CONFIG_MACH_MT6771) */
+
+#ifdef USE_CPU_TO_DRAM_MAP
+__attribute__((weak))
+void cm_mgr_update_dram_by_cpu_opp(int cpu_opp) {};
+#endif /* USE_CPU_TO_DRAM_MAP */
 
 int cm_debug_log;
 int cm_max_opp = CM_MGR_EMI_OPP;
@@ -87,8 +99,10 @@ spinlock_t cm_mgr_lock;
 static unsigned long long test_diff;
 static unsigned long long cnt;
 static unsigned int test_max;
+#if defined(CONFIG_MTK_CPU_FREQ) || defined(CONFIG_CPU_FREQ)
 static unsigned int prev_freq_idx[CM_MGR_CPU_CLUSTER];
 static unsigned int prev_freq[CM_MGR_CPU_CLUSTER];
+#endif
 #ifdef CM_EMI_API
 static unsigned int total_emi_count;
 static unsigned int total_emi_avg_bw;
@@ -546,6 +560,12 @@ void check_cm_mgr_status_internal(void)
 #endif /* PER_CPU_STALL_RATIO */
 		int i;
 
+		vcore_dram_opp_cur = cm_mgr_get_dram_opp();
+		if (vcore_dram_opp_cur > CM_MGR_EMI_OPP) {
+			spin_unlock_irqrestore(&cm_mgr_lock, flags);
+			return;
+		}
+
 		if (--cm_mgr_loop > 0)
 			goto cm_mgr_opp_end;
 		cm_mgr_loop = cm_mgr_loop_count;
@@ -957,6 +977,7 @@ static int dbg_cm_mgr_proc_show(struct seq_file *m, void *v)
 	seq_printf(m, "cm_mgr_dram_level %d\n", cm_mgr_dram_level);
 	seq_printf(m, "cm_mgr_loading_level %d\n", cm_mgr_loading_level);
 	seq_printf(m, "cm_mgr_loading_enable %d\n", cm_mgr_loading_enable);
+	seq_printf(m, "cm_mgr_emi_demand_check %d\n", cm_mgr_emi_demand_check);
 	seq_printf(m, "cm_mgr_debug %d\n", cm_debug_log);
 
 	seq_puts(m, "cpu_power_ratio_up");
@@ -1313,6 +1334,8 @@ static ssize_t dbg_cm_mgr_proc_write(struct file *file,
 #if defined(CONFIG_MTK_TINYSYS_SSPM_SUPPORT) && defined(USE_CM_MGR_AT_SSPM)
 		cm_mgr_to_sspm_command(IPI_CM_MGR_LOADING_ENABLE, val_1);
 #endif /* CONFIG_MTK_TINYSYS_SSPM_SUPPORT */
+	} else if (!strcmp(cmd, "cm_mgr_emi_demand_check")) {
+		cm_mgr_emi_demand_check = val_1;
 	} else if (!strcmp(cmd, "cpu_power_ratio_up")) {
 		if (ret == 3 && val_1 < CM_MGR_EMI_OPP)
 			cpu_power_ratio_up[val_1] = val_2;

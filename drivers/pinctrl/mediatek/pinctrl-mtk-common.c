@@ -33,6 +33,7 @@
 #include <linux/delay.h>
 #include <linux/interrupt.h>
 #include <linux/pm.h>
+#include <linux/pm_wakeup.h>
 #include <dt-bindings/pinctrl/mt65xx.h>
 
 #include "../core.h"
@@ -1460,10 +1461,16 @@ static void mtk_eint_ack(struct irq_data *d)
 
 	writel(mask, reg);
 }
+/* rebuilt from the stock code: stay awake after a wake up interrupt */
+static struct wakeup_source *eint_irq_lock;
+
 static void mtk_eint_mask_ack(struct irq_data *d)
 {
 	mtk_eint_mask(d);
 	mtk_eint_ack(d);
+
+	if (irqd_is_wakeup_set(d))
+		__pm_wakeup_event(eint_irq_lock, jiffies_to_msecs(1 * HZ));
 }
 
 static struct irq_chip mtk_pinctrl_irq_chip = {
@@ -2023,6 +2030,8 @@ int mtk_pctrl_init(struct platform_device *pdev,
 	irq_set_chained_handler_and_data(irq, mtk_eint_irq_handler, pctl);
 	if (mtk_eint_create_attr(&pdev->dev))
 		pr_warn("mtk_eint create attribute error\n");
+
+	eint_irq_lock = wakeup_source_register(&pdev->dev, "eint_irq_lock");
 
 	pctl_alt = pctl;
 	pr_info("mtk pctrl init OK\n");
