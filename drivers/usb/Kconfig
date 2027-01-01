@@ -93,6 +93,10 @@ config USB_PCI
 
 if USB
 
+source "drivers/usb/fusb301a/Kconfig"
+
+source "drivers/usb/wusb3801x/Kconfig"
+
 source "drivers/usb/core/Kconfig"
 
 source "drivers/usb/mon/Kconfig"

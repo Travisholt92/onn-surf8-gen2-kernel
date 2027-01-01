@@ -1,0 +1,1 @@
+obj-$(CONFIG_USB_WUSB3801X)	+= wusb3801x.o

@@ -43,6 +43,17 @@ config MTK_SCPSYS_MT8167
 	  The System Control Processor System (SCPSYS) has several power
 	  management related tasks in the system.
 
+config MTK_SCPSYS_MT8168
+	bool "SCPSYS Support MediaTek MT8168"
+	depends on ARCH_MEDIATEK || COMPILE_TEST
+	select MTK_SCPSYS
+	default y if MACH_MT8168 && !FPGA_EARLY_PORTING
+	help
+	  Say yes here to add support for the MediaTek SCPSYS power domain
+	  driver.
+	  The System Control Processor System (SCPSYS) has several power
+	  management related tasks in the system.
+
 config MTK_IPI
 	tristate "MediaTek IPI Support"
 	depends on RPMSG_MTK

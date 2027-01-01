@@ -25,9 +25,3 @@ config MTK_FINGERPRINT_SELECT
 
 
 endmenu
-config MTK_SIMSWAP_AW6302
-        tristate "aw6302_driver"
-        default y
-        help
-           aw6302_driver
-source "drivers/input/fingerprint/aw6302_driver/Kconfig"

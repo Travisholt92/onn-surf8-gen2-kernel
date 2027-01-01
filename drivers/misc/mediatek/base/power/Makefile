@@ -39,3 +39,4 @@ obj-$(CONFIG_MACH_MT6771) += mcdi/
 obj-$(CONFIG_MACH_MT6771) += cpuhotplug/
 obj-$(CONFIG_MACH_MT6771) += ppm_v3/
 obj-$(CONFIG_MACH_MT8168) += dcm_v1/
+obj-$(CONFIG_MACH_MT8168) += dvfsrc/

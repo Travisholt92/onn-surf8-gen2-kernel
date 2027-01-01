@@ -1,0 +1,6 @@
+config USB_WUSB3801X
+	bool "WUSB3801X USB Type-C controller"
+	depends on I2C && DUAL_ROLE_USB_INTF
+	help
+	  Say Y here to enable support for the WUSB3801X USB Type-C
+	  configuration channel controller on I2C.

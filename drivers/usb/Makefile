@@ -62,6 +62,9 @@ obj-$(CONFIG_USB_GADGET)	+= gadget/
 
 obj-$(CONFIG_USB_COMMON)	+= common/
 
+obj-$(CONFIG_USB_FUSB301A)	+= fusb301a/
+obj-$(CONFIG_USB_WUSB3801X)	+= wusb3801x/
+
 obj-$(CONFIG_USBIP_CORE)	+= usbip/
 
 obj-$(CONFIG_TYPEC)		+= typec/
