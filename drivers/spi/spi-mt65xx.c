@@ -1121,6 +1121,7 @@ static const struct dev_pm_ops mtk_spi_pm = {
 static struct platform_driver mtk_spi_driver = {
 	.driver = {
 		.name = "mtk-spi",
+		.pm	= &mtk_spi_pm,
 		.of_match_table = mtk_spi_of_match,
 	},
 	.probe = mtk_spi_probe,
