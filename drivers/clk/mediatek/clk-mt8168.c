@@ -925,7 +925,7 @@ static const struct mtk_gate peri_clks[] = {
 		.tuner_en_bit = _tuner_en_bit,				\
 		.pcw_reg = _pcw_reg,					\
 		.pcw_shift = _pcw_shift,				\
-		.pcw_chg_reg = _pcw_chg_reg,				\
+		.pcwchgreg = _pcw_chg_reg,				\
 		.div_table = _div_table,				\
 	}
 
@@ -965,7 +965,8 @@ static const struct mtk_pll_div_table dsppll_div_table[] = {
 };
 
 static const struct mtk_pll_data plls[] = {
-	PLL_B(CLK_APMIXED_ARMPLL, "armpll", 0x030C, 0x0318, 0x00000001, 0, 22,
+	PLL_B(CLK_APMIXED_ARMPLL, "armpll", 0x030C, 0x0318, 0x00000001,
+	    PLL_AO, 22,
 	    0x0310, 24, 0, 0, 0, 0x0310, 0, armpll_div_table, 0, 0),
 	PLL(CLK_APMIXED_MAINPLL, "mainpll", 0x0228, 0x0234, 0xFF000001,
 	    HAVE_RST_BAR, 22, 0x022C, 24, 0, 0, 0, 0x022C, 0,
