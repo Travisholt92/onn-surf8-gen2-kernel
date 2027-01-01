@@ -24,12 +24,20 @@
 
 int rs_get_vpu_core_num(void)
 {
+#ifdef CONFIG_MTK_VPU_SUPPORT
+	return 1;
+#else
 	return 0;
+#endif
 }
 
 int rs_get_vpu_opp_max(int core)
 {
+#ifdef CONFIG_MTK_VPU_SUPPORT
+	return VPU_OPP_NUM - 1;
+#else
 	return -1;
+#endif
 }
 
 int rs_vpu_support_idletime(void)
@@ -39,16 +47,28 @@ int rs_vpu_support_idletime(void)
 
 int rs_get_vpu_curr_opp(int core)
 {
+#ifdef CONFIG_MTK_VPU_SUPPORT
+	return get_vpu_opp();
+#else
 	return -1;
+#endif
 }
 
 int rs_get_vpu_ceiling_opp(int core)
 {
+#ifdef CONFIG_MTK_VPU_SUPPORT
+	return get_vpu_ceiling_opp(core);
+#else
 	return -1;
+#endif
 }
 
 int rs_vpu_opp_to_freq(int core, int step)
 {
+#ifdef CONFIG_MTK_VPU_SUPPORT
+	return get_vpu_opp_to_freq(step);
+#else
 	return -1;
+#endif
 }
 

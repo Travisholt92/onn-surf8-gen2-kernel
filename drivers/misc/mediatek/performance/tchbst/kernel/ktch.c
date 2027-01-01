@@ -20,6 +20,7 @@
 #include <linux/slab.h>
 #include <linux/kthread.h>
 #include <linux/input.h>
+#include <linux/cpufreq.h>
 
 #include "tchbst.h"
 #include "boost_ctrl.h"
@@ -57,7 +58,17 @@ int ktch_get_target_core(void)
 
 int ktch_get_target_freq(void)
 {
-	return TARGET_FREQ;
+	struct cpufreq_policy *policy;
+	struct cpufreq_cpuinfo cpuinfo;
+
+	policy = cpufreq_cpu_get(0);
+	if (IS_ERR_OR_NULL(policy))
+		return -EINVAL;
+
+	cpuinfo = policy->cpuinfo;
+	cpufreq_cpu_put(policy);
+
+	return cpuinfo.max_freq;
 }
 
 void set_freq(int enable, int core, int freq)
