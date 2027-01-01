@@ -59,6 +59,10 @@ struct Mt8168State {
     char *rules_path, *log_path;
     FILE *log;
     uint32_t wrap_base, pmic[0x8000], pmic_rdata, pmic_fsm;
+    struct { uint32_t dst, src; } pbits[256];       /* PMIC status field <- control field */
+    int npbits;
+    uint32_t ram[16][2];            /* words that the bootloader leaves in RAM */
+    int nram;
 };
 
 static uint32_t *reg(Mt8168State *s, uint32_t addr)
@@ -126,6 +130,14 @@ static void reg_write(Mt8168State *s, uint32_t addr, uint32_t val)
             s->pmic_fsm = 0;
         } else {
             s->pmic_rdata = s->pmic[idx];
+            for (int i = 0; i < s->npbits; i++) {
+                uint32_t d = s->pbits[i].dst, c = s->pbits[i].src;
+
+                if ((d & 0xffff) >> 1 == idx) {
+                    s->pmic_rdata = deposit32(s->pmic_rdata, d >> 16 & 15, d >> 24,
+                        extract32(s->pmic[(c & 0xffff) >> 1], c >> 16 & 15, d >> 24));
+                }
+            }
             s->pmic_fsm = 6;                            /* waits for VLDCLR */
         }
         if (s->log) {
@@ -229,6 +241,16 @@ static void load_rules(Mt8168State *s)
             *reg(s, a) = b;
         } else if (!strcmp(name, "pwrap")) {
             s->wrap_base = a;
+        } else if (!strcmp(name, "pbits")) {      /* pbits width:shift:reg shift:reg */
+            if (s->npbits == ARRAY_SIZE(s->pbits) || !(a >> 24) || (a >> 24) > 16) {
+                error_report("%s:%d: bad pbits rule", s->rules_path, i + 1);
+                exit(1);
+            }
+            s->pbits[s->npbits].dst = a;
+            s->pbits[s->npbits++].src = b;
+        } else if (!strcmp(name, "ram") && s->nram < ARRAY_SIZE(s->ram)) {
+            s->ram[s->nram][0] = a;
+            s->ram[s->nram++][1] = b;
         } else if (!strcmp(name, "pmic")) {
             s->pmic[a >> 1 & 0x7fff] = b;
         } else {
@@ -251,6 +273,11 @@ static void mt8168_reset(void *opaque)
         cpu_reset(CPU(s->cpu[i]));
     }
     cpu_set_pc(CPU(s->cpu[0]), RAM_BASE);
+    for (int i = 0; i < s->nram; i++) {
+        uint32_t le = cpu_to_le32(s->ram[i][1]);
+
+        address_space_write(&address_space_memory, s->ram[i][0], MEMTXATTRS_UNSPECIFIED, &le, 4);
+    }
 }
 
 static DeviceState *create_gic(Mt8168State *s)
