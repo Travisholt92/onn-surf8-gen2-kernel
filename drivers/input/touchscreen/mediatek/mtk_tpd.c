@@ -52,13 +52,14 @@ struct pinctrl_state *eint_as_int, *eint_output0,
 const struct of_device_id touch_of_match[] = {
 	{ .compatible = "mediatek,touch", },
 	{ .compatible = "mediatek,mt8167-touch", },
+	{ .compatible = "mediatek,mt8168-touch", },
 	{},
 };
 
 void tpd_get_dts_info(void)
 {
 	struct device_node *node1 = NULL;
-	int key_dim_local[16] = {0}, i = 0;
+	int key_dim_local[16], i;
 
 	node1 = of_find_matching_node(node1, touch_of_match);
 	if (node1) {
