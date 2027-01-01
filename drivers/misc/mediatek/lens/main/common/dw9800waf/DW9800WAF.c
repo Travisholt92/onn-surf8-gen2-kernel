@@ -130,9 +130,13 @@ static inline int getAFInfo(__user struct stAF_MotorInfo *pstMotorInfo)
 static int initdrv(void)
 {
 	int i4RetValue = 0;
-	char puSendCmdArray[7][2] = {
-	{0x02, 0x01}, {0x02, 0x00}, {0xFE, 0xFE},
-	{0x02, 0x02}, {0x06, 0x40}, {0x07, 0x60}, {0xFE, 0xFE},
+	char puSendCmdArray[5][2] = 
+	{
+	{0x02, 0x01}, 
+	{0x02, 0x00}, 
+	{0x02, 0x02}, 
+	{0x06, 0x40}, 
+	{0x07, 0x60}, 
 	};
 	unsigned char cmd_number;
 
@@ -141,15 +145,19 @@ static int initdrv(void)
 	LOG_INF("InitDrv[2] %p, %p\n", &(puSendCmdArray[2][0]),
 			puSendCmdArray[2]);
 
-	for (cmd_number = 0; cmd_number < 7; cmd_number++) {
-		if (puSendCmdArray[cmd_number][0] != 0xFE) {
+	for (cmd_number = 0; cmd_number < 5; cmd_number++) 
+	{
+		if (puSendCmdArray[cmd_number][0] != 0xFE) 
+		{
 			i4RetValue = i2c_master_send(g_pstAF_I2Cclient,
 					puSendCmdArray[cmd_number], 2);
 
 			if (i4RetValue < 0)
 				return -1;
-		} else {
-			udelay(100);
+		} 
+		else
+		 {
+			udelay(1000);
 		}
 	}
 
@@ -161,6 +169,7 @@ static inline int moveAF(unsigned long a_u4Position)
 {
 	int ret = 0;
 
+	printk("%s:a_u4Position=%d\n", __func__, a_u4Position);
 	if ((a_u4Position > g_u4AF_MACRO) || (a_u4Position < g_u4AF_INF)) {
 		LOG_INF("out of range\n");
 		return -EINVAL;
@@ -227,7 +236,7 @@ static inline int setAFMacro(unsigned long a_u4Position)
 }
 
 /* ////////////////////////////////////////////////////////////// */
-long DW9800WAF_Ioctl(struct file *a_pstFile,
+long DW9800WAF_Ioctl_Main(struct file *a_pstFile,
 		unsigned int a_u4Command, unsigned long a_u4Param)
 {
 	long i4RetValue = 0;
@@ -264,7 +273,7 @@ long DW9800WAF_Ioctl(struct file *a_pstFile,
 /* 2.Shut down the device on last close. */
 /* 3.Only called once on last time. */
 /* Q1 : Try release multiple times. */
-int DW9800WAF_Release(struct inode *a_pstInode, struct file *a_pstFile)
+int DW9800WAF_Release_Main(struct inode *a_pstInode, struct file *a_pstFile)
 {
 	LOG_INF("Start\n");
 
@@ -284,7 +293,7 @@ int DW9800WAF_Release(struct inode *a_pstInode, struct file *a_pstFile)
 	return 0;
 }
 
-int DW9800WAF_SetI2Cclient(struct i2c_client *pstAF_I2Cclient,
+int DW9800WAF_SetI2Cclient_Main(struct i2c_client *pstAF_I2Cclient,
 		spinlock_t *pAF_SpinLock, int *pAF_Opened)
 {
 	g_pstAF_I2Cclient = pstAF_I2Cclient;
@@ -294,7 +303,7 @@ int DW9800WAF_SetI2Cclient(struct i2c_client *pstAF_I2Cclient,
 	return 1;
 }
 
-int DW9800WAF_GetFileName(unsigned char *pFileName)
+int DW9800WAF_GetFileName_Main(unsigned char *pFileName)
 {
 	#if SUPPORT_GETTING_LENS_FOLDER_NAME
 	char FilePath[256];

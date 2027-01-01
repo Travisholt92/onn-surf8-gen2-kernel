@@ -238,7 +238,7 @@ static int vpu_load_algo(struct vpu_device *vpu_device)
 	const struct firmware *fw[ALGO_IMAGES_NUM] = {NULL};
 	int i, j;
 	int num_algos[ALGO_IMAGES_NUM] = {0}, size_algos = 0;
-	int algos = 0, offs = 0;
+	unsigned int algos = 0, offs = 0;
 	int core_mask = 0;
 	int algo_images_num = 0;
 	int ret = 0;
@@ -412,7 +412,7 @@ static void vpu_unload_algo(struct vpu_device *vpu_device)
 static void vpu_request_firmware_cbk(const struct firmware *fw, void *context)
 {
 	struct vpu_device *vpu_device = NULL;
-	int i, index = 0;
+	unsigned int i, index = 0;
 	int ret = 0;
 
 	vpu_device = ((struct vpu_image_ctx *)context)->vpu_device;

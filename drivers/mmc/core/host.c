@@ -326,6 +326,10 @@ int mmc_of_parse(struct mmc_host *host)
 		host->caps2 |= MMC_CAP2_NO_SD;
 	if (device_property_read_bool(dev, "no-mmc"))
 		host->caps2 |= MMC_CAP2_NO_MMC;
+	if (device_property_read_bool(dev, "cap-cqe"))
+		host->caps2 |= MMC_CAP2_CQE;
+	if (device_property_read_bool(dev, "cap-cqe_dcmd"))
+		host->caps2 |= MMC_CAP2_CQE_DCMD;
 
 	host->dsr_req = !device_property_read_u32(dev, "dsr", &host->dsr);
 	if (host->dsr_req && (host->dsr & ~0xffff)) {
@@ -383,6 +387,20 @@ struct mmc_host *mmc_alloc_host(int extra, struct device *dev)
 		return NULL;
 	}
 
+#ifdef CONFIG_AMAZON_METRICS_LOG
+	/*Only init delayed work for SD card, whose index is 1*/
+	if (host->index == 1) {
+		INIT_DELAYED_WORK(&host->metrics_timeout_work,
+						   sd_metrics_timeout_work);
+		mutex_init(&host->cid_mutex);
+
+		atomic64_set(&host->data_timeout_count, 0);
+		atomic64_set(&host->data_count, 0);
+	}
+
+	INIT_DELAYED_WORK(&host->metrics_delay_work,
+				mmc_host_metrics_work);
+#endif /* CONFIG_AMAZON_METRICS_LOG */
 	spin_lock_init(&host->lock);
 	init_waitqueue_head(&host->wq);
 	INIT_DELAYED_WORK(&host->detect, mmc_rescan);
