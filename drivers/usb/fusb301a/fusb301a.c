@@ -1520,6 +1520,8 @@ static int fusb301_probe(struct i2c_client *client,
 			dev_err(cdev, "can't parse dt\n");
 			goto err2;
 		}
+	} else {
+		chip->pdata = client->dev.platform_data;
 	}
 
 	ret = fusb301_init_gpio(chip);
@@ -1626,7 +1628,8 @@ static int fusb301_remove(struct i2c_client *client)
 	mutex_destroy(&chip->mlock);
 	wakeup_source_trash(&chip->wlock);
 	fusb301_free_gpio(chip);
-	devm_kfree(cdev, chip->pdata);
+	if (&client->dev.of_node)
+		devm_kfree(cdev, chip->pdata);
 	i2c_set_clientdata(client, NULL);
 	devm_kfree(cdev, chip);
 	return 0;

@@ -2094,6 +2094,8 @@ static int wusb3801_probe(struct i2c_client *client,
 			dev_err(cdev, "can't parse dt\n");
 			goto err2;
 		}
+	} else {
+		chip->pdata = client->dev.platform_data;
 	}
 
 
@@ -2206,7 +2208,8 @@ err3:
 #endif /* __WITH_KERNEL_VER4__ */
 	wusb3801_free_gpio(chip);
 err2:
-	devm_kfree(cdev, chip->pdata);
+	if (&client->dev.of_node)
+		devm_kfree(cdev, chip->pdata);
 err1:
 	i2c_set_clientdata(client, NULL);
 	devm_kfree(cdev, chip);
@@ -2246,7 +2249,8 @@ static int wusb3801_remove(struct i2c_client *client)
 #endif /* __WITH_KERNEL_VER4__ */
 	wusb3801_free_gpio(chip);
 
-	devm_kfree(cdev, chip->pdata);
+	if (&client->dev.of_node)
+		devm_kfree(cdev, chip->pdata);
 
 	i2c_set_clientdata(client, NULL);
 	devm_kfree(cdev, chip);
