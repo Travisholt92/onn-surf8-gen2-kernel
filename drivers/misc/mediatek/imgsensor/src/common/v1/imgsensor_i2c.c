@@ -15,7 +15,6 @@
 #include "imgsensor_i2c.h"
 #include <linux/ratelimit.h>
 
-
 struct IMGSENSOR_I2C gi2c;
 
 static const struct i2c_device_id gi2c_dev_id[] = {
@@ -27,37 +26,35 @@ static const struct i2c_device_id gi2c_dev_id[] = {
 
 #ifdef CONFIG_OF
 static const struct of_device_id gof_device_id_0[] = {
-	{.compatible = IMGSENSOR_I2C_OF_DRV_NAME_0,},
+	{ .compatible = IMGSENSOR_I2C_OF_DRV_NAME_0, },
 	{}
 };
-
 static const struct of_device_id gof_device_id_1[] = {
-	{.compatible = IMGSENSOR_I2C_OF_DRV_NAME_1,},
+	{ .compatible = IMGSENSOR_I2C_OF_DRV_NAME_1, },
 	{}
 };
-
 static const struct of_device_id gof_device_id_2[] = {
-	{.compatible = IMGSENSOR_I2C_OF_DRV_NAME_2,},
+	{ .compatible = IMGSENSOR_I2C_OF_DRV_NAME_2, },
 	{}
 };
 #endif
 
-static int imgsensor_i2c_probe_0(struct i2c_client *client,
-				const struct i2c_device_id *id)
+static int
+imgsensor_i2c_probe_0(struct i2c_client *client, const struct i2c_device_id *id)
 {
 	gi2c.inst[IMGSENSOR_I2C_DEV_0].pi2c_client = client;
 	return 0;
 }
 
-static int imgsensor_i2c_probe_1(struct i2c_client *client,
-				const struct i2c_device_id *id)
+static int
+imgsensor_i2c_probe_1(struct i2c_client *client, const struct i2c_device_id *id)
 {
 	gi2c.inst[IMGSENSOR_I2C_DEV_1].pi2c_client = client;
 	return 0;
 }
 
-static int imgsensor_i2c_probe_2(struct i2c_client *client,
-				const struct i2c_device_id *id)
+static int
+imgsensor_i2c_probe_2(struct i2c_client *client, const struct i2c_device_id *id)
 {
 	gi2c.inst[IMGSENSOR_I2C_DEV_2].pi2c_client = client;
 	return 0;
@@ -128,10 +125,12 @@ enum IMGSENSOR_RETURN imgsensor_i2c_delete(void)
 }
 
 enum IMGSENSOR_RETURN imgsensor_i2c_init(
-		struct IMGSENSOR_I2C_CFG *pi2c_cfg,
-		enum IMGSENSOR_I2C_DEV device)
+	struct IMGSENSOR_I2C_CFG *pi2c_cfg,
+	enum   IMGSENSOR_I2C_DEV  device)
 {
-	if (!pi2c_cfg || device >= IMGSENSOR_I2C_DEV_MAX_NUM)
+	if (!pi2c_cfg ||
+	    device >= IMGSENSOR_I2C_DEV_MAX_NUM ||
+	    device < IMGSENSOR_I2C_DEV_0)
 		return IMGSENSOR_RETURN_ERROR;
 
 	pi2c_cfg->pinst       = &gi2c.inst[device];
@@ -141,28 +140,6 @@ enum IMGSENSOR_RETURN imgsensor_i2c_init(
 
 	return IMGSENSOR_RETURN_SUCCESS;
 }
-
-#ifdef CONFIG_MTK_CCU
-enum IMGSENSOR_RETURN imgsensor_i2c_buffer_mode(int enable)
-{
-	struct IMGSENSOR_I2C_INST *pinst =
-		&gi2c.inst[IMGSENSOR_I2C_BUFF_MODE_DEV];
-	enum   IMGSENSOR_RETURN    ret   = IMGSENSOR_RETURN_SUCCESS;
-
-	cam_pr_debug("i2c_buf_mode_en %d\n", enable);
-
-	if (pinst->pi2c_client == NULL) {
-		cam_pr_err("pi2c_client is NULL!\n");
-		return IMGSENSOR_RETURN_ERROR;
-	}
-
-	ret = (enable) ?
-		hw_trig_i2c_enable(pinst->pi2c_client->adapter) :
-		hw_trig_i2c_disable(pinst->pi2c_client->adapter);
-
-	return ret;
-}
-#endif
 
 enum IMGSENSOR_RETURN imgsensor_i2c_read(
 	struct IMGSENSOR_I2C_CFG *pi2c_cfg,
@@ -175,11 +152,6 @@ enum IMGSENSOR_RETURN imgsensor_i2c_read(
 {
 	struct IMGSENSOR_I2C_INST *pinst = pi2c_cfg->pinst;
 	enum   IMGSENSOR_RETURN    ret   = IMGSENSOR_RETURN_SUCCESS;
-
-	if (pinst->pi2c_client == NULL) {
-		cam_pr_err("pi2c_client is NULL!\n");
-		return IMGSENSOR_RETURN_ERROR;
-	}
 
 	mutex_lock(&pi2c_cfg->i2c_mutex);
 
@@ -194,15 +166,20 @@ enum IMGSENSOR_RETURN imgsensor_i2c_read(
 	pinst->msg[1].buf   = pread_data;
 
 	if (i2c_transfer(
-		pinst->pi2c_client->adapter,
-		pinst->msg,
-		IMGSENSOR_I2C_MSG_SIZE_READ) < 0) {
+	    pinst->pi2c_client->adapter,
+	    pinst->msg,
+	    IMGSENSOR_I2C_MSG_SIZE_READ)
+	    != IMGSENSOR_I2C_MSG_SIZE_READ) {
+
 		static DEFINE_RATELIMIT_STATE(ratelimit, 1 * HZ, 30);
 
 		if (__ratelimit(&ratelimit))
-			cam_pr_err(
-			"I2C read failed (0x%x)! speed(0=%d) (0x%x)\n",
-			ret, speed, *pwrite_data);
+			pr_err(
+			    "I2C read failed (0x%x)! speed(0=%d) (0x%x)\n",
+			    ret,
+			    speed,
+			    *pwrite_data);
+
 		ret = IMGSENSOR_RETURN_ERROR;
 	}
 
@@ -226,11 +203,6 @@ enum IMGSENSOR_RETURN imgsensor_i2c_write(
 	u8                 *pend  = pwrite_data + write_length;
 	int i   = 0;
 
-	if (pinst->pi2c_client == NULL) {
-		cam_pr_err("pi2c_client is NULL!\n");
-		return IMGSENSOR_RETURN_ERROR;
-	}
-
 	mutex_lock(&pi2c_cfg->i2c_mutex);
 
 	while (pdata < pend && i < IMGSENSOR_I2C_CMD_LENGTH_MAX) {
@@ -245,17 +217,18 @@ enum IMGSENSOR_RETURN imgsensor_i2c_write(
 	}
 
 	if (i2c_transfer(
-		pinst->pi2c_client->adapter,
-		pinst->msg,
-		i) < 0) {
+	    pinst->pi2c_client->adapter,
+	    pinst->msg, i) != i) {
+
 		static DEFINE_RATELIMIT_STATE(ratelimit, 1 * HZ, 30);
 
 		if (__ratelimit(&ratelimit))
-			cam_pr_err(
-				"I2C write failed (0x%x)! speed(0=%d) (0x%x)\n",
-				ret,
-				speed,
-				*pwrite_data);
+			pr_err(
+			    "I2C write failed (0x%x)! speed(0=%d) (0x%x)\n",
+			    ret,
+			    speed,
+			    *pwrite_data);
+
 		ret = IMGSENSOR_RETURN_ERROR;
 	}
 

@@ -90,7 +90,7 @@ static unsigned int kick_buf_length;
 static atomic_t idlemgr_task_wakeup = ATOMIC_INIT(1);
 #if defined(CONFIG_MTK_DUAL_DISPLAY_SUPPORT) && \
 	(CONFIG_MTK_DUAL_DISPLAY_SUPPORT == 2)
-static atomic_t ext_idlemgr_task_wakeup = ATOMIC_INIT(1);
+static atomic_t ext_idlemgr_task_wakeup = ATOMIC_INIT(0);
 #endif
 #ifdef MTK_FB_MMDVFS_SUPPORT
 /* dvfs */
@@ -1424,7 +1424,7 @@ int _ext_blocking_flush(void)
 
 	cmdqRecReset(handle);
 
-	_ext_cmdq_insert_wait_frame_done_token_no_clear(handle);
+	_ext_cmdq_insert_wait_frame_done_token(handle);
 
 	cmdqRecFlush(handle);
 	cmdqRecDestroy(handle);
@@ -1585,9 +1585,11 @@ void external_display_sodi_rule_init(void)
 {
 	/* enable sodi when display driver is ready */
 #ifndef CONFIG_FPGA_EARLY_PORTING
+#if 0
 #ifndef NO_SPM
 	spm_enable_sodi3(1);
 	spm_enable_sodi(1);
+#endif
 #endif
 #endif
 }
