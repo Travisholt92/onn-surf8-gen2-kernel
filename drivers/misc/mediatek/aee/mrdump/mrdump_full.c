@@ -42,6 +42,9 @@
 #ifdef CONFIG_MTK_WATCHDOG
 #include <ext_wd_drv.h>
 #endif
+#ifdef CONFIG_MTK_DFD_INTERNAL_DUMP
+#include <mtk_platform_debug.h>
+#endif
 
 static int crashing_cpu;
 
@@ -49,8 +52,6 @@ static int crashing_cpu;
 static note_buf_t __percpu *crash_notes;
 
 static unsigned long mrdump_output_lbaooo;
-
-static char mrdump_lk[12];
 
 static u32 *mrdump_append_elf_note(u32 *buf, char *name, unsigned int type,
 				void *data, size_t data_len)
@@ -284,12 +285,9 @@ void __mrdump_create_oops_dump(enum AEE_REBOOT_MODE reboot_mode,
 
 int __init mrdump_full_init(void)
 {
-	if (mrdump_cblock == NULL) {
-		memset(mrdump_lk, 0, sizeof(mrdump_lk));
-		pr_notice("%s: MT-RAMDUMP no control block\n", __func__);
-		return -EINVAL;
-	}
-
+#ifdef CONFIG_MTK_DFD_INTERNAL_DUMP
+	int res;
+#endif
 	/* Allocate memory for saving cpu registers. */
 	crash_notes = alloc_percpu(note_buf_t);
 	if (!crash_notes) {
@@ -297,28 +295,32 @@ int __init mrdump_full_init(void)
 		return -ENOMEM;
 	}
 
-	if (strcmp(mrdump_lk, MRDUMP_GO_DUMP) != 0) {
-		pr_notice("%s: MT-RAMDUMP init failed, lk version %s not matched.\n",
-				__func__, mrdump_lk);
-		return -EINVAL;
-	}
-
 	mrdump_cblock->enabled = MRDUMP_ENABLE_COOKIE;
 	__inner_flush_dcache_all();
+
+#ifdef CONFIG_MTK_DFD_INTERNAL_DUMP
+	/* DFD cache dump */
+	res = dfd_setup(DFD_EXTENDED_DUMP);
+	if (res == -1)
+		pr_notice("%s: DFD_EXTENDED_DUMP disabled\n", __func__);
+	else
+		pr_notice("%s: DFD_EXTENDED_DUMP enabled\n", __func__);
+#endif
+
 	pr_info("%s: MT-RAMDUMP enabled done\n", __func__);
 	return 0;
 }
 
 #if CONFIG_SYSFS
 
-static ssize_t mrdump_version_show(struct kobject *kobj,
-		struct kobj_attribute *attr, char *buf)
+static ssize_t mrdump_version_show(struct module_attribute *attr,
+		struct module_kobject *kobj, char *buf)
 {
-	return snprintf(buf, PAGE_SIZE, "%s\n", MRDUMP_GO_DUMP);
+	return snprintf(buf, PAGE_SIZE, "%s", MRDUMP_GO_DUMP);
 }
 
-static struct kobj_attribute mrdump_version_attribute =
-	__ATTR(version, 0600, mrdump_version_show, NULL);
+static struct module_attribute mrdump_version_attribute =
+	__ATTR(version, 0400, mrdump_version_show, NULL);
 
 static struct attribute *attrs[] = {
 	&mrdump_version_attribute.attr,
@@ -369,9 +371,6 @@ static int param_set_mrdump_lbaooo(const char *val,
 
 	return retval;
 }
-
-/* 0444: S_IRUGO */
-module_param_string(lk, mrdump_lk, sizeof(mrdump_lk), 0444);
 
 /* sys/modules/mrdump/parameter/lbaooo */
 struct kernel_param_ops param_ops_mrdump_lbaooo = {

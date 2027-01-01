@@ -7471,6 +7471,11 @@ int primary_display_is_sleepd(void)
 	return temp;
 }
 
+/* ------------------------------------------------------------------
+ * Stock MT8168 kernel line-alignment placeholder (block C, 5 lines).
+ * The stock primary_display.c has 5 more lines before the DISPERR
+ * sites below (they shift from 7477 to 7482 to match stock).
+ */
 int primary_display_get_width(void)
 {
 	if (pgc->plcm == NULL) {

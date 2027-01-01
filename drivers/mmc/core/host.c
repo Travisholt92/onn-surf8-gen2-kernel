@@ -27,6 +27,7 @@
 #include <linux/mmc/slot-gpio.h>
 
 #include "core.h"
+#include "crypto.h"
 #include "host.h"
 #include "slot-gpio.h"
 #include "pwrseq.h"
@@ -383,11 +384,23 @@ struct mmc_host *mmc_alloc_host(int extra, struct device *dev)
 
 	if (mmc_gpio_alloc(host)) {
 		put_device(&host->class_dev);
-		ida_simple_remove(&mmc_host_ida, host->index);
-		kfree(host);
 		return NULL;
 	}
 
+#ifdef CONFIG_AMAZON_METRICS_LOG
+	/*Only init delayed work for SD card, whose index is 1*/
+	if (host->index == 1) {
+		INIT_DELAYED_WORK(&host->metrics_timeout_work,
+						   sd_metrics_timeout_work);
+		mutex_init(&host->cid_mutex);
+
+		atomic64_set(&host->data_timeout_count, 0);
+		atomic64_set(&host->data_count, 0);
+	}
+
+	INIT_DELAYED_WORK(&host->metrics_delay_work,
+				mmc_host_metrics_work);
+#endif /* CONFIG_AMAZON_METRICS_LOG */
 	spin_lock_init(&host->lock);
 	init_waitqueue_head(&host->wq);
 	INIT_DELAYED_WORK(&host->detect, mmc_rescan);
@@ -494,6 +507,7 @@ EXPORT_SYMBOL(mmc_remove_host);
  */
 void mmc_free_host(struct mmc_host *host)
 {
+	mmc_crypto_free_host(host);
 	mmc_pwrseq_free(host);
 	put_device(&host->class_dev);
 }

@@ -26,9 +26,7 @@
 #include <linux/io.h>
 #include <linux/mfd/mt6358/core.h>
 #include <linux/mfd/mt6358/rtc_misc.h>
-#if defined(CONFIG_MTK_PMIC_CHIP_MT6357)
-#include <linux/mfd/mt6357/registers.h>
-#elif defined(CONFIG_MTK_PMIC_CHIP_MT6358)
+#if defined(CONFIG_MTK_PMIC_CHIP_MT6358)
 #include <linux/mfd/mt6358/registers.h>
 #elif defined(CONFIG_MTK_PMIC_CHIP_MT6359)
 #include <linux/mfd/mt6359/registers.h>
@@ -771,7 +769,6 @@ void rtc_disable_32k1v8_1(void)
 #endif
 }
 
-
 static void mtk_rtc_enable_k_eosc_revised(void)
 {
 	u32 td;
@@ -783,6 +780,14 @@ static void mtk_rtc_enable_k_eosc_revised(void)
 	pmic_config_interface(PMIC_SCK_TOP_CKPDN_CON0_CLR_ADDR, 1,
 					PMIC_RG_RTC_EOSC32_CK_PDN_MASK,
 					PMIC_RG_RTC_EOSC32_CK_PDN_SHIFT);
+
+	/* We use solution 2 of eosc cali to fix mt6359p 32k */
+	ret = rtc_update_bits(RTC_AL_YEA, RTC_K_EOSC_RSV_2, RTC_K_EOSC_RSV_2);
+	if (ret < 0)
+		goto exit;
+	ret = rtc_write_trigger();
+	if (ret < 0)
+		goto exit;
 
 	if (rtc_eosc_cali_td) {
 		pr_notice("%s: rtc_eosc_cali_td = %d\n",
