@@ -697,7 +697,7 @@ void vpu_dump_algo_segment(struct vpu_core *vpu_core, int algo_id, int size);
 void vpu_dump_code_segment(struct vpu_core *vpu_core);
 struct vpu_device *vpu_get_vpu_device(void);
 
-struct vpu_core *vpu_get_vpu_core(int core);
+struct vpu_core *vpu_get_vpu_core(unsigned int core);
 
 void vpu_unmap_mva_of_bin(struct vpu_core *vpu_core);
 
@@ -949,7 +949,8 @@ int vpu_unlock_set_power(struct vpu_device *vpu_device,
 				struct vpu_lock_power *vpu_lock_power);
 #if defined(VPU_MET_READY)
 void MET_Events_DVFS_Trace(struct vpu_device *vpu_device);
-void MET_Events_BusyRate_Trace(struct vpu_device *vpu_device, int core);
+void MET_Events_BusyRate_Trace(struct vpu_device *vpu_device,
+			       unsigned int core);
 void MET_Events_Trace(struct vpu_device *vpu_device, bool enter, int core,
 			int algo_id);
 #endif

@@ -21,11 +21,33 @@
 #include "cmdqsectl_api.h"
 
 static void *g_iwc_sec_buffer;
+static void *g_iwc_wsm_buf_ex;
+static void *g_iwc_wsm_buf_ex2;
+
 void cmdq_sec_alloc_iwc_buffer(void)
 {
 	g_iwc_sec_buffer = kmalloc(sizeof(struct iwcCmdqMessage_t),
 			GFP_KERNEL);
-	CMDQ_ERR("allocate iwc buffer:%p\n", g_iwc_sec_buffer);
+	if (g_iwc_sec_buffer == NULL)
+		CMDQ_ERR("allocate iwcCmdqMessage_t fail size:%zu\n",
+			sizeof(struct iwcCmdqMessage_t));
+
+	g_iwc_wsm_buf_ex = kmalloc(sizeof(struct iwcCmdqMessageEx_t),
+			GFP_KERNEL);
+	if (g_iwc_wsm_buf_ex == NULL)
+		CMDQ_ERR("allocate iwcCmdqMessageEx_t fail size:%zu\n",
+			sizeof(struct iwcCmdqMessageEx_t));
+
+	g_iwc_wsm_buf_ex2 = kmalloc(sizeof(struct iwcCmdqMessageEx2_t),
+			GFP_KERNEL);
+	if (g_iwc_wsm_buf_ex2 == NULL)
+		CMDQ_ERR("allocate iwcCmdqMessageEx2_t fail size:%zu\n",
+			sizeof(struct iwcCmdqMessageEx2_t));
+
+
+	CMDQ_ERR("allocate iwc buffer success:%p\n", g_iwc_sec_buffer);
+	CMDQ_ERR("allocate iwc buffer success:%p\n", g_iwc_wsm_buf_ex);
+	CMDQ_ERR("allocate iwc buffer success:%p\n", g_iwc_wsm_buf_ex2);
 }
 
 void cmdq_sec_setup_tee_context(struct cmdq_sec_tee_context *tee)
@@ -33,8 +55,9 @@ void cmdq_sec_setup_tee_context(struct cmdq_sec_tee_context *tee)
 	memset(tee, 0, sizeof(struct cmdq_sec_tee_context));
 	/* "5c071864-505d-11e4-9e35-164230d1df67" */
 	memset(tee->uuid, 0, sizeof(tee->uuid));
-	snprintf(tee->uuid, sizeof(tee->uuid), "%s",
-			"5c071864-505d-11e4-9e35-164230d1df67");
+	if (snprintf(tee->uuid, sizeof(tee->uuid), "%s",
+			"5c071864-505d-11e4-9e35-164230d1df67") <= 0)
+		CMDQ_ERR("assign cmdq uuid fail\n");
 }
 
 s32 cmdq_sec_trustzone_create_share_memory(void **va, u32 *pa, u32 size)
@@ -128,13 +151,25 @@ s32 cmdq_sec_allocate_wsm(struct cmdq_sec_tee_context *tee, void **wsm_buffer,
 	u32 size, void **wsm_buf_ex, u32 size_ex,
 	void **wsm_buf_ex2, u32 size_ex2)
 {
-	s32 status = 0;
-
-	if (!wsm_buffer || !wsm_buf_ex || !wsm_buf_ex2) {
-		CMDQ_ERR("%s invalid param:%p %p %p\n", __func__,
-			wsm_buffer, wsm_buf_ex, wsm_buf_ex2);
+	if (!wsm_buffer || !wsm_buf_ex || !wsm_buf_ex2 ||
+		(size != sizeof(struct iwcCmdqMessage_t)) ||
+		(size_ex != sizeof(struct iwcCmdqMessageEx_t)) ||
+		(size_ex2 != sizeof(struct iwcCmdqMessageEx2_t))) {
+		CMDQ_ERR("%s invalid param[%p %p %p %d %d %d]\n",
+			__func__,
+			wsm_buffer,
+			wsm_buf_ex,
+			wsm_buf_ex2,
+			size,
+			size_ex,
+			size_ex2);
+		CMDQ_ERR("required size[%zu %zu %zu]\n",
+			sizeof(struct iwcCmdqMessage_t),
+			sizeof(struct iwcCmdqMessageEx_t),
+			sizeof(struct iwcCmdqMessageEx2_t));
 		return -EINVAL;
 	}
+
 	/* because world shared mem(WSM) will ba managed by mobicore device,
 	 * instead of linux kernel vmalloc/kmalloc, call mc_malloc_wasm to
 	 * alloc WSM to prvent error such as "can not resolve tci physicall
@@ -145,33 +180,38 @@ s32 cmdq_sec_allocate_wsm(struct cmdq_sec_tee_context *tee, void **wsm_buffer,
 				GFP_KERNEL);
 	else
 		tee->share_memory = g_iwc_sec_buffer;
-
 	if (!tee->share_memory) {
-		CMDQ_ERR("share memory kmalloc failed!\n");
+		CMDQ_ERR("share_memory kmalloc failed, size[%d]\n",
+			size);
 		return -ENOMEM;
 	}
 
-	if (tee->wsm_buf_ex == NULL) {
+
+	if (g_iwc_wsm_buf_ex == NULL)
 		tee->wsm_buf_ex = kmalloc(size_ex, GFP_KERNEL);
-		if (tee->wsm_buf_ex == NULL) {
-			CMDQ_ERR("ex share memory kmalloc failed!\n");
-			return -ENOMEM;
-		}
+	else
+		tee->wsm_buf_ex = g_iwc_wsm_buf_ex;
+	if (!tee->wsm_buf_ex) {
+		CMDQ_ERR("wsm_buf_ex kmalloc failed, size[%d]\n",
+			size_ex);
+		return -ENOMEM;
 	}
 
-	if (tee->wsm_buf_ex2 == NULL) {
+	if (g_iwc_wsm_buf_ex2 == NULL)
 		tee->wsm_buf_ex2 = kmalloc(size_ex2, GFP_KERNEL);
-		if (tee->wsm_buf_ex2 == NULL) {
-			CMDQ_ERR("ex2 share memory kmalloc failed!\n");
-			return -ENOMEM;
-		}
+	else
+		tee->wsm_buf_ex2 = g_iwc_wsm_buf_ex2;
+	if (!tee->wsm_buf_ex2) {
+		CMDQ_ERR("wsm_buf_ex2 kmalloc failed, size[%d]\n",
+			size_ex2);
+		return -ENOMEM;
 	}
 
 	*wsm_buffer = tee->share_memory;
 	*wsm_buf_ex = tee->wsm_buf_ex;
 	*wsm_buf_ex2 = tee->wsm_buf_ex2;
 
-	return status;
+	return 0;
 }
 
 /* free share memory  */

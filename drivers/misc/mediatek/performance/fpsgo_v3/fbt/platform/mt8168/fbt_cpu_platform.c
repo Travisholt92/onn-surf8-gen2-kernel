@@ -26,7 +26,7 @@ void fbt_notify_CM_limit(int reach_limit)
 #ifdef CONFIG_MTK_CM_MGR
 	cm_mgr_perf_set_status(reach_limit);
 #endif
-	fpsgo_systrace_c_fbt_gm(-100, reach_limit, "notify_cm");
+	fpsgo_systrace_c_fbt_gm(-100, 0, reach_limit, "notify_cm");
 }
 
 void fbt_reg_dram_request(int reg)
@@ -49,7 +49,7 @@ void fbt_boost_dram(int boost)
 	if (!pm_qos_request_active(&dram_req)) {
 		fbt_reg_dram_request(1);
 		if (!pm_qos_request_active(&dram_req)) {
-			fpsgo_systrace_c_fbt_gm(-100, -1, "dram_boost");
+			fpsgo_systrace_c_fbt_gm(-100, 0, -1, "dram_boost");
 			return;
 		}
 	}
@@ -63,20 +63,20 @@ void fbt_boost_dram(int boost)
 				PM_QOS_DDR_OPP_DEFAULT_VALUE);
 #endif
 
-	fpsgo_systrace_c_fbt_gm(-100, boost, "dram_boost");
+	fpsgo_systrace_c_fbt_gm(-100, 0, boost, "dram_boost");
 }
 
 void fbt_set_boost_value(unsigned int base_blc)
 {
 	base_blc = clamp(base_blc, 1U, 100U);
 	update_eas_uclamp_min(EAS_UCLAMP_KIR_FPSGO, CGROUP_TA, (int)base_blc);
-	fpsgo_systrace_c_fbt_gm(-100, base_blc, "TA_cap");
+	fpsgo_systrace_c_fbt_gm(-100, 0, base_blc, "TA_cap");
 }
 
 void fbt_clear_boost_value(void)
 {
 	update_eas_uclamp_min(EAS_UCLAMP_KIR_FPSGO, CGROUP_TA, 0);
-	fpsgo_systrace_c_fbt_gm(-100, 0, "TA_cap");
+	fpsgo_systrace_c_fbt_gm(-100, 0, 0, "TA_cap");
 
 	fbt_notify_CM_limit(0);
 	fbt_boost_dram(0);

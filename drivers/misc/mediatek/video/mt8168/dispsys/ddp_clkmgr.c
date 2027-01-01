@@ -176,9 +176,8 @@ int ddp_clk_set_rate(enum DDP_CLK_ID id, unsigned long rate)
 	if (disp_helper_get_stage() != DISP_HELPER_STAGE_NORMAL)
 		return ret;
 
-	if (id >= MAX_DISP_CLK_CNT || id < 0) {
-		DDPERR(
-			"DISPSYS CLK id=%d is more than MAX_DISP_CLK_CNT or negative\n",
+	if (id >= MAX_DISP_CLK_CNT) {
+		DDPERR("DISPSYS CLK id=%d is more than MAX_DISP_CLK_CNT\n",
 			id);
 		return -1;
 	}
@@ -201,9 +200,8 @@ unsigned long ddp_clk_get_rate(enum DDP_CLK_ID id)
 		return 0;
 	}
 
-	if (id >= MAX_DISP_CLK_CNT || id < 0) {
-		DDPERR(
-			"DISPSYS CLK id=%d is more than MAX_DISP_CLK_CNT or negative\n",
+	if (id >= MAX_DISP_CLK_CNT) {
+		DDPERR("DISPSYS CLK id=%d is more than MAX_DISP_CLK_CNT\n",
 			id);
 		return 0;
 	}

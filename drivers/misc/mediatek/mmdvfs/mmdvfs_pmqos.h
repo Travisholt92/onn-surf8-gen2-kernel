@@ -27,15 +27,13 @@ enum {
 enum {
 	BW_COMP_NONE = 0,
 	BW_COMP_DEFAULT,
-	BW_COMP_VENC,
 	BW_COMP_END
 };
 
 enum virtual_source_id {
 	VIRTUAL_DISP = 0,
 	VIRTUAL_MD,
-	VIRTUAL_CCU_COMMON,
-	VIRTUAL_CCU_COMMON2
+	VIRTUAL_CCU_COMMON
 };
 
 struct mm_qos_request {
@@ -135,7 +133,7 @@ void mm_qos_update_all_request_zero(struct plist_head *owner_list);
  *    Return value=Total available HRT BW-HRT BW of the larb with master_id
  * @master_id: master ID of this request, use SMI_PMQOS_ENC to construct it.
  *
- * Returns BW in MB/s, or negative value if dram info is not ready
+ * Returns BW in MB/s
  */
 s32 mm_hrt_get_available_hrt_bw(u32 master_id);
 

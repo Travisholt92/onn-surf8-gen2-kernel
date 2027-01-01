@@ -1,14 +1,8 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2015 MediaTek Inc.
+ * MediaTek MMDVFS driver.
  *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2018 MediaTek Inc.
  */
 
 #ifndef __MMDVFS_PLAT_H__
@@ -27,8 +21,6 @@ struct mm_larb_request {
 	s32 total_mix_limit;
 	s32 total_occupied;
 	u32 comm_port;
-	u32 channel;
-	bool is_max_ostd;
 };
 
 void mmdvfs_update_qos_sram(struct mm_larb_request larb_req[], u32 larb_update);
@@ -36,11 +28,12 @@ void mmdvfs_update_qos_sram(struct mm_larb_request larb_req[], u32 larb_update);
 void mmdvfs_update_limit_config(enum mmdvfs_limit_source source,
 	u32 source_value, u32 *limit_value, u32 *limit_level);
 
+void mmdvfs_update_plat_ostd(u32 larb, u32 hrt_port, u32 *ostd);
+
 bool mmdvfs_log_larb_mmp(s32 common_port_id, s32 larb_id);
 
 #define DEFAULT_BW_UPDATE(bw_value) ((bw_value) * 1 / 2)
 #define DEFAULT_LIMIT_UPDATE(bw_value) ((bw_value) * 7 / 10)
-#define VENC_BW_UPDATE(bw_value) ((bw_value) * 7 / 10)
 static inline u32 get_comp_value(u32 bw_value, u32 comp_type, bool is_bw)
 {
 	if (comp_type == BW_COMP_DEFAULT) {
@@ -48,21 +41,13 @@ static inline u32 get_comp_value(u32 bw_value, u32 comp_type, bool is_bw)
 			return DEFAULT_BW_UPDATE(bw_value);
 		else
 			return DEFAULT_LIMIT_UPDATE(bw_value);
-	} else if (comp_type == BW_COMP_VENC) {
-		if (is_bw)
-			return VENC_BW_UPDATE(bw_value);
-		else
-			return bw_value;
 	}
 
 	return bw_value;
 }
 
-u32 mmdvfs_get_ccu_smi_common_port(u32 master_id);
+u32 mmdvfs_get_ccu_smi_common_port(void);
 
 s32 get_ccu_hrt_bw(struct mm_larb_request larb_req[]);
 
-s32 get_md_hrt_bw(void);
-
-s32 dram_write_weight(s32 val);
 #endif /* __MMDVFS_PLAT_H__ */

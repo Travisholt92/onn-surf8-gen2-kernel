@@ -25,10 +25,8 @@
 
 #include <mt-plat/mtk_io.h>
 #include <mt-plat/sync_write.h>
+
 #include <mt_emi.h>
-#if DBG_INFO_READY
-#include <plat_dbg_info.h>
-#endif
 
 static struct dentry *emi_mbw_dir;
 static struct dentry *dump_buf;

@@ -716,7 +716,7 @@ static void vpu_dc_unmap_dmabuf(void *mem_priv)
 	struct sg_table *sgt = buf->dma_sgt;
 	struct sg_table *dup_sgt = buf->remap_sgt;
 
-	if (WARN_ON(!buf->db_attach)) {
+	if (WARN_ON(!buf->db_attach) || (!buf->db_attach)) {
 		LOG_ERR("trying to unpin a not attached buffer\n");
 		return;
 	}

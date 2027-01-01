@@ -23,7 +23,7 @@
 #ifdef MTK_FB_MMDVFS_SUPPORT
 #include <linux/pm_qos.h>
 #endif
-#include <linux/rwsem.h>
+
 
 #ifdef MTK_FB_MMDVFS_SUPPORT
 extern struct pm_qos_request primary_display_qos_request;
@@ -61,11 +61,7 @@ extern unsigned int ap_fps_changed;
 extern unsigned int arr_fps_backup;
 extern unsigned int arr_fps_enable;
 extern unsigned int round_corner_offset_enable;
-#ifdef FREE_FB_BUFFER
-extern bool is_fb_freed;
-extern struct rw_semaphore fb_free_lock;
-#endif
-extern phys_addr_t  fb_base;
+extern unsigned int free_fb_buf;
 extern unsigned int vramsize;
 
 struct DISP_LAYER_INFO {
@@ -271,9 +267,6 @@ struct display_primary_path_context {
 	cmdqBackupSlotHandle dither_status_info;
 	cmdqBackupSlotHandle dsi_vfp_line;
 	cmdqBackupSlotHandle night_light_params;
-#ifdef FREE_FB_BUFFER
-	cmdqBackupSlotHandle ovl_config_fb_cnt;
-#endif
 
 	int is_primary_sec;
 	int primary_display_scenario;
@@ -364,6 +357,8 @@ int primary_display_diagnose(void);
 
 int primary_display_get_info(struct disp_session_info *info);
 int primary_display_capture_framebuffer(unsigned long pbuf);
+int primary_display_capture_framebuffer_ovl(unsigned long pbuf,
+	unsigned int format);
 
 int primary_display_is_video_mode(void);
 int primary_is_sec(void);
@@ -415,18 +410,13 @@ int primary_display_get_lcm_refresh_rate(void);
 int _display_set_lcm_refresh_rate(int fps);
 void primary_display_idlemgr_kick(const char *source, int need_lock);
 void primary_display_idlemgr_enter_idle(int need_lock);
-void primary_display_update_present_fence(struct cmdqRecStruct *cmdq_handle,
-	unsigned int fence_idx);
-void primary_display_wakeup_pf_thread(void);
+void primary_display_update_present_fence(unsigned int fence_idx);
 int primary_display_switch_esd_mode(int mode);
 int primary_display_cmdq_set_reg(unsigned int addr, unsigned int val);
 int primary_display_vsync_switch(int method);
 int primary_display_setlcm_cmd(unsigned int *lcm_cmd, unsigned int *lcm_count,
 	unsigned int *lcm_value);
 int primary_display_mipi_clk_change(unsigned int clk_value);
-
-/* for CABC */
-int primary_display_setbacklight_mode(unsigned int mode);
 
 void _cmdq_insert_wait_frame_done_token_mira(void *handle);
 int primary_display_get_max_layer(void);
@@ -487,8 +477,6 @@ int dynamic_debug_msg_print(unsigned int mva, int w, int h, int pitch,
 int display_enter_tui(void);
 int display_exit_tui(void);
 
-void primary_backlight_power_off(void);
-
 int primary_display_config_full_roi(struct disp_ddp_path_config *pconfig,
 	disp_path_handle disp_handle,
 		struct cmdqRecStruct *cmdq_handle);
@@ -500,5 +488,4 @@ extern unsigned int dump_output;
 extern unsigned int dump_output_comp;
 extern void *composed_buf;
 extern struct completion dump_buf_comp;
-
 #endif

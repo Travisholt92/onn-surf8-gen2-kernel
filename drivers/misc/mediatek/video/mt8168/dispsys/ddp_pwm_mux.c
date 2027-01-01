@@ -53,7 +53,7 @@ bool disp_pwm_mux_is_osc(void)
 static void __iomem *disp_pmw_mux_base;
 
 #ifndef MUX_DISPPWM_ADDR /* disp pwm source clock select register address */
-#define MUX_DISPPWM_ADDR (disp_pmw_mux_base + 0x80)
+#define MUX_DISPPWM_ADDR (disp_pmw_mux_base + 0x90)
 #endif
 
 #ifndef OSC_ULPOSC_ADDR /* rosc control register address */
@@ -78,17 +78,17 @@ enum DDP_CLK_ID disp_pwm_get_clkid(unsigned int clk_req)
 
 	switch (clk_req) {
 #if 0
-	case 0:
+	case 3:
 		clkid = ULPOSC1_D8;
 		break;
-	case 1:
+	case 2:
 		clkid = ULPOSC1_D2;
 		break;
 #endif
-	case 2:
+	case 1:
 		clkid = UNIVPLL2_D4;
 		break;
-	case 3:
+	case 0:
 		clkid = CLK26M; /* Bypass config:default 26M */
 		break;
 	default:
@@ -166,7 +166,7 @@ int disp_pwm_set_pwmmux(unsigned int clk_req)
 	}
 
 	reg_after = disp_pwm_get_pwmmux();
-	g_pwm_mux_clock_source = (reg_after>>24) & 0x3;
+	g_pwm_mux_clock_source = (reg_after>>16) & 0x3;
 	pr_debug("[PWM]PWM_MUX %x->%x", reg_before, reg_after);
 
 	return 0;

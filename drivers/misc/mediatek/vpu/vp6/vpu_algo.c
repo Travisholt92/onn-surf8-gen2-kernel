@@ -93,7 +93,8 @@ int vpu_add_algo_to_user_pool(struct vpu_algo *algo, struct vpu_user *user)
 	return 0;
 }
 
-int vpu_free_algo_from_user_pool(int core, vpu_id_t id, struct vpu_user *user)
+int vpu_free_algo_from_user_pool(unsigned int core, vpu_id_t id,
+				 struct vpu_user *user)
 {
 	struct list_head *head, *temp;
 	struct vpu_algo *algo_tmp;
@@ -111,7 +112,7 @@ int vpu_free_algo_from_user_pool(int core, vpu_id_t id, struct vpu_user *user)
 	return 0;
 }
 
-int vpu_find_algo_by_id_from_user(int core, vpu_id_t id,
+int vpu_find_algo_by_id_from_user(unsigned int core, vpu_id_t id,
 			struct vpu_algo **ralgo, struct vpu_user *user)
 {
 	struct vpu_algo *algo;
@@ -130,7 +131,7 @@ int vpu_find_algo_by_id_from_user(int core, vpu_id_t id,
 	return -ENOENT;
 }
 
-int vpu_find_algo_by_name_from_user(int core, char *name,
+int vpu_find_algo_by_name_from_user(unsigned int core, char *name,
 			struct vpu_algo **ralgo, struct vpu_user *user)
 {
 	struct vpu_algo *algo;
@@ -155,7 +156,7 @@ int vpu_find_algo_by_id(struct vpu_core *vpu_core, vpu_id_t id,
 	struct vpu_algo *algo;
 	struct list_head *head;
 	char *name;
-	int core = vpu_core->core;
+	unsigned int core = vpu_core->core;
 
 	if (id < 1)
 		goto err;
@@ -193,7 +194,7 @@ int vpu_find_algo_by_name(struct vpu_core *vpu_core, char *name,
 {
 	struct vpu_algo *algo;
 	struct list_head *head;
-	int core = vpu_core->core;
+	unsigned int core = vpu_core->core;
 
 	LOG_DBG("[vpu] %s +\n", __func__);
 
@@ -422,7 +423,7 @@ out:
 int vpu_free_algo_from_user(struct vpu_user *user,
 				struct vpu_create_algo *create_algo)
 {
-	int core = (int)create_algo->core;
+	unsigned int core = create_algo->core;
 	struct vpu_algo *ralgo;
 	vpu_id_t id;
 

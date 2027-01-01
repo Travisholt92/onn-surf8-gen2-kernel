@@ -522,7 +522,6 @@ void screen_logger_add_message(char *obj, enum message_mode mode,
 	int add_new = 1;
 	char *tmp1, *tmp2;
 	unsigned int len = 0;
-	int size = 0;
 
 	screen_logger_init();
 	list_for_each_entry(p, &logger_head.list, list) {
@@ -538,14 +537,9 @@ void screen_logger_add_message(char *obj, enum message_mode mode,
 			break;
 		case MESSAGE_APPEND:
 			len = strlen(p->message) + strlen(message);
-			size = sizeof(char) * (len + 1);
-			tmp1 = kmalloc(size, GFP_KERNEL);
-			if (tmp1 == NULL)
-				return;
-			memset(tmp1, 0, size);
+			tmp1 = kmalloc(sizeof(char) * (len + 1), GFP_KERNEL);
 			strncpy(tmp1, p->message, strlen(p->message));
 			strncat(tmp1, message, strlen(message));
-			tmp1[size - 1] = '\0';
 			tmp2 = p->message;
 			p->message = tmp1;
 			kfree(tmp2);

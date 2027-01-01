@@ -466,7 +466,7 @@ static struct debugfs_param param_files[] = {
 
 static void create_debugfs_params(struct vpu_device *vpu_device)
 {
-	int i = 0;
+	unsigned int i = 0;
 	struct dentry *debugfs_parent = vpu_device->debug_root;
 	struct dentry *debug_file;
 

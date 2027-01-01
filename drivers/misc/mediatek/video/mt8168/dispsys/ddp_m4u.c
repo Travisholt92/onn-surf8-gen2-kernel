@@ -359,11 +359,7 @@ int disp_hal_allocate_framebuffer(phys_addr_t pa_start, phys_addr_t pa_end,
 {
 	void *fb_va = NULL;
 
-#ifndef FREE_FB_BUFFER
 	fb_va = ioremap_nocache(pa_start, pa_end - pa_start + 1);
-#else
-	*va = (unsigned long)__va(pa_start);
-#endif
 	if (fb_va == NULL) {
 #ifdef CONFIG_BUILD_ARM_DTB_OVERLAY_IMAGE
 		pr_info("framebuffer may mapping, try vmap\n");

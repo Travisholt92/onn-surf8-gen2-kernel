@@ -270,7 +270,7 @@ static int pob_pfm_qos_cb(struct notifier_block *nb,
 	return NOTIFY_OK;
 }
 
-int __init pob_qos_pfm_init(struct dentry *pob_debugfs_dir)
+int __init pob_qos_pfm_init(void)
 {
 	_gpPOBQoSNtfWQ = create_singlethread_workqueue("pobqos_ntf_wq");
 	if (_gpPOBQoSNtfWQ == NULL)
@@ -568,7 +568,7 @@ int pob_qosbm_get_last_avg(int lastcount,
 }
 
 #if 0
-int __init pob_qos_pfm_init(struct dentry *pob_debugfs_dir)
+int __init pob_qos_pfm_init(void)
 {
 	return 0;
 }

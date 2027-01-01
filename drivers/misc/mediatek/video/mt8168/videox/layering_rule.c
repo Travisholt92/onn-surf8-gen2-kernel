@@ -144,6 +144,22 @@ static int layer_mapping_table[HRT_TB_NUM][TOTAL_OVL_LAYER_NUM] = {
 	{0x00010001, 0x00030003, 0x00030007, 0x0003000F, 0x0003001F, 0x0003001F,
 	0x0003001F, 0x0003001F, 0x0003001F, 0x0003001F},
 };
+#elif defined(CONFIG_MTK_DUAL_DISPLAY_SUPPORT) && \
+	(CONFIG_MTK_DUAL_DISPLAY_SUPPORT == 2)
+static int layer_mapping_table[HRT_TB_NUM][TOTAL_OVL_LAYER_NUM] = {
+	/* HRT_TB_TYPE_GENERAL */
+	{0x00010001, 0x00010003, 0x00010007, 0x0001000F, 0x0001000F, 0x0001000F,
+	0x0001000F, 0x0001000F, 0x0001000F, 0x0001000F, 0x0001000F, 0x0001000F},
+	/* HRT_TB_TYPE_RPO_L0 */
+	{0x00010001, 0x00030003, 0x00030007, 0x0003000F, 0x0003000F, 0x0003000F,
+	0x0003000F, 0x0003000F, 0x0003000F, 0x0003000F, 0x0003000F, 0x0003000F},
+	/* HRT_TB_TYPE_RPO_DIM_L0 */
+	{0x00010001, 0x00030003, 0x00030007, 0x0003000F, 0x0003000F, 0x0003000F,
+	0x0003000F, 0x0003000F, 0x0003000F, 0x0003000F, 0x0003000F, 0x0003000F},
+	/* HRT_TB_TYPE_RPO_BOTH */
+	{0x00010001, 0x00030003, 0x00030007, 0x0003000F, 0x0003000F, 0x0003000F,
+	0x0003000F, 0x0003000F, 0x0003000F, 0x0003000F, 0x0003000F, 0x0003000F},
+};
 #else
 static int layer_mapping_table[HRT_TB_NUM][TOTAL_OVL_LAYER_NUM] = {
 	/* HRT_TB_TYPE_GENERAL */
@@ -160,6 +176,7 @@ static int layer_mapping_table[HRT_TB_NUM][TOTAL_OVL_LAYER_NUM] = {
 	0x0003000F, 0x0003000F, 0x0003000F, 0x0003000F, 0x0003000F, 0x0003000F},
 };
 #endif
+
 /**
  * The larb mapping table represent the relation between LARB and OVL.
  */
@@ -178,6 +195,11 @@ static int ovl_mapping_table[HRT_TB_NUM] = {
 #elif defined(CONFIG_MTK_ROUND_CORNER_SUPPORT)
 static int ovl_mapping_table[HRT_TB_NUM] = {
 	0x00020012, 0x00020012, 0x00020012, 0x00020012,
+};
+#elif defined(CONFIG_MTK_DUAL_DISPLAY_SUPPORT) && \
+	(CONFIG_MTK_DUAL_DISPLAY_SUPPORT == 2)
+static int ovl_mapping_table[HRT_TB_NUM] = {
+	0x00010008, 0x00010008, 0x00010008, 0x00010008,
 };
 #else
 static int ovl_mapping_table[HRT_TB_NUM] = {
@@ -593,18 +615,13 @@ int set_emi_bound_tb(int idx, int num, int *val)
 
 void layering_rule_init(void)
 {
-	int opt = 0;
-
 	l_rule_info.primary_fps = 60;
 	register_layering_rule_ops(&l_rule_ops, &l_rule_info);
 
-	opt = disp_helper_get_option(DISP_OPT_RPO);
-	if (opt != -1)
-		set_layering_opt(LYE_OPT_RPO, opt);
-
-	opt = disp_helper_get_option(DISP_OPT_OVL_EXT_LAYER);
-	if (opt != -1)
-		set_layering_opt(LYE_OPT_EXT_LAYER, opt);
+	set_layering_opt(LYE_OPT_RPO,
+		disp_helper_get_option(DISP_OPT_RPO));
+	set_layering_opt(LYE_OPT_EXT_LAYER,
+		disp_helper_get_option(DISP_OPT_OVL_EXT_LAYER));
 }
 
 int layering_rule_get_mm_freq_table(enum HRT_OPP_LEVEL opp_level)
@@ -614,8 +631,7 @@ int layering_rule_get_mm_freq_table(enum HRT_OPP_LEVEL opp_level)
 	if (opp_level == HRT_OPP_LEVEL_DEFAULT) {
 		DISPINFO("skip opp level=%d\n", opp_level);
 		return 0;
-	} else if (opp_level > HRT_OPP_LEVEL_DEFAULT ||
-		opp_level == HRT_OPP_LEVEL_NUM) {
+	} else if (opp_level > HRT_OPP_LEVEL_DEFAULT) {
 		DISPERR("unsupport opp level=%d\n", opp_level);
 		return 0;
 	}

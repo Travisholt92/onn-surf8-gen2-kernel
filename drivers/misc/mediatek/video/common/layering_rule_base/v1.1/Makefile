@@ -11,28 +11,22 @@
 # GNU General Public License for more details.
 #
 
-# separate mt6833 from family mt6853
-ifeq (y, $(filter y, $(CONFIG_MACH_MT6833)))
-	MTK_PLATFORM := mt6833
-endif
+MTK_PLATFORM := $(subst ",,$(CONFIG_MTK_PLATFORM))
 
 obj-y += layering_rule_base.o
 
 ccflags-y += \
                                 -I$(srctree)/drivers/misc/mediatek/video/include     \
+                                -I$(srctree)/drivers/misc/mediatek/video/common/layering_rule_base/v1.1 \
                                 -I$(srctree)/drivers/misc/mediatek/video/common/IPv1     \
                                 -I$(srctree)/drivers/misc/mediatek/video/$(MTK_PLATFORM)/dispsys \
                                 -I$(srctree)/drivers/misc/mediatek/video/$(MTK_PLATFORM)/videox \
+                                -I$(srctree)/drivers/misc/mediatek/mmp/ \
                                 -I$(srctree)/drivers/misc/mediatek/sync/      \
                                 -I$(srctree)/drivers/misc/mediatek/lcm/inc/ \
 
-ifeq (y, $(filter y, $(CONFIG_MACH_MT6833)))
-ccflags-y += \
-                 -I$(srctree)/drivers/misc/mediatek/video/$(MTK_PLATFORM)/cmdq/v3/ \
-                 -I$(srctree)/drivers/misc/mediatek/video/$(MTK_PLATFORM)/cmdq/v3/$(MTK_PLATFORM)/
-else
 ccflags-y += \
                                 -I$(srctree)/drivers/misc/mediatek/cmdq/v3/ \
                                 -I$(srctree)/drivers/misc/mediatek/cmdq/v3/$(MTK_PLATFORM)/
-endif
+
 
