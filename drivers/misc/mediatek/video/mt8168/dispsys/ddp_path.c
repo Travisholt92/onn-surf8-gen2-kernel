@@ -944,8 +944,10 @@ int ddp_path_top_clock_off(void)
 	iommu_dev = disp_get_iommu_dev();
 
 	/*pm_runtime_put_sync larb0 will close smi common/com0/com1/larb0 clk*/
-	for (larb_idx = 0; larb_idx < DISP_LARB_COUNT; larb_idx++)
-		pm_runtime_put_sync(&iommu_dev->larb_pdev[larb_idx]->dev);
+	if (iommu_dev != NULL) {
+		for (larb_idx = 0; larb_idx < DISP_LARB_COUNT; larb_idx++)
+			pm_runtime_put_sync(&iommu_dev->larb_pdev[larb_idx]->dev);
+	}
 #endif
 
 	ddp_clk_disable_unprepare(CLK_MM_26M);

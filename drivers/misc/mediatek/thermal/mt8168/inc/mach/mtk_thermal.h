@@ -51,6 +51,7 @@ extern int mtktscpu_limited_dmips;
 
 /* Valid if it returns 1, invalid if it returns 0. */
 extern int tscpu_is_temp_valid(void);
+extern int tscpu_get_temperature_range(void);
 
 extern void get_thermal_slope_intercept
 (struct TS_PTPOD *ts_info, enum thermal_bank_name ts_bank);
