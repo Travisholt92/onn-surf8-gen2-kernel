@@ -10,7 +10,7 @@
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
  * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
-#include "imgsensor_cfg_table.h"
+
 #include <linux/platform_device.h>
 #include <linux/delay.h>
 #include <linux/cdev.h>
@@ -47,7 +47,7 @@
 #include "kd_camera_feature.h"
 #include "kd_imgsensor_errcode.h"
 
-
+#include "imgsensor_cfg_table.h"
 #include "imgsensor_sensor_list.h"
 #include "imgsensor_hw.h"
 #include "imgsensor_i2c.h"
@@ -55,7 +55,9 @@
 #include "imgsensor_clk.h"
 #include "imgsensor.h"
 
-#define PDAF_DATA_SIZE 4096
+#if defined(CONFIG_MTK_CAM_SECURITY_SUPPORT)
+#include "imgsensor_ca.h"
+#endif
 
 #ifdef CONFIG_MTK_SMI_EXT
 static int current_mmsys_clk = MMSYS_CLK_MEDIUM;
@@ -66,31 +68,25 @@ static int current_mmsys_clk = MMSYS_CLK_MEDIUM;
 /* #define CONFIG_CAM_TEMPERATURE_WORKQUEUE */
 #ifdef CONFIG_CAM_TEMPERATURE_WORKQUEUE
 static void cam_temperature_report_wq_routine(struct work_struct *);
-	struct delayed_work cam_temperature_wq;
+struct delayed_work cam_temperature_wq;
 #endif
 
 #define FEATURE_CONTROL_MAX_DATA_SIZE 128000
 
 struct platform_device *gpimgsensor_hw_platform_device;
 struct device *gimgsensor_device;
+
 /* 81 is used for V4L driver */
-static struct cdev *gpimgsensor_cdev;
-static struct class *gpimgsensor_class;
 
 static DEFINE_MUTEX(gimgsensor_mutex);
-
-struct IMGSENSOR  gimgsensor;
-struct IMGSENSOR *pgimgsensor = &gimgsensor;
-
-/*prevent imgsensor race condition in vulunerbility test*/
-struct mutex imgsensor_mutex;
-
-
 DEFINE_MUTEX(pinctrl_mutex);
 
-/************************************************************************
+struct IMGSENSOR gimgsensor;
+struct IMGSENSOR *pgimgsensor = &gimgsensor;
+
+/******************************************************************************
  * Profiling
- ************************************************************************/
+ ******************************************************************************/
 #define IMGSENSOR_PROF 1
 #if IMGSENSOR_PROF
 void IMGSENSOR_PROFILE_INIT(struct timeval *ptv)
@@ -105,33 +101,37 @@ void IMGSENSOR_PROFILE(struct timeval *ptv, char *tag)
 
 	do_gettimeofday(&tv);
 	time_interval =
-	    (tv.tv_sec - ptv->tv_sec) * 1000000 + (tv.tv_usec - ptv->tv_usec);
+	(tv.tv_sec - ptv->tv_sec) * 1000000 + (tv.tv_usec - ptv->tv_usec);
 
-	pr_info("[%s]Profile = %lu us\n", tag, time_interval);
+	cam_pr_debug("[%s]Profile = %lu us\n", tag, time_interval);
 }
 
 #else
-void IMGSENSOR_PROFILE_INIT(struct timeval *ptv) {}
-void IMGSENSOR_PROFILE(struct timeval *ptv, char *tag) {}
-#endif
-
-/************************************************************************
- * sensor function adapter
- ************************************************************************/
-#define IMGSENSOR_FUNCTION_ENTRY()    /*pr_info("[%s]:E\n",__FUNCTION__)*/
-#define IMGSENSOR_FUNCTION_EXIT()     /*pr_info("[%s]:X\n",__FUNCTION__)*/
-struct IMGSENSOR_SENSOR *
-imgsensor_sensor_get_inst(enum IMGSENSOR_SENSOR_IDX idx)
+void IMGSENSOR_PROFILE_INIT(struct timeval *ptv)
 {
-	if (idx < IMGSENSOR_SENSOR_IDX_MIN_NUM ||
-	    idx >= IMGSENSOR_SENSOR_IDX_MAX_NUM)
-		return NULL;
-	else
-		return &pgimgsensor->sensor[idx];
 }
 
-static void
-imgsensor_mutex_init(struct IMGSENSOR_SENSOR_INST *psensor_inst)
+void IMGSENSOR_PROFILE(struct timeval *ptv, char *tag)
+{
+}
+#endif
+
+/******************************************************************************
+ * sensor function adapter
+ ******************************************************************************/
+#define IMGSENSOR_FUNCTION_ENTRY()  /*cam_pr_info("[%s]:E\n",__FUNCTION__) */
+#define IMGSENSOR_FUNCTION_EXIT()   /*cam_pr_info("[%s]:X\n",__FUNCTION__) */
+
+struct IMGSENSOR_SENSOR
+*imgsensor_sensor_get_inst(enum IMGSENSOR_SENSOR_IDX idx)
+{
+	if (idx >= IMGSENSOR_SENSOR_IDX_MAX_NUM)
+		return NULL;
+	else
+		return &gimgsensor.sensor[idx];
+}
+
+static void imgsensor_mutex_init(struct IMGSENSOR_SENSOR_INST *psensor_inst)
 {
 	mutex_init(&psensor_inst->sensor_mutex);
 }
@@ -162,80 +162,75 @@ static void imgsensor_mutex_unlock(struct IMGSENSOR_SENSOR_INST *psensor_inst)
 #endif
 }
 
-MINT32
-imgsensor_sensor_open(struct IMGSENSOR_SENSOR *psensor)
+MINT32 imgsensor_sensor_open(struct IMGSENSOR_SENSOR *psensor)
 {
 	MINT32 ret = ERROR_NONE;
+#if defined(CONFIG_MTK_CAM_SECURITY_SUPPORT)
+	MINT32 ret_sec = ERROR_NONE;
+	struct command_params c_params = {0};
+#endif
+	struct IMGSENSOR             *pimgsensor   = &gimgsensor;
 	struct IMGSENSOR_SENSOR_INST *psensor_inst = &psensor->inst;
 	struct SENSOR_FUNCTION_STRUCT *psensor_func =  psensor->pfunc;
 
 #ifdef CONFIG_MTK_CCU
 	struct ccu_sensor_info ccuSensorInfo;
 	enum IMGSENSOR_SENSOR_IDX sensor_idx = psensor->inst.sensor_idx;
-	struct i2c_client *pi2c_client = NULL;
 #endif
 
 	IMGSENSOR_FUNCTION_ENTRY();
 
-	if (psensor_func &&
-	    psensor_func->SensorOpen &&
-	    psensor_inst) {
+	if (psensor_func && psensor_func->SensorOpen && psensor_inst) {
 
 		/* turn on power */
 		IMGSENSOR_PROFILE_INIT(&psensor_inst->profile_time);
-		if (pgimgsensor->imgsensor_oc_irq_enable != NULL)
-			pgimgsensor->imgsensor_oc_irq_enable(
-					psensor->inst.sensor_idx, false);
 
-		ret = imgsensor_hw_power(&pgimgsensor->hw,
-		    psensor,
-		    psensor_inst->psensor_name,
-		    IMGSENSOR_HW_POWER_STATUS_ON);
+		ret = imgsensor_hw_power(&pimgsensor->hw,
+				psensor,
+				IMGSENSOR_HW_POWER_STATUS_ON);
 
 		if (ret != IMGSENSOR_RETURN_SUCCESS) {
-			pr_err("[%s]", __func__);
-			return -EIO;
+			cam_pr_err("[%s]", __func__);
+			return ret;
 		}
 		/* wait for power stable */
-		mDELAY(5);
+		mdelay(5);
 
 		IMGSENSOR_PROFILE(&psensor_inst->profile_time,
-		    "kdCISModulePowerOn");
+			"kdCISModulePowerOn");
 
 		imgsensor_mutex_lock(psensor_inst);
 
 		psensor_func->psensor_inst = psensor_inst;
-		ret = psensor_func->SensorOpen();
-		if (ret != ERROR_NONE) {
-			imgsensor_hw_power(&pgimgsensor->hw,
-			    psensor,
-			    psensor_inst->psensor_name,
-			    IMGSENSOR_HW_POWER_STATUS_OFF);
 
-			pr_err("SensorOpen fail");
+#if defined(CONFIG_MTK_CAM_SECURITY_SUPPORT)
+	cam_pr_info("%s secure state %d", __func__,
+		(int)(&gimgsensor)->imgsensor_sec_flag);
+		if ((&gimgsensor)->imgsensor_sec_flag) {
+			ret = imgsensor_ca_invoke_command(
+				IMGSENSOR_TEE_CMD_OPEN, c_params, &ret_sec);
+
+		} else {
+#endif
+			ret = psensor_func->SensorOpen();
+#if defined(CONFIG_MTK_CAM_SECURITY_SUPPORT)
+		}
+#endif
+
+		if (ret != ERROR_NONE) {
+			imgsensor_hw_power(&pimgsensor->hw,
+				psensor,
+				IMGSENSOR_HW_POWER_STATUS_OFF);
+			cam_pr_err("SensorOpen fail");
 		} else {
 			psensor_inst->state = IMGSENSOR_STATE_OPEN;
 #ifdef CONFIG_MTK_CCU
 			ccuSensorInfo.slave_addr =
-			    (psensor_inst->i2c_cfg.pinst->msg->addr << 1);
-
+				(psensor_inst->i2c_cfg.pinst->msg->addr << 1);
 			ccuSensorInfo.sensor_name_string =
-			    (char *)(psensor_inst->psensor_name);
-
-			pi2c_client = psensor_inst->i2c_cfg.pinst->pi2c_client;
-			if (pi2c_client)
-				ccuSensorInfo.i2c_id =
-					(((struct mt_i2c *) i2c_get_adapdata(
-						pi2c_client->adapter))->id);
-			else
-				ccuSensorInfo.i2c_id = -1;
-
+				(char *)(psensor_inst->psensor_list->name);
 			ccu_set_sensor_info(sensor_idx, &ccuSensorInfo);
 #endif
-			if (pgimgsensor->imgsensor_oc_irq_enable != NULL)
-				pgimgsensor->imgsensor_oc_irq_enable(
-						psensor->inst.sensor_idx, true);
-
 		}
 
 		imgsensor_mutex_unlock(psensor_inst);
@@ -245,15 +240,15 @@ imgsensor_sensor_open(struct IMGSENSOR_SENSOR *psensor)
 
 	IMGSENSOR_FUNCTION_EXIT();
 
-	return ret ? -EIO : ret;
+	return ret;
 }
 
 MUINT32
 imgsensor_sensor_get_info(
-	struct IMGSENSOR_SENSOR *psensor,
-	MUINT32 ScenarioId,
-	MSDK_SENSOR_INFO_STRUCT *pSensorInfo,
-	MSDK_SENSOR_CONFIG_STRUCT *pSensorConfigData)
+		struct IMGSENSOR_SENSOR *psensor,
+		MUINT32 ScenarioId,
+		MSDK_SENSOR_INFO_STRUCT *pSensorInfo,
+		MSDK_SENSOR_CONFIG_STRUCT *pSensorConfigData)
 {
 	MUINT32 ret = ERROR_NONE;
 	struct IMGSENSOR_SENSOR_INST *psensor_inst = &psensor->inst;
@@ -272,12 +267,12 @@ imgsensor_sensor_get_info(
 		psensor_func->psensor_inst = psensor_inst;
 
 		ret = psensor_func->SensorGetInfo(
-		    (enum MSDK_SCENARIO_ID_ENUM)(ScenarioId),
+		    (enum MSDK_SCENARIO_ID_ENUM) (ScenarioId),
 		    pSensorInfo,
 		    pSensorConfigData);
-
 		if (ret != ERROR_NONE)
-			pr_err("[%s] SensorGetInfo failed\n", __func__);
+
+			cam_pr_err("[%s] SensorGetInfo failed\n", __func__);
 
 		imgsensor_mutex_unlock(psensor_inst);
 	}
@@ -289,8 +284,8 @@ imgsensor_sensor_get_info(
 
 MUINT32
 imgsensor_sensor_get_resolution(
-	struct IMGSENSOR_SENSOR *psensor,
-	MSDK_SENSOR_RESOLUTION_INFO_STRUCT *pSensorResolution)
+		struct IMGSENSOR_SENSOR *psensor,
+		MSDK_SENSOR_RESOLUTION_INFO_STRUCT *pSensorResolution)
 {
 	MUINT32 ret = ERROR_NONE;
 	struct IMGSENSOR_SENSOR_INST *psensor_inst = &psensor->inst;
@@ -308,7 +303,7 @@ imgsensor_sensor_get_resolution(
 
 		ret = psensor_func->SensorGetResolution(pSensorResolution);
 		if (ret != ERROR_NONE)
-			pr_err("[%s]\n", __func__);
+			cam_pr_err("[%s]\n", __func__);
 
 		imgsensor_mutex_unlock(psensor_inst);
 	}
@@ -320,12 +315,16 @@ imgsensor_sensor_get_resolution(
 
 MUINT32
 imgsensor_sensor_feature_control(
-	struct IMGSENSOR_SENSOR *psensor,
-	MSDK_SENSOR_FEATURE_ENUM FeatureId,
-	MUINT8 *pFeaturePara,
-	MUINT32 *pFeatureParaLen)
+		struct IMGSENSOR_SENSOR *psensor,
+		MSDK_SENSOR_FEATURE_ENUM FeatureId,
+		MUINT8 *pFeaturePara,
+		MUINT32 *pFeatureParaLen)
 {
 	MUINT32 ret = ERROR_NONE;
+#if defined(CONFIG_MTK_CAM_SECURITY_SUPPORT)
+	MINT32 ret_sec = ERROR_NONE;
+	struct command_params c_params;
+#endif
 	struct IMGSENSOR_SENSOR_INST  *psensor_inst = &psensor->inst;
 	struct SENSOR_FUNCTION_STRUCT *psensor_func =  psensor->pfunc;
 
@@ -338,14 +337,26 @@ imgsensor_sensor_feature_control(
 		imgsensor_mutex_lock(psensor_inst);
 
 		psensor_func->psensor_inst = psensor_inst;
+#if defined(CONFIG_MTK_CAM_SECURITY_SUPPORT)
+	cam_pr_info("%s secure state %d", __func__,
+		(int)(&gimgsensor)->imgsensor_sec_flag);
+	if ((&gimgsensor)->imgsensor_sec_flag) {
 
+		c_params.param0 = (void *)FeatureId;
+		c_params.param1 = (void *)pFeaturePara;
+		c_params.param2 = (void *)pFeatureParaLen;
+		ret = imgsensor_ca_invoke_command(
+			IMGSENSOR_TEE_CMD_FEATURE_CONTROL, c_params, &ret_sec);
+
+	} else {
+#endif
 		ret = psensor_func->SensorFeatureControl(
-		    FeatureId,
-		    pFeaturePara,
-		    pFeatureParaLen);
-
+			FeatureId, pFeaturePara, pFeatureParaLen);
+#if defined(CONFIG_MTK_CAM_SECURITY_SUPPORT)
+	}
+#endif
 		if (ret != ERROR_NONE)
-			pr_err("[%s]\n", __func__);
+			cam_pr_err("[%s]\n", __func__);
 
 		imgsensor_mutex_unlock(psensor_inst);
 	}
@@ -361,6 +372,10 @@ imgsensor_sensor_control(
 	enum MSDK_SCENARIO_ID_ENUM ScenarioId)
 {
 	MUINT32 ret = ERROR_NONE;
+#if defined(CONFIG_MTK_CAM_SECURITY_SUPPORT)
+	MINT32 ret_sec = ERROR_NONE;
+	struct command_params c_params;
+#endif
 	struct IMGSENSOR_SENSOR_INST *psensor_inst = &psensor->inst;
 	struct SENSOR_FUNCTION_STRUCT *psensor_func =  psensor->pfunc;
 
@@ -380,12 +395,25 @@ imgsensor_sensor_control(
 		psensor_func->psensor_inst = psensor_inst;
 		psensor_func->ScenarioId = ScenarioId;
 
-		ret = psensor_func->SensorControl(ScenarioId,
-		    &image_window,
-		    &sensor_config_data);
+#if defined(CONFIG_MTK_CAM_SECURITY_SUPPORT)
+	cam_pr_info("%s secure state %d", __func__,
+		(int)(&gimgsensor)->imgsensor_sec_flag);
+	if ((&gimgsensor)->imgsensor_sec_flag) {
+		c_params.param0 = (void *)ScenarioId;
+		c_params.param1 = (void *)&image_window;
+		c_params.param2 = (void *)&sensor_config_data;
+		ret = imgsensor_ca_invoke_command(
+			IMGSENSOR_TEE_CMD_CONTROL, c_params, &ret_sec);
 
+	} else {
+#endif
+		ret = psensor_func->SensorControl(
+			ScenarioId, &image_window, &sensor_config_data);
+#if defined(CONFIG_MTK_CAM_SECURITY_SUPPORT)
+	}
+#endif
 		if (ret != ERROR_NONE)
-			pr_err("[%s]\n", __func__);
+			cam_pr_err("[%s]\n", __func__);
 
 		imgsensor_mutex_unlock(psensor_inst);
 
@@ -399,10 +427,14 @@ imgsensor_sensor_control(
 	return ret;
 }
 
-MINT32
-imgsensor_sensor_close(struct IMGSENSOR_SENSOR *psensor)
+MINT32 imgsensor_sensor_close(struct IMGSENSOR_SENSOR *psensor)
 {
 	MINT32 ret = ERROR_NONE;
+#if defined(CONFIG_MTK_CAM_SECURITY_SUPPORT)
+	MINT32 ret_sec = ERROR_NONE;
+	struct command_params c_params = {0};
+#endif
+	struct IMGSENSOR *pimgsensor = &gimgsensor;
 	struct IMGSENSOR_SENSOR_INST  *psensor_inst = &psensor->inst;
 	struct SENSOR_FUNCTION_STRUCT *psensor_func =  psensor->pfunc;
 
@@ -415,16 +447,26 @@ imgsensor_sensor_close(struct IMGSENSOR_SENSOR *psensor)
 		imgsensor_mutex_lock(psensor_inst);
 
 		psensor_func->psensor_inst = psensor_inst;
-
-		ret = psensor_func->SensorClose();
-		if (ret != ERROR_NONE) {
-			pr_err("[%s]", __func__);
+#if defined(CONFIG_MTK_CAM_SECURITY_SUPPORT)
+		cam_pr_info("%s secure state %d", __func__,
+			(int)(&gimgsensor)->imgsensor_sec_flag);
+		if ((&gimgsensor)->imgsensor_sec_flag) {
+			ret = imgsensor_ca_invoke_command(
+				IMGSENSOR_TEE_CMD_CLOSE, c_params, &ret_sec);
 		} else {
+#endif
+			ret = psensor_func->SensorClose();
+#if defined(CONFIG_MTK_CAM_SECURITY_SUPPORT)
+		}
+#endif
+		if (ret != ERROR_NONE) {
+			cam_pr_err("[%s]", __func__);
+		} else {
+			imgsensor_hw_power(&pimgsensor->hw,
+				psensor,
+				IMGSENSOR_HW_POWER_STATUS_OFF);
+
 			psensor_inst->state = IMGSENSOR_STATE_CLOSE;
-			imgsensor_hw_power(&pgimgsensor->hw,
-			    psensor,
-			    psensor_inst->psensor_name,
-			    IMGSENSOR_HW_POWER_STATUS_OFF);
 		}
 
 		imgsensor_mutex_unlock(psensor_inst);
@@ -432,145 +474,148 @@ imgsensor_sensor_close(struct IMGSENSOR_SENSOR *psensor)
 
 	IMGSENSOR_FUNCTION_EXIT();
 
-	return ret ? -EIO : ret;
+	return ret;
 }
 
-/************************************************************************
+static void imgsensor_init_sensor_list(void)
+{
+	int i = 0;
+	int ret;
+	struct IMGSENSOR             *pimgsensor   = &gimgsensor;
+	struct IMGSENSOR_SENSOR_LIST *psensor_list =  gimgsensor_sensor_list;
+	const char *penable_sensor = NULL;
+	struct device_node *of_node
+		= of_find_compatible_node(NULL, NULL, "mediatek,camera_hw");
+
+	ret = of_property_read_string(of_node, "cust-sensor", &penable_sensor);
+	if (ret < 0) {
+		cam_pr_debug("Property cust-sensor not defined: %s\n",
+			penable_sensor);
+		while (psensor_list->id && i < MAX_NUM_OF_SUPPORT_SENSOR) {
+			pimgsensor->psensor_list[i] = psensor_list;
+			i++;
+			psensor_list++;
+		}
+	} else {
+		cam_pr_debug("Customizedsensors: %s\n", penable_sensor);
+		while (psensor_list->id && i < MAX_NUM_OF_SUPPORT_SENSOR) {
+			if (strstr(penable_sensor, psensor_list->name)) {
+				pimgsensor->psensor_list[i] = psensor_list;
+				i++;
+			}
+			psensor_list++;
+		}
+	}
+}
+
+/******************************************************************************
  * imgsensor_check_is_alive
- ************************************************************************/
+ ******************************************************************************/
 static inline int imgsensor_check_is_alive(struct IMGSENSOR_SENSOR *psensor)
 {
-	struct IMGSENSOR_SENSOR_INST  *psensor_inst = &psensor->inst;
 	UINT32 err = 0;
+	enum IMGSENSOR_RETURN ret;
 	MUINT32 sensorID = 0;
 	MUINT32 retLen = sizeof(MUINT32);
+	struct IMGSENSOR *pimgsensor = &gimgsensor;
+	struct IMGSENSOR_SENSOR_INST *psensor_inst = &psensor->inst;
 
 	IMGSENSOR_PROFILE_INIT(&psensor_inst->profile_time);
 
-	err = imgsensor_hw_power(&pgimgsensor->hw,
-				psensor,
-				psensor_inst->psensor_name,
-				IMGSENSOR_HW_POWER_STATUS_ON);
-
-	if (err == IMGSENSOR_RETURN_SUCCESS)
-		imgsensor_sensor_feature_control(
+	ret = imgsensor_hw_power(&pimgsensor->hw,
 			psensor,
-			SENSOR_FEATURE_CHECK_SENSOR_ID,
-			(MUINT8 *)&sensorID,
-			&retLen);
+			IMGSENSOR_HW_POWER_STATUS_ON);
 
+	if (ret == IMGSENSOR_RETURN_SUCCESS)
+		imgsensor_sensor_feature_control(psensor,
+			SENSOR_FEATURE_CHECK_SENSOR_ID,
+			(MUINT8 *)&sensorID, &retLen);
+
+	/* not implement this feature ID */
 	if (sensorID == 0 || sensorID == 0xFFFFFFFF) {
-		pr_info("Fail to get sensor ID %x\n", sensorID);
+		cam_pr_err("Fail to get sensor ID %x\n", sensorID);
 		err = ERROR_SENSOR_CONNECT_FAIL;
 	} else {
-		pr_info(" Sensor found ID = 0x%x\n", sensorID);
+		cam_pr_debug("Sensor found ID = 0x%x\n", sensorID);
 		err = ERROR_NONE;
 	}
-
 	if (err != ERROR_NONE)
-		pr_info("ERROR: No imgsensor alive\n");
+		cam_pr_err("ERROR:%s, No imgsensor alive\n", __func__);
 
-	imgsensor_hw_power(&pgimgsensor->hw,
-	    psensor,
-	    psensor_inst->psensor_name,
-	    IMGSENSOR_HW_POWER_STATUS_OFF);
+	if (ret == IMGSENSOR_RETURN_SUCCESS)
+		imgsensor_hw_power(&pimgsensor->hw,
+			psensor,
+			IMGSENSOR_HW_POWER_STATUS_OFF);
 
 	IMGSENSOR_PROFILE(&psensor_inst->profile_time, "CheckIsAlive");
 
-	return err ? -EIO:err;
+	return err ? -EIO : err;
 }
 
-/************************************************************************
+/******************************************************************************
  * imgsensor_set_driver
- ************************************************************************/
+ ******************************************************************************/
 int imgsensor_set_driver(struct IMGSENSOR_SENSOR *psensor)
 {
 	u32 drv_idx = 0;
 	int ret = -EIO;
-
-	struct IMGSENSOR_SENSOR_INST    *psensor_inst = &psensor->inst;
-	struct IMGSENSOR_INIT_FUNC_LIST *pSensorList  = kdSensorList;
-#define TOSTRING(value)           #value
-#define STRINGIZE(stringizedName) TOSTRING(stringizedName)
-
-	char *psensor_list_config = NULL, *psensor_list = NULL;
+	int i = 0;
+	int j = 0;
+	char *driver_name = NULL;
+	struct IMGSENSOR *pimgsensor = &gimgsensor;
+	struct IMGSENSOR_SENSOR_INST *psensor_inst = &psensor->inst;
+	struct IMGSENSOR_SENSOR_LIST *pSensorList = gimgsensor_sensor_list;
+	#define TOSTRING(value)           #value
+	#define STRINGIZE(stringizedName) TOSTRING(stringizedName)
+	char *psensor_list_config = NULL;
 	char *sensor_configs = STRINGIZE(CONFIG_CUSTOM_KERNEL_IMGSENSOR);
-
 	static int orderedSearchList[MAX_NUM_OF_SUPPORT_SENSOR] = {-1};
 	static bool get_search_list = true;
-	unsigned int i = 0;
-	unsigned int j = 0;
-	char *driver_name = NULL;
 
 	imgsensor_mutex_init(psensor_inst);
-	imgsensor_i2c_init(&psensor_inst->i2c_cfg,
-	imgsensor_custom_config[
-	(unsigned int)psensor->inst.sensor_idx].i2c_dev);
-
+	if (psensor_inst->sensor_idx >= IMGSENSOR_SENSOR_IDX_MIN_NUM &&
+		 psensor_inst->sensor_idx < IMGSENSOR_SENSOR_IDX_MAX_NUM)
+		imgsensor_i2c_init(&psensor_inst->i2c_cfg,
+		imgsensor_custom_config[psensor_inst->sensor_idx].i2c_dev);
 	imgsensor_i2c_filter_msg(&psensor_inst->i2c_cfg, true);
 
 	if (get_search_list) {
-		psensor_list = psensor_list_config =
-		    kmalloc(strlen(sensor_configs)-1, GFP_KERNEL);
-
+		psensor_list_config =
+			kmalloc(strlen(sensor_configs)-1, GFP_KERNEL);
 		if (psensor_list_config) {
+			char *tmp_psensor_list_config = NULL;
+
 			for (j = 0; j < MAX_NUM_OF_SUPPORT_SENSOR; j++)
 				orderedSearchList[j] = -1;
-
 			memcpy(psensor_list_config,
-			    sensor_configs+1,
-			    strlen(sensor_configs)-2);
-
+				sensor_configs+1,
+				strlen(sensor_configs)-2);
 			*(psensor_list_config+strlen(sensor_configs)-2) = '\0';
-
-			pr_info("sensor_list %s\n", psensor_list_config);
-			driver_name = strsep(&psensor_list_config, " \0");
+			tmp_psensor_list_config = psensor_list_config;
+			cam_pr_info("sensor_list %s\n", psensor_list_config);
+			driver_name = strsep(&tmp_psensor_list_config, " \0");
+			cam_pr_err("drv_name: [%s]\n", driver_name);
 
 			while (driver_name != NULL) {
 				for (j = 0;
-				    j < MAX_NUM_OF_SUPPORT_SENSOR;
-				    j++) {
+					j < MAX_NUM_OF_SUPPORT_SENSOR;
+					j++) {
 					if (pSensorList[j].init == NULL)
 						break;
 					else if (!strcmp(
-						    driver_name,
-						    pSensorList[j].name)) {
+							driver_name,
+							pSensorList[j].name)) {
 						orderedSearchList[i++] = j;
 						break;
 					}
 				}
 				driver_name =
-				    strsep(&psensor_list_config, " \0");
+					strsep(&tmp_psensor_list_config, " \0");
 			}
 			get_search_list = false;
 		}
-		kfree(psensor_list);
+		kfree(psensor_list_config);
 	}
-
-
-
-	/*pr_debug("get_search_list %d,\n %d %d %d %d\n %d %d %d %d\n",
-	 *   get_search_list,
-	 *   orderedSearchList[0],
-	 *   orderedSearchList[1],
-	 *   orderedSearchList[2],
-	 *   orderedSearchList[3],
-	 *   orderedSearchList[4],
-	 *   orderedSearchList[5],
-	 *   orderedSearchList[6],
-	 *   orderedSearchList[7]);
-	 */
-
-	/*pr_debug(" %d %d %d %d\n %d %d %d %d\n",
-	 *   orderedSearchList[8],
-	 *   orderedSearchList[9],
-	 *   orderedSearchList[10],
-	 *   orderedSearchList[11],
-	 *   orderedSearchList[12],
-	 *   orderedSearchList[13],
-	 *   orderedSearchList[14],
-	 *   orderedSearchList[15]);
-	 */
 
 	for (i = 0; i < MAX_NUM_OF_SUPPORT_SENSOR; i++) {
 		/*pr_debug("orderedSearchList[%d]=%d\n",
@@ -582,43 +627,43 @@ int imgsensor_set_driver(struct IMGSENSOR_SENSOR *psensor)
 		if (pSensorList[drv_idx].init) {
 			pSensorList[drv_idx].init(&psensor->pfunc);
 			if (psensor->pfunc) {
-				/* get sensor name */
+				/* get sensor list and sensor name */
+				psensor_inst->psensor_list
+					= pimgsensor->psensor_list[drv_idx];
 				psensor_inst->psensor_name =
-				    (char *)pSensorList[drv_idx].name;
+					(char *)pSensorList[drv_idx].name;
 #ifdef IMGSENSOR_LEGACY_COMPAT
 				psensor_inst->status.arch =
-				    psensor->pfunc->arch;
+					psensor->pfunc->arch;
 #endif
 				if (!imgsensor_check_is_alive(psensor)) {
-					pr_info(
-					    "[%s]:[%d][%d][%s]\n",
-					    __func__,
-					    psensor->inst.sensor_idx,
-					    drv_idx,
-					    psensor_inst->psensor_name);
-
+					cam_pr_err(
+						"[%s]:[%d][%d][%s]\n",
+						__func__,
+						psensor->inst.sensor_idx,
+						drv_idx,
+						psensor_inst->psensor_name);
 					ret = drv_idx;
 					break;
 				}
 			} else {
-				pr_err(
-				    "ERROR:NULL g_pInvokeSensorFunc[%d][%d]\n",
-				    psensor->inst.sensor_idx,
-				    drv_idx);
+				cam_pr_err(
+					"ERROR:NULL g_pInvokeSensorFunc[%d][%d]\n",
+					psensor->inst.sensor_idx,
+					drv_idx);
 			}
 		} else {
-			pr_err("ERROR:NULL sensor list[%d]\n", drv_idx);
+			cam_pr_err("ERROR:NULL sensor list[%d]\n", drv_idx);
 		}
-
 	}
 	imgsensor_i2c_filter_msg(&psensor_inst->i2c_cfg, false);
 
 	return ret;
 }
 
-/************************************************************************
+/*******************************************************************************
  * adopt_CAMERA_HW_GetInfo
- ************************************************************************/
+ ******************************************************************************/
 static inline int adopt_CAMERA_HW_GetInfo(void *pBuf)
 {
 	struct IMGSENSOR_GET_CONFIG_INFO_STRUCT *pSensorGetInfo;
@@ -632,13 +677,13 @@ static inline int adopt_CAMERA_HW_GetInfo(void *pBuf)
 	if (pSensorGetInfo == NULL ||
 	     pSensorGetInfo->pInfo == NULL ||
 	     pSensorGetInfo->pConfig == NULL) {
-		pr_debug("[CAMERA_HW] NULL arg.\n");
+		cam_pr_err("[CAMERA_HW] NULL arg.\n");
 		return -EFAULT;
 	}
 
 	psensor = imgsensor_sensor_get_inst(pSensorGetInfo->SensorId);
 	if (psensor == NULL) {
-		pr_debug("[CAMERA_HW] NULL psensor.\n");
+		cam_pr_err("[CAMERA_HW] NULL psensor.\n");
 		return -EFAULT;
 	}
 
@@ -652,7 +697,7 @@ static inline int adopt_CAMERA_HW_GetInfo(void *pBuf)
 	if (pInfo == NULL || pConfig == NULL) {
 		kfree(pInfo);
 		kfree(pConfig);
-		pr_err(" ioctl allocate mem failed\n");
+		cam_pr_err(" ioctl allocate mem failed\n");
 		return -ENOMEM;
 	}
 
@@ -661,12 +706,12 @@ static inline int adopt_CAMERA_HW_GetInfo(void *pBuf)
 
 	imgsensor_sensor_get_info(psensor, *pScenarioId, pInfo, pConfig);
 
-    /* SenorInfo */
+	/* SenorInfo */
 	if (copy_to_user((void __user *)(pSensorGetInfo->pInfo),
-	    (void *)pInfo,
-	    sizeof(MSDK_SENSOR_INFO_STRUCT))) {
+		(void *)pInfo,
+		sizeof(MSDK_SENSOR_INFO_STRUCT))) {
 
-		pr_err("[CAMERA_HW][info] ioctl copy to user failed\n");
+		cam_pr_err("[CAMERA_HW][info] ioctl copy to user failed\n");
 		if (pInfo != NULL)
 			kfree(pInfo);
 		if (pConfig != NULL)
@@ -674,12 +719,12 @@ static inline int adopt_CAMERA_HW_GetInfo(void *pBuf)
 		return -EFAULT;
 	}
 
-    /* SensorConfig */
+	/* SensorConfig */
 	if (copy_to_user((void __user *) (pSensorGetInfo->pConfig),
-	    (void *)pConfig,
-	    sizeof(MSDK_SENSOR_CONFIG_STRUCT))) {
+		(void *)pConfig,
+		sizeof(MSDK_SENSOR_CONFIG_STRUCT))) {
 
-		pr_debug("[CAMERA_HW][config] ioctl copy to user failed\n");
+		cam_pr_err("[CAMERA_HW][config] ioctl copy to user failed\n");
 
 		if (pInfo != NULL)
 			kfree(pInfo);
@@ -695,8 +740,7 @@ static inline int adopt_CAMERA_HW_GetInfo(void *pBuf)
 
 MUINT32 Get_Camera_Temperature(
 	enum CAMERA_DUAL_CAMERA_SENSOR_ENUM senDevId,
-	MUINT8 *valid,
-	MUINT32 *temp)
+	MUINT8 *valid, MUINT32 *temp)
 {
 	MUINT32 ret = IMGSENSOR_RETURN_SUCCESS;
 	MUINT32 FeatureParaLen = 0;
@@ -707,23 +751,25 @@ MUINT32 Get_Camera_Temperature(
 	if (valid == NULL || temp == NULL || psensor == NULL)
 		return IMGSENSOR_RETURN_ERROR;
 
-	*valid =
-	    SENSOR_TEMPERATURE_NOT_SUPPORT_THERMAL |
-	    SENSOR_TEMPERATURE_NOT_POWER_ON;
+	*valid = SENSOR_TEMPERATURE_NOT_SUPPORT_THERMAL |
+		SENSOR_TEMPERATURE_NOT_POWER_ON;
 	*temp  = 0;
 
 	psensor_inst = &psensor->inst;
 
 	FeatureParaLen = sizeof(MUINT32);
 
-	/* In close state the temperature is not valid */
+	/* Sensor is not in close state, where in close state */
+	/* the temperature is not valid */
 	if (psensor_inst->state != IMGSENSOR_STATE_CLOSE) {
 		ret = imgsensor_sensor_feature_control(psensor,
-		    SENSOR_FEATURE_GET_TEMPERATURE_VALUE,
-		    (MUINT8 *)temp,
-		    (MUINT32 *)&FeatureParaLen);
+			SENSOR_FEATURE_GET_TEMPERATURE_VALUE,
+			(MUINT8 *)temp,
+			(MUINT32 *)&FeatureParaLen);
 
-		pr_debug("senDevId(%d), temperature(%d)\n", senDevId, *temp);
+		cam_pr_debug("senDevId(%d), temperature(%d)\n",
+			senDevId,
+			*temp);
 
 		*valid &= ~SENSOR_TEMPERATURE_NOT_POWER_ON;
 
@@ -738,63 +784,49 @@ MUINT32 Get_Camera_Temperature(
 EXPORT_SYMBOL(Get_Camera_Temperature);
 
 #ifdef CONFIG_CAM_TEMPERATURE_WORKQUEUE
-static void cam_temperature_report_wq_routine(
-	struct work_struct *data)
+static void cam_temperature_report_wq_routine(struct work_struct *data)
 {
-	MUINT8 valid[4] = {0, 0, 0, 0};
-	MUINT32 temp[4] = {0, 0, 0, 0};
+	MUINT8 valid[3] = {0, 0, 0};
+	MUINT32 temp[3] = {0, 0, 0};
 	MUINT32 ret = 0;
 
-	pr_debug("Temperature Meter Report.\n");
+	cam_pr_debug("Temperature Meter Report.\n");
 
 	/* Main cam */
 	ret = Get_Camera_Temperature(
-	    DUAL_CAMERA_MAIN_SENSOR,
-	    &valid[0],
-	    &temp[0]);
-
-	pr_info("senDevId(%d), valid(%d), temperature(%d)\n",
-				DUAL_CAMERA_MAIN_SENSOR, valid[0], temp[0]);
+		DUAL_CAMERA_MAIN_SENSOR, &valid[0], &temp[0]);
+	cam_pr_info("senDevId(%d), valid(%d), temperature(%d)\n",
+		DUAL_CAMERA_MAIN_SENSOR, valid[0], temp[0]);
 
 	if (ret != ERROR_NONE)
-		pr_err("Get Main cam temperature error(%d)!\n", ret);
+		cam_pr_err("Get Main cam temperature error(%d)!\n", ret);
 
 	/* Sub cam */
 	ret = Get_Camera_Temperature(
-	    DUAL_CAMERA_SUB_SENSOR,
-	    &valid[1],
-	    &temp[1]);
-
-	pr_info("senDevId(%d), valid(%d), temperature(%d)\n",
-				DUAL_CAMERA_SUB_SENSOR, valid[1], temp[1]);
+		DUAL_CAMERA_SUB_SENSOR, &valid[1], &temp[1]);
+	cam_pr_info("senDevId(%d), valid(%d), temperature(%d)\n",
+		DUAL_CAMERA_SUB_SENSOR, valid[1], temp[1]);
 
 	if (ret != ERROR_NONE)
-		pr_err("Get Sub cam temperature error(%d)!\n", ret);
+		cam_pr_err("Get Sub cam temperature error(%d)!\n", ret);
 
 	/* Main2 cam */
 	ret = Get_Camera_Temperature(
-	    DUAL_CAMERA_MAIN_2_SENSOR,
-	    &valid[2],
-	    &temp[2]);
-
-	pr_info("senDevId(%d), valid(%d), temperature(%d)\n",
-				DUAL_CAMERA_MAIN_2_SENSOR, valid[2], temp[2]);
+		DUAL_CAMERA_MAIN_2_SENSOR, &valid[2], &temp[2]);
+	cam_pr_info("senDevId(%d), valid(%d), temperature(%d)\n",
+		DUAL_CAMERA_MAIN_2_SENSOR, valid[2], temp[2]);
 
 	if (ret != ERROR_NONE)
-		pr_err("Get Main2 cam temperature error(%d)!\n", ret);
+		cam_pr_err("Get Main2 cam temperature error(%d)!\n", ret);
 
 	ret = Get_Camera_Temperature(
-	    DUAL_CAMERA_SUB_2_SENSOR,
-	    &valid[3],
-	    &temp[3]);
-
-	pr_info("senDevId(%d), valid(%d), temperature(%d)\n",
-				DUAL_CAMERA_SUB_2_SENSOR, valid[3], temp[3]);
+		DUAL_CAMERA_SUB_2_SENSOR, &valid[3], &temp[3]);
+	cam_pr_info("senDevId(%d), valid(%d), temperature(%d)\n",
+		DUAL_CAMERA_SUB_2_SENSOR, valid[3], temp[3]);
 
 	if (ret != ERROR_NONE)
-		pr_err("Get Sub2 cam temperature error(%d)!\n", ret);
+		cam_pr_err("Get Sub2 cam temperature error(%d)!\n", ret);
 	schedule_delayed_work(&cam_temperature_wq, HZ);
-
 }
 #endif
 
@@ -802,7 +834,7 @@ static inline int adopt_CAMERA_HW_GetInfo2(void *pBuf)
 {
 	int ret = 0;
 	struct IMAGESENSOR_GETINFO_STRUCT *pSensorGetInfo;
-	struct IMGSENSOR_SENSOR    *psensor;
+	struct IMGSENSOR_SENSOR *psensor;
 
 	ACDK_SENSOR_INFO2_STRUCT *pSensorInfo = NULL;
 	MSDK_SENSOR_INFO_STRUCT *pInfo = NULL;
@@ -822,17 +854,17 @@ static inline int adopt_CAMERA_HW_GetInfo2(void *pBuf)
 	if (pSensorGetInfo == NULL ||
 	    pSensorGetInfo->pInfo == NULL ||
 	    pSensorGetInfo->pSensorResolution == NULL) {
-		pr_info("[%s] NULL arg.\n", __func__);
+		cam_pr_err("[%s] NULL arg.\n", __func__);
 		return -EFAULT;
 	}
 
 	psensor = imgsensor_sensor_get_inst(pSensorGetInfo->SensorId);
 	if (psensor == NULL) {
-		pr_info("[%s] NULL psensor.\n", __func__);
+		cam_pr_err("[%s] NULL psensor.\n", __func__);
 		return -EFAULT;
 	}
 
-	pr_debug("[%s]Entry%d\n", __func__, pSensorGetInfo->SensorId);
+	cam_pr_debug("[%s]Entry%d\n", __func__, pSensorGetInfo->SensorId);
 
 	pInfo =    kzalloc(sizeof(MSDK_SENSOR_INFO_STRUCT), GFP_KERNEL);
 	pConfig =  kzalloc(sizeof(MSDK_SENSOR_CONFIG_STRUCT), GFP_KERNEL);
@@ -856,7 +888,7 @@ static inline int adopt_CAMERA_HW_GetInfo2(void *pBuf)
 		pConfig4 == NULL ||
 		pSensorInfo == NULL ||
 		psensorResolution == NULL) {
-		pr_err(" ioctl allocate mem failed\n");
+		cam_pr_err(" ioctl allocate mem failed\n");
 		ret = -EFAULT;
 		goto IMGSENSOR_GET_INFO_RETURN;
 	}
@@ -891,126 +923,161 @@ static inline int adopt_CAMERA_HW_GetInfo2(void *pBuf)
 	    pConfig4);
 
 	/* Basic information */
-	pSensorInfo->SensorPreviewResolutionX = pInfo->SensorPreviewResolutionX;
-	pSensorInfo->SensorPreviewResolutionY = pInfo->SensorPreviewResolutionY;
-	pSensorInfo->SensorFullResolutionX = pInfo->SensorFullResolutionX;
-	pSensorInfo->SensorFullResolutionY = pInfo->SensorFullResolutionY;
-	pSensorInfo->SensorClockFreq = pInfo->SensorClockFreq;
+	pSensorInfo->SensorPreviewResolutionX =
+		pInfo->SensorPreviewResolutionX;
+	pSensorInfo->SensorPreviewResolutionY =
+		pInfo->SensorPreviewResolutionY;
+	pSensorInfo->SensorFullResolutionX =
+		pInfo->SensorFullResolutionX;
+	pSensorInfo->SensorFullResolutionY =
+		pInfo->SensorFullResolutionY;
+	pSensorInfo->SensorClockFreq =
+		pInfo->SensorClockFreq;
 	pSensorInfo->SensorCameraPreviewFrameRate =
-	    pInfo->SensorCameraPreviewFrameRate;
-
-	pSensorInfo->SensorVideoFrameRate = pInfo->SensorVideoFrameRate;
+		pInfo->SensorCameraPreviewFrameRate;
+	pSensorInfo->SensorVideoFrameRate =
+		pInfo->SensorVideoFrameRate;
 	pSensorInfo->SensorStillCaptureFrameRate =
-	    pInfo->SensorStillCaptureFrameRate;
-
+		pInfo->SensorStillCaptureFrameRate;
 	pSensorInfo->SensorWebCamCaptureFrameRate =
-	    pInfo->SensorWebCamCaptureFrameRate;
-
-	pSensorInfo->SensorClockPolarity = pInfo->SensorClockPolarity;
+		pInfo->SensorWebCamCaptureFrameRate;
+	pSensorInfo->SensorClockPolarity =
+		pInfo->SensorClockPolarity;
 	pSensorInfo->SensorClockFallingPolarity =
-	    pInfo->SensorClockFallingPolarity;
-
-	pSensorInfo->SensorClockRisingCount = pInfo->SensorClockRisingCount;
-	pSensorInfo->SensorClockFallingCount = pInfo->SensorClockFallingCount;
-	pSensorInfo->SensorClockDividCount = pInfo->SensorClockDividCount;
-	pSensorInfo->SensorPixelClockCount = pInfo->SensorPixelClockCount;
-	pSensorInfo->SensorDataLatchCount = pInfo->SensorDataLatchCount;
-	pSensorInfo->SensorHsyncPolarity = pInfo->SensorHsyncPolarity;
-	pSensorInfo->SensorVsyncPolarity = pInfo->SensorVsyncPolarity;
+		pInfo->SensorClockFallingPolarity;
+	pSensorInfo->SensorClockRisingCount =
+		pInfo->SensorClockRisingCount;
+	pSensorInfo->SensorClockFallingCount =
+		pInfo->SensorClockFallingCount;
+	pSensorInfo->SensorClockDividCount =
+		pInfo->SensorClockDividCount;
+	pSensorInfo->SensorPixelClockCount =
+		pInfo->SensorPixelClockCount;
+	pSensorInfo->SensorDataLatchCount =
+		pInfo->SensorDataLatchCount;
+	pSensorInfo->SensorHsyncPolarity =
+		pInfo->SensorHsyncPolarity;
+	pSensorInfo->SensorVsyncPolarity =
+		pInfo->SensorVsyncPolarity;
 	pSensorInfo->SensorInterruptDelayLines =
-	    pInfo->SensorInterruptDelayLines;
-
-	pSensorInfo->SensorResetActiveHigh = pInfo->SensorResetActiveHigh;
-	pSensorInfo->SensorResetDelayCount = pInfo->SensorResetDelayCount;
-	pSensorInfo->SensroInterfaceType = pInfo->SensroInterfaceType;
-	pSensorInfo->SensorOutputDataFormat  = pInfo->SensorOutputDataFormat;
-	pSensorInfo->SensorMIPILaneNumber = pInfo->SensorMIPILaneNumber;
-	pSensorInfo->CaptureDelayFrame = pInfo->CaptureDelayFrame;
-	pSensorInfo->PreviewDelayFrame = pInfo->PreviewDelayFrame;
-	pSensorInfo->VideoDelayFrame = pInfo->VideoDelayFrame;
+		pInfo->SensorInterruptDelayLines;
+	pSensorInfo->SensorResetActiveHigh =
+		pInfo->SensorResetActiveHigh;
+	pSensorInfo->SensorResetDelayCount =
+		pInfo->SensorResetDelayCount;
+	pSensorInfo->SensroInterfaceType =
+		pInfo->SensroInterfaceType;
+	pSensorInfo->SensorOutputDataFormat =
+		pInfo->SensorOutputDataFormat;
+	pSensorInfo->SensorMIPILaneNumber =
+		pInfo->SensorMIPILaneNumber;
+	pSensorInfo->CaptureDelayFrame =
+		pInfo->CaptureDelayFrame;
+	pSensorInfo->PreviewDelayFrame =
+		pInfo->PreviewDelayFrame;
+	pSensorInfo->VideoDelayFrame =
+		pInfo->VideoDelayFrame;
 	pSensorInfo->HighSpeedVideoDelayFrame =
-	    pInfo->HighSpeedVideoDelayFrame;
-
-	pSensorInfo->SlimVideoDelayFrame = pInfo->SlimVideoDelayFrame;
-	pSensorInfo->Custom1DelayFrame = pInfo->Custom1DelayFrame;
-	pSensorInfo->Custom2DelayFrame = pInfo->Custom2DelayFrame;
-	pSensorInfo->Custom3DelayFrame = pInfo->Custom3DelayFrame;
-	pSensorInfo->Custom4DelayFrame = pInfo->Custom4DelayFrame;
-	pSensorInfo->Custom5DelayFrame = pInfo->Custom5DelayFrame;
-	pSensorInfo->YUVAwbDelayFrame = pInfo->YUVAwbDelayFrame;
-	pSensorInfo->YUVEffectDelayFrame = pInfo->YUVEffectDelayFrame;
-	pSensorInfo->SensorGrabStartX_PRV = pInfo->SensorGrabStartX;
-	pSensorInfo->SensorGrabStartY_PRV = pInfo->SensorGrabStartY;
-	pSensorInfo->SensorGrabStartX_CAP = pInfo1->SensorGrabStartX;
-	pSensorInfo->SensorGrabStartY_CAP = pInfo1->SensorGrabStartY;
-	pSensorInfo->SensorGrabStartX_VD  = pInfo2->SensorGrabStartX;
-	pSensorInfo->SensorGrabStartY_VD  = pInfo2->SensorGrabStartY;
-	pSensorInfo->SensorGrabStartX_VD1 = pInfo3->SensorGrabStartX;
-	pSensorInfo->SensorGrabStartY_VD1 = pInfo3->SensorGrabStartY;
-	pSensorInfo->SensorGrabStartX_VD2 = pInfo4->SensorGrabStartX;
-	pSensorInfo->SensorGrabStartY_VD2 = pInfo4->SensorGrabStartY;
-	pSensorInfo->SensorDrivingCurrent = pInfo->SensorDrivingCurrent;
-	pSensorInfo->SensorMasterClockSwitch = pInfo->SensorMasterClockSwitch;
-	pSensorInfo->AEShutDelayFrame = pInfo->AEShutDelayFrame;
-	pSensorInfo->AESensorGainDelayFrame = pInfo->AESensorGainDelayFrame;
-	pSensorInfo->AEISPGainDelayFrame = pInfo->AEISPGainDelayFrame;
-	pSensorInfo->FrameTimeDelayFrame = pInfo->FrameTimeDelayFrame;
-
+		pInfo->HighSpeedVideoDelayFrame;
+	pSensorInfo->SlimVideoDelayFrame =
+		pInfo->SlimVideoDelayFrame;
+	pSensorInfo->Custom1DelayFrame =
+		pInfo->Custom1DelayFrame;
+	pSensorInfo->Custom2DelayFrame =
+		pInfo->Custom2DelayFrame;
+	pSensorInfo->Custom3DelayFrame =
+		pInfo->Custom3DelayFrame;
+	pSensorInfo->Custom4DelayFrame =
+		pInfo->Custom4DelayFrame;
+	pSensorInfo->Custom5DelayFrame =
+		pInfo->Custom5DelayFrame;
+	pSensorInfo->YUVAwbDelayFrame =
+		pInfo->YUVAwbDelayFrame;
+	pSensorInfo->YUVEffectDelayFrame =
+		pInfo->YUVEffectDelayFrame;
+	pSensorInfo->SensorGrabStartX_PRV =
+		pInfo->SensorGrabStartX;
+	pSensorInfo->SensorGrabStartY_PRV =
+		pInfo->SensorGrabStartY;
+	pSensorInfo->SensorGrabStartX_CAP =
+		pInfo1->SensorGrabStartX;
+	pSensorInfo->SensorGrabStartY_CAP =
+		pInfo1->SensorGrabStartY;
+	pSensorInfo->SensorGrabStartX_VD =
+		pInfo2->SensorGrabStartX;
+	pSensorInfo->SensorGrabStartY_VD =
+		pInfo2->SensorGrabStartY;
+	pSensorInfo->SensorGrabStartX_VD1 =
+		pInfo3->SensorGrabStartX;
+	pSensorInfo->SensorGrabStartY_VD1 =
+		pInfo3->SensorGrabStartY;
+	pSensorInfo->SensorGrabStartX_VD2 =
+		pInfo4->SensorGrabStartX;
+	pSensorInfo->SensorGrabStartY_VD2 =
+		pInfo4->SensorGrabStartY;
+	pSensorInfo->SensorDrivingCurrent =
+		pInfo->SensorDrivingCurrent;
+	pSensorInfo->SensorMasterClockSwitch =
+		pInfo->SensorMasterClockSwitch;
+	pSensorInfo->AEShutDelayFrame =
+		pInfo->AEShutDelayFrame;
+	pSensorInfo->AESensorGainDelayFrame =
+		pInfo->AESensorGainDelayFrame;
+	pSensorInfo->AEISPGainDelayFrame =
+		pInfo->AEISPGainDelayFrame;
+	pSensorInfo->FrameTimeDelayFrame =
+		pInfo->FrameTimeDelayFrame;
 	pSensorInfo->MIPIDataLowPwr2HighSpeedTermDelayCount =
-	   pInfo->MIPIDataLowPwr2HighSpeedTermDelayCount;
-
+		pInfo->MIPIDataLowPwr2HighSpeedTermDelayCount;
 	pSensorInfo->MIPIDataLowPwr2HighSpeedSettleDelayCount =
-	   pInfo->MIPIDataLowPwr2HighSpeedSettleDelayCount;
-
+		pInfo->MIPIDataLowPwr2HighSpeedSettleDelayCount;
 	pSensorInfo->MIPIDataLowPwr2HSSettleDelayM0 =
-	    pInfo->MIPIDataLowPwr2HighSpeedSettleDelayCount;
-
+		pInfo->MIPIDataLowPwr2HighSpeedSettleDelayCount;
 	pSensorInfo->MIPIDataLowPwr2HSSettleDelayM1 =
-	    pInfo1->MIPIDataLowPwr2HighSpeedSettleDelayCount;
-
+		pInfo1->MIPIDataLowPwr2HighSpeedSettleDelayCount;
 	pSensorInfo->MIPIDataLowPwr2HSSettleDelayM2 =
-	    pInfo2->MIPIDataLowPwr2HighSpeedSettleDelayCount;
+		pInfo2->MIPIDataLowPwr2HighSpeedSettleDelayCount;
 	pSensorInfo->MIPIDataLowPwr2HSSettleDelayM3 =
-	    pInfo3->MIPIDataLowPwr2HighSpeedSettleDelayCount;
-
+		pInfo3->MIPIDataLowPwr2HighSpeedSettleDelayCount;
 	pSensorInfo->MIPIDataLowPwr2HSSettleDelayM4 =
-	    pInfo4->MIPIDataLowPwr2HighSpeedSettleDelayCount;
-
+		pInfo4->MIPIDataLowPwr2HighSpeedSettleDelayCount;
 	pSensorInfo->MIPICLKLowPwr2HighSpeedTermDelayCount =
-	    pInfo->MIPICLKLowPwr2HighSpeedTermDelayCount;
-
-	pSensorInfo->SensorWidthSampling = pInfo->SensorWidthSampling;
-	pSensorInfo->SensorHightSampling = pInfo->SensorHightSampling;
-	pSensorInfo->SensorPacketECCOrder = pInfo->SensorPacketECCOrder;
-	pSensorInfo->MIPIsensorType = pInfo->MIPIsensorType;
-	pSensorInfo->IHDR_LE_FirstLine = pInfo->IHDR_LE_FirstLine;
-	pSensorInfo->IHDR_Support = pInfo->IHDR_Support;
-	pSensorInfo->ZHDR_Mode = pInfo->ZHDR_Mode;
-	pSensorInfo->TEMPERATURE_SUPPORT = pInfo->TEMPERATURE_SUPPORT;
-	pSensorInfo->SensorModeNum = pInfo->SensorModeNum;
-	pSensorInfo->SettleDelayMode = pInfo->SettleDelayMode;
-	pSensorInfo->PDAF_Support = pInfo->PDAF_Support;
-	pSensorInfo->HDR_Support = pInfo->HDR_Support;
-	pSensorInfo->IMGSENSOR_DPCM_TYPE_PRE = pInfo->DPCM_INFO;
-	pSensorInfo->IMGSENSOR_DPCM_TYPE_CAP = pInfo1->DPCM_INFO;
-	pSensorInfo->IMGSENSOR_DPCM_TYPE_VD  = pInfo2->DPCM_INFO;
-	pSensorInfo->IMGSENSOR_DPCM_TYPE_VD1 = pInfo3->DPCM_INFO;
-	pSensorInfo->IMGSENSOR_DPCM_TYPE_VD2 = pInfo4->DPCM_INFO;
+		pInfo->MIPICLKLowPwr2HighSpeedTermDelayCount;
+	pSensorInfo->SensorWidthSampling =
+		pInfo->SensorWidthSampling;
+	pSensorInfo->SensorHightSampling =
+		pInfo->SensorHightSampling;
+	pSensorInfo->SensorPacketECCOrder =
+		pInfo->SensorPacketECCOrder;
+	pSensorInfo->MIPIsensorType            = pInfo->MIPIsensorType;
+	pSensorInfo->IHDR_LE_FirstLine         = pInfo->IHDR_LE_FirstLine;
+	pSensorInfo->IHDR_Support              = pInfo->IHDR_Support;
+	pSensorInfo->ZHDR_Mode                 = pInfo->ZHDR_Mode;
+	pSensorInfo->TEMPERATURE_SUPPORT       = pInfo->TEMPERATURE_SUPPORT;
+	pSensorInfo->SensorModeNum             = pInfo->SensorModeNum;
+	pSensorInfo->SettleDelayMode           = pInfo->SettleDelayMode;
+	pSensorInfo->PDAF_Support              = pInfo->PDAF_Support;
+	pSensorInfo->HDR_Support               = pInfo->HDR_Support;
+	pSensorInfo->IMGSENSOR_DPCM_TYPE_PRE   = pInfo->DPCM_INFO;
+	pSensorInfo->IMGSENSOR_DPCM_TYPE_CAP   = pInfo1->DPCM_INFO;
+	pSensorInfo->IMGSENSOR_DPCM_TYPE_VD    = pInfo2->DPCM_INFO;
+	pSensorInfo->IMGSENSOR_DPCM_TYPE_VD1   = pInfo3->DPCM_INFO;
+	pSensorInfo->IMGSENSOR_DPCM_TYPE_VD2   = pInfo4->DPCM_INFO;
 	/*Per-Frame conrol support or not */
-	pSensorInfo->PerFrameCTL_Support  = pInfo->PerFrameCTL_Support;
+	pSensorInfo->PerFrameCTL_Support       = pInfo->PerFrameCTL_Support;
 	/*SCAM number*/
-	pSensorInfo->SCAM_DataNumber = pInfo->SCAM_DataNumber;
-	pSensorInfo->SCAM_DDR_En = pInfo->SCAM_DDR_En;
-	pSensorInfo->SCAM_CLK_INV = pInfo->SCAM_CLK_INV;
-	pSensorInfo->SCAM_DEFAULT_DELAY = pInfo->SCAM_DEFAULT_DELAY;
-	pSensorInfo->SCAM_CRC_En  = pInfo->SCAM_CRC_En;
-	pSensorInfo->SCAM_SOF_src = pInfo->SCAM_SOF_src;
-	pSensorInfo->SCAM_Timeout_Cali = pInfo->SCAM_Timeout_Cali;
+	pSensorInfo->SCAM_DataNumber           = pInfo->SCAM_DataNumber;
+	pSensorInfo->SCAM_DDR_En               = pInfo->SCAM_DDR_En;
+	pSensorInfo->SCAM_CLK_INV              = pInfo->SCAM_CLK_INV;
+	pSensorInfo->SCAM_DEFAULT_DELAY        = pInfo->SCAM_DEFAULT_DELAY;
+	pSensorInfo->SCAM_CRC_En               = pInfo->SCAM_CRC_En;
+	pSensorInfo->SCAM_SOF_src              = pInfo->SCAM_SOF_src;
+	pSensorInfo->SCAM_Timeout_Cali         = pInfo->SCAM_Timeout_Cali;
 	/*Deskew*/
-	pSensorInfo->SensorMIPIDeskew = pInfo->SensorMIPIDeskew;
-	pSensorInfo->SensorVerFOV = pInfo->SensorVerFOV;
-	pSensorInfo->SensorHorFOV = pInfo->SensorHorFOV;
-	pSensorInfo->SensorOrientation = pInfo->SensorOrientation;
+	pSensorInfo->SensorMIPIDeskew          = pInfo->SensorMIPIDeskew;
+	pSensorInfo->SensorVerFOV              = pInfo->SensorVerFOV;
+	pSensorInfo->SensorHorFOV              = pInfo->SensorHorFOV;
+	pSensorInfo->SensorOrientation         = pInfo->SensorOrientation;
 
 	imgsensor_sensor_get_info(
 	    psensor,
@@ -1043,23 +1110,31 @@ static inline int adopt_CAMERA_HW_GetInfo2(void *pBuf)
 	    pConfig4);
 
 	/* To set sensor information */
-	pSensorInfo->SensorGrabStartX_CST1 = pInfo->SensorGrabStartX;
-	pSensorInfo->SensorGrabStartY_CST1 = pInfo->SensorGrabStartY;
-	pSensorInfo->SensorGrabStartX_CST2 = pInfo1->SensorGrabStartX;
-	pSensorInfo->SensorGrabStartY_CST2 = pInfo1->SensorGrabStartY;
-	pSensorInfo->SensorGrabStartX_CST3 = pInfo2->SensorGrabStartX;
-	pSensorInfo->SensorGrabStartY_CST3 = pInfo2->SensorGrabStartY;
-	pSensorInfo->SensorGrabStartX_CST4 = pInfo3->SensorGrabStartX;
-	pSensorInfo->SensorGrabStartY_CST4 = pInfo3->SensorGrabStartY;
-	pSensorInfo->SensorGrabStartX_CST5 = pInfo4->SensorGrabStartX;
-	pSensorInfo->SensorGrabStartY_CST5 = pInfo4->SensorGrabStartY;
+	pSensorInfo->SensorGrabStartX_CST1 =
+		pInfo->SensorGrabStartX;
+	pSensorInfo->SensorGrabStartY_CST1 =
+		pInfo->SensorGrabStartY;
+	pSensorInfo->SensorGrabStartX_CST2 =
+		pInfo1->SensorGrabStartX;
+	pSensorInfo->SensorGrabStartY_CST2 =
+		pInfo1->SensorGrabStartY;
+	pSensorInfo->SensorGrabStartX_CST3 =
+		pInfo2->SensorGrabStartX;
+	pSensorInfo->SensorGrabStartY_CST3 =
+		pInfo2->SensorGrabStartY;
+	pSensorInfo->SensorGrabStartX_CST4 =
+		pInfo3->SensorGrabStartX;
+	pSensorInfo->SensorGrabStartY_CST4 =
+		pInfo3->SensorGrabStartY;
+	pSensorInfo->SensorGrabStartX_CST5 =
+		pInfo4->SensorGrabStartX;
+	pSensorInfo->SensorGrabStartY_CST5 =
+		pInfo4->SensorGrabStartY;
 
-	if (copy_to_user(
-	    (void __user *)(pSensorGetInfo->pInfo),
-	    (void *)(pSensorInfo),
-	    sizeof(ACDK_SENSOR_INFO2_STRUCT))) {
-
-		pr_debug("[CAMERA_HW][info] ioctl copy to user failed\n");
+	if (copy_to_user((void __user *)(pSensorGetInfo->pInfo),
+		(void *)(pSensorInfo),
+		sizeof(ACDK_SENSOR_INFO2_STRUCT))) {
+		cam_pr_err("[CAMERA_HW][info] ioctl copy to user failed\n");
 		ret = -EFAULT;
 		goto IMGSENSOR_GET_INFO_RETURN;
 	}
@@ -1067,22 +1142,26 @@ static inline int adopt_CAMERA_HW_GetInfo2(void *pBuf)
 	/* Step2 : Get Resolution */
 	imgsensor_sensor_get_resolution(psensor, psensorResolution);
 
-	pr_debug(
-		"[CAMERA_HW][Pre]w=0x%x, h = 0x%x\n, [Full]w=0x%x, h = 0x%x\n, [VD]w=0x%x, h = 0x%x\n",
-				psensorResolution->SensorPreviewWidth,
-				psensorResolution->SensorPreviewHeight,
-				psensorResolution->SensorFullWidth,
-				psensorResolution->SensorFullHeight,
-				psensorResolution->SensorVideoWidth,
-				psensorResolution->SensorVideoHeight);
+	cam_pr_debug("[CAMERA_HW][Pre]w=0x%x, h = 0x%x\n",
+		psensorResolution->SensorPreviewWidth,
+		psensorResolution->SensorPreviewHeight);
+
+	cam_pr_debug("[CAMERA_HW][Full]w=0x%x, h = 0x%x\n",
+		psensorResolution->SensorFullWidth,
+		psensorResolution->SensorFullHeight);
+
+	cam_pr_debug("[CAMERA_HW][VD]w=0x%x, h = 0x%x\n",
+		psensorResolution->SensorVideoWidth,
+		psensorResolution->SensorVideoHeight);
 
 	/* Add info to proc: camera_info */
+
 	pmtk_ccm_name = strchr(mtk_ccm_name, '\0');
 	snprintf(pmtk_ccm_name,
 		camera_info_size - (int)(pmtk_ccm_name - mtk_ccm_name),
-				"\n\nCAM_Info[%d]:%s;",
-				pSensorGetInfo->SensorId,
-				psensor->inst.psensor_name);
+		"\n\nCAM_Info[%d]:%s;",
+		pSensorGetInfo->SensorId,
+		psensor->inst.psensor_name);
 
 	pmtk_ccm_name = strchr(mtk_ccm_name, '\0');
 	snprintf(pmtk_ccm_name,
@@ -1166,8 +1245,7 @@ static inline int adopt_CAMERA_HW_GetInfo2(void *pBuf)
 	    (void __user *) (pSensorGetInfo->pSensorResolution),
 	    (void *)psensorResolution,
 	    sizeof(MSDK_SENSOR_RESOLUTION_INFO_STRUCT))) {
-
-		pr_debug("[CAMERA_HW][Resolution] ioctl copy to user failed\n");
+		cam_pr_err("[CAMERA_HW][Resolution] ioctl copy to user failed\n");
 		ret = -EFAULT;
 		goto IMGSENSOR_GET_INFO_RETURN;
 	}
@@ -1190,35 +1268,35 @@ IMGSENSOR_GET_INFO_RETURN:
 	return ret;
 }   /* adopt_CAMERA_HW_GetInfo() */
 
-/************************************************************************
+/******************************************************************************
  * adopt_CAMERA_HW_Control
- ************************************************************************/
+ ******************************************************************************/
 static inline int adopt_CAMERA_HW_Control(void *pBuf)
 {
 	int ret = 0;
 	struct ACDK_SENSOR_CONTROL_STRUCT *pSensorCtrl;
 	struct IMGSENSOR_SENSOR *psensor;
 
-	pSensorCtrl = (struct ACDK_SENSOR_CONTROL_STRUCT *)pBuf;
+	pSensorCtrl = (struct ACDK_SENSOR_CONTROL_STRUCT *) pBuf;
 	if (pSensorCtrl == NULL) {
-		pr_err("[%s] NULL arg.\n", __func__);
+		cam_pr_err("[%s] NULL arg.\n", __func__);
 		return -EFAULT;
 	}
 
 	psensor = imgsensor_sensor_get_inst(pSensorCtrl->InvokeCamera);
 	if (psensor == NULL) {
-		pr_err("[%s] NULL psensor.\n", __func__);
+		cam_pr_err("[%s] NULL psensor.\n", __func__);
 		return -EFAULT;
 	}
 
 	ret = imgsensor_sensor_control(psensor, pSensorCtrl->ScenarioId);
 
 	return ret;
-} /* adopt_CAMERA_HW_Control */
+}
 
-/************************************************************************
+/******************************************************************************
  * adopt_CAMERA_HW_FeatureControl
- ************************************************************************/
+ ******************************************************************************/
 static inline int adopt_CAMERA_HW_FeatureControl(void *pBuf)
 {
 	struct ACDK_SENSOR_FEATURECONTROL_STRUCT *pFeatureCtrl;
@@ -1228,15 +1306,21 @@ static inline int adopt_CAMERA_HW_FeatureControl(void *pBuf)
 	struct ACDK_KD_SENSOR_SYNC_STRUCT *pSensorSyncInfo = NULL;
 	signed int ret = 0;
 
-	pFeatureCtrl = (struct ACDK_SENSOR_FEATURECONTROL_STRUCT *)pBuf;
-	if (pFeatureCtrl  == NULL) {
-		pr_err(" NULL arg.\n");
+#ifdef CONFIG_MTK_CAM_SECURITY_SUPPORT
+	struct command_params c_params;
+
+	memset(&c_params, 0, sizeof(struct command_params));
+#endif
+
+	pFeatureCtrl = (struct ACDK_SENSOR_FEATURECONTROL_STRUCT *) pBuf;
+	if (pFeatureCtrl == NULL) {
+		cam_pr_err("NULL pFeatureCtrl\n");
 		return -EFAULT;
 	}
 
 	psensor = imgsensor_sensor_get_inst(pFeatureCtrl->InvokeCamera);
 	if (psensor == NULL) {
-		pr_err("[%s] NULL psensor.\n", __func__);
+		cam_pr_err("NULL psensor.\n");
 		return -EFAULT;
 	}
 
@@ -1247,33 +1331,62 @@ static inline int adopt_CAMERA_HW_FeatureControl(void *pBuf)
 		/* YUV AF_init and AF_constent and AF_single has no params */
 	} else {
 		if (pFeatureCtrl->pFeaturePara == NULL ||
-		    pFeatureCtrl->pFeatureParaLen == NULL) {
-			pr_err(" NULL arg.\n");
+			pFeatureCtrl->pFeatureParaLen == NULL) {
+			cam_pr_err(" NULL arg.\n");
 			return -EFAULT;
 		}
 		if (copy_from_user((void *)&FeatureParaLen,
-				(void *) pFeatureCtrl->pFeatureParaLen,
-				sizeof(unsigned int))) {
+			   (void *)pFeatureCtrl->pFeatureParaLen,
+			   sizeof(unsigned int))) {
 
-			pr_err(" ioctl copy from user failed\n");
+			cam_pr_err(" ioctl copy from user failed\n");
 			return -EFAULT;
 		}
-		if (!FeatureParaLen ||
-			FeatureParaLen > FEATURE_CONTROL_MAX_DATA_SIZE)
+
+		/* data size exam */
+		if (FeatureParaLen > FEATURE_CONTROL_MAX_DATA_SIZE)
 			return -EINVAL;
 
 		pFeaturePara = kmalloc(FeatureParaLen, GFP_KERNEL);
 		if (pFeaturePara == NULL)
 			return -ENOMEM;
-
 		memset(pFeaturePara, 0x0, FeatureParaLen);
 	}
 
 	/* copy from user */
 	switch (pFeatureCtrl->FeatureId) {
+
+#ifdef CONFIG_MTK_CAM_SECURITY_SUPPORT
+	case SENSOR_FEATURE_OPEN_SECURE_SESSION:
+		cam_pr_info("SECURE_SENSOR_ID = %x\n",
+			(int)psensor->inst.psensor_list->id);
+
+		/* size : IMGSENSOR_SENSOR */
+		c_params.param0 =
+			(void *)(uintptr_t)(psensor->inst.psensor_list->id);
+
+		imgsensor_ca_open();
+		if ((imgsensor_ca_invoke_command(IMGSENSOR_TEE_CMD_SET_SENSOR,
+		c_params, &ret) != 0) || (ret != 0)) {
+			cam_pr_err("Error!! set secure sensor_pfunc failed!");
+			return ret;
+		}
+		break;
+	case SENSOR_FEATURE_CLOSE_SECURE_SESSION:
+		imgsensor_ca_close();
+		break;
+	case SENSOR_FEATURE_SET_AS_SECURE_DRIVER:
+		(&gimgsensor)->imgsensor_sec_flag =
+			(*(unsigned long long *)pFeaturePara);
+		cam_pr_info("debug: secure set as %d",
+			(int)((&gimgsensor)->imgsensor_sec_flag));
+		break;
+#endif
+
 	case SENSOR_FEATURE_OPEN:
 		ret = imgsensor_sensor_open(psensor);
 		break;
+
 	case SENSOR_FEATURE_CLOSE:
 		ret = imgsensor_sensor_close(psensor);
 		/* reset the delay frame flag */
@@ -1282,20 +1395,19 @@ static inline int adopt_CAMERA_HW_FeatureControl(void *pBuf)
 	case SENSOR_FEATURE_SET_DRIVER:
 	{
 		MINT32 drv_idx;
-
 		psensor->inst.sensor_idx = pFeatureCtrl->InvokeCamera;
 		drv_idx = imgsensor_set_driver(psensor);
-		memcpy(pFeaturePara, &drv_idx, FeatureParaLen);
-
+		cam_pr_debug("sensor drv idx: [%d]\n", drv_idx);
+		memcpy(pFeaturePara, &drv_idx, sizeof(drv_idx));
 		break;
 	}
+
 	case SENSOR_FEATURE_CHECK_IS_ALIVE:
 		imgsensor_check_is_alive(psensor);
 		break;
 	case SENSOR_FEATURE_SET_ESHUTTER:
 	case SENSOR_FEATURE_SET_GAIN:
 	case SENSOR_FEATURE_SET_DUAL_GAIN:
-	case SENSOR_FEATURE_SET_MCLK_DRIVE_CURRENT:
 	case SENSOR_FEATURE_SET_I2C_BUF_MODE_EN:
 	case SENSOR_FEATURE_SET_SHUTTER_BUF_MODE:
 	case SENSOR_FEATURE_SET_GAIN_BUF_MODE:
@@ -1334,11 +1446,7 @@ static inline int adopt_CAMERA_HW_FeatureControl(void *pBuf)
 	case SENSOR_FEATURE_SET_IHDR_SHUTTER_GAIN:
 	case SENSOR_FEATURE_SET_HDR_SHUTTER:
 	case SENSOR_FEATURE_GET_AE_FLASHLIGHT_INFO:
-
-	/* return TRUE:play flashlight */
 	case SENSOR_FEATURE_GET_TRIGGER_FLASHLIGHT_INFO:
-
-	/* para: ACDK_SENSOR_3A_LOCK_ENUM */
 	case SENSOR_FEATURE_SET_YUV_3A_CMD:
 	case SENSOR_FEATURE_SET_AWB_GAIN:
 	case SENSOR_FEATURE_SET_MIN_MAX_FPS:
@@ -1357,45 +1465,41 @@ static inline int adopt_CAMERA_HW_FeatureControl(void *pBuf)
 	case SENSOR_FEATURE_SET_STREAMING_SUSPEND:
 	case SENSOR_FEATURE_SET_STREAMING_RESUME:
 	case SENSOR_FEATURE_SET_SENSOR_SYNC_MODE:
-		if (copy_from_user(
-		    (void *)pFeaturePara,
-		    (void *) pFeatureCtrl->pFeaturePara,
-		    FeatureParaLen)) {
+		if (copy_from_user((void *)pFeaturePara,
+			(void *) pFeatureCtrl->pFeaturePara,
+			FeatureParaLen)) {
 			kfree(pFeaturePara);
-			pr_err(
-			    "[CAMERA_HW][pFeaturePara] ioctl copy from user failed\n");
+			cam_pr_err("[CAMERA_HW] ioctl copy from user failed\n");
 			return -EFAULT;
 		}
 		break;
 	case SENSOR_FEATURE_SET_SENSOR_SYNC:
 	case SENSOR_FEATURE_SET_ESHUTTER_GAIN:
-		pr_debug("[kd_sensorlist]enter kdSetExpGain\n");
-		if (copy_from_user(
-		    (void *)pFeaturePara,
-		    (void *) pFeatureCtrl->pFeaturePara,
-		    FeatureParaLen)) {
+		cam_pr_debug("[kd_sensorlist]enter kdSetExpGain\n");
+		if (copy_from_user((void *)pFeaturePara,
+			(void *) pFeatureCtrl->pFeaturePara,
+			FeatureParaLen)) {
 			kfree(pFeaturePara);
-			pr_err(
-			    "[CAMERA_HW][pFeaturePara] ioctl copy from user failed\n");
+			cam_pr_err("[CAMERA_HW] ioctl copy from user failed\n");
 			return -EFAULT;
 		}
 		/* keep the information to wait Vsync synchronize */
 		pSensorSyncInfo =
-		    (struct ACDK_KD_SENSOR_SYNC_STRUCT *)pFeaturePara;
+			(struct ACDK_KD_SENSOR_SYNC_STRUCT *) pFeaturePara;
 
 		FeatureParaLen = 2;
 
 		imgsensor_sensor_feature_control(
-		    psensor,
-		    SENSOR_FEATURE_SET_ESHUTTER,
-		    (unsigned char *)&pSensorSyncInfo->u2SensorNewExpTime,
-		    (unsigned int *)&FeatureParaLen);
+			psensor,
+			SENSOR_FEATURE_SET_ESHUTTER,
+			(unsigned char *)&pSensorSyncInfo->u2SensorNewExpTime,
+			(unsigned int *)&FeatureParaLen);
 
 		imgsensor_sensor_feature_control(
-		    psensor,
-		    SENSOR_FEATURE_SET_GAIN,
-		    (unsigned char *)&pSensorSyncInfo->u2SensorNewGain,
-		    (unsigned int *) &FeatureParaLen);
+			psensor,
+			SENSOR_FEATURE_SET_GAIN,
+			(unsigned char *)&pSensorSyncInfo->u2SensorNewGain,
+			(unsigned int *) &FeatureParaLen);
 		break;
 
 	/* copy to user */
@@ -1412,8 +1516,6 @@ static inline int adopt_CAMERA_HW_FeatureControl(void *pBuf)
 	case SENSOR_FEATURE_SINGLE_FOCUS_MODE:
 	case SENSOR_FEATURE_CANCEL_AF:
 	case SENSOR_FEATURE_CONSTANT_AF:
-	case SENSOR_FEATURE_GET_AE_EFFECTIVE_FRAME_FOR_LE:
-	case SENSOR_FEATURE_GET_AE_FRAME_MODE_FOR_LE:
 	case SENSOR_FEATURE_GET_SENSOR_SYNC_MODE_CAPACITY:
 	case SENSOR_FEATURE_GET_SENSOR_SYNC_MODE:
 	default:
@@ -1435,16 +1537,29 @@ static inline int adopt_CAMERA_HW_FeatureControl(void *pBuf)
 	{
 		MUINT32 *pValue = NULL;
 		unsigned long long *pFeaturePara_64 =
-		    (unsigned long long *)pFeaturePara;
+			(unsigned long long *)pFeaturePara;
+
+		if (FeatureParaLen < 2 * sizeof(unsigned long long)) {
+			pr_debug("FeatureParaLen is too small %d\n",
+			FeatureParaLen);
+			kfree(pFeaturePara);
+			return -EINVAL;
+		}
 
 		pValue = kmalloc(sizeof(MUINT32), GFP_KERNEL);
 		if (pValue == NULL) {
 			kfree(pFeaturePara);
-			pr_err(" ioctl allocate mem failed\n");
 			return -ENOMEM;
 		}
 
 		memset(pValue, 0x0, sizeof(MUINT32));
+
+		if (FeatureParaLen < sizeof(unsigned long long)*2) {
+			kfree(pFeaturePara);
+			kfree(pValue);
+			cam_pr_err("write data out of bounds\n");
+			return -EFAULT;
+		}
 		*(pFeaturePara_64 + 1) = (uintptr_t)pValue;
 
 		ret = imgsensor_sensor_feature_control(
@@ -1469,16 +1584,13 @@ static inline int adopt_CAMERA_HW_FeatureControl(void *pBuf)
 	case SENSOR_FEATURE_GET_SENSOR_N3D_STREAM_TO_VSYNC_TIME:
 	case SENSOR_FEATURE_GET_PERIOD:
 	case SENSOR_FEATURE_GET_PIXEL_CLOCK_FREQ:
-	case SENSOR_FEATURE_GET_AE_EFFECTIVE_FRAME_FOR_LE:
-	case SENSOR_FEATURE_GET_AE_FRAME_MODE_FOR_LE:
 	case SENSOR_FEATURE_GET_SENSOR_SYNC_MODE_CAPACITY:
 	case SENSOR_FEATURE_GET_SENSOR_SYNC_MODE:
 	{
-		ret = imgsensor_sensor_feature_control(
-		    psensor,
-		    pFeatureCtrl->FeatureId,
-		    (unsigned char *)pFeaturePara,
-		    (unsigned int *)&FeatureParaLen);
+		ret = imgsensor_sensor_feature_control(psensor,
+			pFeatureCtrl->FeatureId,
+			(unsigned char *)pFeaturePara,
+			(unsigned int *)&FeatureParaLen);
 	}
 	break;
 
@@ -1488,13 +1600,20 @@ static inline int adopt_CAMERA_HW_FeatureControl(void *pBuf)
 		MUINT32 *pValue0 = NULL;
 		MUINT32 *pValue1 = NULL;
 		unsigned long long *pFeaturePara_64 =
-		    (unsigned long long *)pFeaturePara;
+			(unsigned long long *)pFeaturePara;
+
+		if (FeatureParaLen < 2 * sizeof(unsigned long long)) {
+			pr_debug("FeatureParaLen is too small %d\n",
+				FeatureParaLen);
+			kfree(pFeaturePara);
+			return -EINVAL;
+		}
 
 		pValue0 = kmalloc(sizeof(MUINT32), GFP_KERNEL);
 		pValue1 = kmalloc(sizeof(MUINT32), GFP_KERNEL);
 
 		if (pValue0 == NULL || pValue1 == NULL) {
-			pr_err(" ioctl allocate mem failed\n");
+			cam_pr_err(" ioctl allocate mem failed\n");
 			kfree(pValue0);
 			kfree(pValue1);
 			kfree(pFeaturePara);
@@ -1502,14 +1621,20 @@ static inline int adopt_CAMERA_HW_FeatureControl(void *pBuf)
 		}
 		memset(pValue1, 0x0, sizeof(MUINT32));
 		memset(pValue0, 0x0, sizeof(MUINT32));
-		*(pFeaturePara_64) = (uintptr_t)pValue0;
-		*(pFeaturePara_64 + 1) = (uintptr_t)pValue1;
+		*(pFeaturePara_64) = (uintptr_t) pValue0;
+		*(pFeaturePara_64 + 1) = (uintptr_t) pValue1;
+		if (FeatureParaLen < sizeof(unsigned long long)*2) {
+			kfree(pValue0);
+			kfree(pValue1);
+			kfree(pFeaturePara);
+			cam_pr_err("write data out of bounds\n");
+			return -EFAULT;
+		}
 
-		ret = imgsensor_sensor_feature_control(
-		    psensor,
-		    pFeatureCtrl->FeatureId,
-		    (unsigned char *)pFeaturePara,
-		    (unsigned int *)&FeatureParaLen);
+		ret = imgsensor_sensor_feature_control(psensor,
+			pFeatureCtrl->FeatureId,
+			(unsigned char *)pFeaturePara,
+			(unsigned int *)&FeatureParaLen);
 
 		*(pFeaturePara_64) = *pValue0;
 		*(pFeaturePara_64 + 1) = *pValue1;
@@ -1522,40 +1647,41 @@ static inline int adopt_CAMERA_HW_FeatureControl(void *pBuf)
 	{
 		struct SENSOR_AE_AWB_REF_STRUCT *pAeAwbRef = NULL;
 		unsigned long long *pFeaturePara_64 =
-		    (unsigned long long *)pFeaturePara;
+			(unsigned long long *)pFeaturePara;
+		void *usr_ptr = NULL;
 
-		void *usr_ptr = (void *)(uintptr_t)(*(pFeaturePara_64));
-
+		if (FeatureParaLen < 1 * sizeof(unsigned long long)) {
+			pr_debug("FeatureParaLen is too small %d\n",
+				FeatureParaLen);
+			kfree(pFeaturePara);
+			return -EINVAL;
+		}
+		usr_ptr =
+			(void *)(uintptr_t) (*(pFeaturePara_64));
 		pAeAwbRef = kmalloc(
-		    sizeof(struct SENSOR_AE_AWB_REF_STRUCT),
-		    GFP_KERNEL);
-
+				sizeof(struct SENSOR_AE_AWB_REF_STRUCT),
+				GFP_KERNEL);
 		if (pAeAwbRef == NULL) {
 			kfree(pFeaturePara);
-			pr_err(" ioctl allocate mem failed\n");
+			cam_pr_err(" ioctl allocate mem failed\n");
 			return -ENOMEM;
 		}
-		memset(
-		    pAeAwbRef,
-		    0x0,
-		    sizeof(struct SENSOR_AE_AWB_REF_STRUCT));
+		memset(pAeAwbRef,
+			0x0,
+			sizeof(struct SENSOR_AE_AWB_REF_STRUCT));
+		*(pFeaturePara_64) = (uintptr_t) pAeAwbRef;
 
-		*(pFeaturePara_64) = (uintptr_t)pAeAwbRef;
+		ret = imgsensor_sensor_feature_control(psensor,
+			pFeatureCtrl->FeatureId,
+			(unsigned char *)pFeaturePara,
+			(unsigned int *)&FeatureParaLen);
 
-		ret = imgsensor_sensor_feature_control(
-		    psensor,
-		    pFeatureCtrl->FeatureId,
-		    (unsigned char *)pFeaturePara,
-		    (unsigned int *)&FeatureParaLen);
-
-		if (copy_to_user(
-		    (void __user *)usr_ptr,
-		    (void *)pAeAwbRef,
-		    sizeof(struct SENSOR_AE_AWB_REF_STRUCT))) {
-			pr_debug("[CAMERA_HW]ERROR: copy_to_user fail\n");
-		}
+		if (copy_to_user((void __user *)usr_ptr,
+			(void *)pAeAwbRef,
+			sizeof(struct SENSOR_AE_AWB_REF_STRUCT)))
+			cam_pr_err("[CAMERA_HW]ERROR: copy_to_user fail\n");
 		kfree(pAeAwbRef);
-		*(pFeaturePara_64) = (uintptr_t)usr_ptr;
+		*(pFeaturePara_64) = (uintptr_t) usr_ptr;
 	}
 	break;
 
@@ -1563,37 +1689,40 @@ static inline int adopt_CAMERA_HW_FeatureControl(void *pBuf)
 	{
 		struct SENSOR_WINSIZE_INFO_STRUCT *pCrop = NULL;
 		unsigned long long *pFeaturePara_64 =
-		    (unsigned long long *)pFeaturePara;
+			(unsigned long long *)pFeaturePara;
+		void *usr_ptr = NULL;
 
-		void *usr_ptr = (void *)(uintptr_t) (*(pFeaturePara_64 + 1));
-
+		if (FeatureParaLen < sizeof(unsigned long long)*2) {
+			kfree(pFeaturePara);
+			cam_pr_err("write data out of bounds\n");
+			return -EFAULT;
+		}
+		usr_ptr =
+			(void *)(uintptr_t) (*(pFeaturePara_64 + 1));
 		pCrop = kmalloc(
-		    sizeof(struct SENSOR_WINSIZE_INFO_STRUCT),
-		    GFP_KERNEL);
-
+			sizeof(struct SENSOR_WINSIZE_INFO_STRUCT),
+			GFP_KERNEL);
 		if (pCrop == NULL) {
 			kfree(pFeaturePara);
-			pr_err(" ioctl allocate mem failed\n");
+			cam_pr_err(" ioctl allocate mem failed\n");
 			return -ENOMEM;
 		}
-		memset(pCrop, 0x0, sizeof(struct SENSOR_WINSIZE_INFO_STRUCT));
-		*(pFeaturePara_64 + 1) = (uintptr_t)pCrop;
+		memset(pCrop,
+			0x0,
+			sizeof(struct SENSOR_WINSIZE_INFO_STRUCT));
+		*(pFeaturePara_64 + 1) = (uintptr_t) pCrop;
 
-		ret = imgsensor_sensor_feature_control(
-		    psensor,
-		    pFeatureCtrl->FeatureId,
-		    (unsigned char *)pFeaturePara,
-		    (unsigned int *)&FeatureParaLen);
+		ret = imgsensor_sensor_feature_control(psensor,
+			pFeatureCtrl->FeatureId,
+			(unsigned char *)pFeaturePara,
+			(unsigned int *)&FeatureParaLen);
 
-		if (copy_to_user(
-		    (void __user *)usr_ptr,
-		    (void *)pCrop,
-		    sizeof(struct SENSOR_WINSIZE_INFO_STRUCT))) {
-
-			pr_debug("[CAMERA_HW]ERROR: copy_to_user fail\n");
-		}
+		if (copy_to_user((void __user *)usr_ptr,
+			(void *)pCrop,
+			sizeof(struct SENSOR_WINSIZE_INFO_STRUCT)))
+			cam_pr_err("[CAMERA_HW]ERROR: copy_to_user fail\n");
 		kfree(pCrop);
-		*(pFeaturePara_64 + 1) = (uintptr_t)usr_ptr;
+		*(pFeaturePara_64 + 1) = (uintptr_t) usr_ptr;
 	}
 	break;
 
@@ -1601,36 +1730,37 @@ static inline int adopt_CAMERA_HW_FeatureControl(void *pBuf)
 	{
 		struct SENSOR_VC_INFO_STRUCT *pVcInfo = NULL;
 		unsigned long long *pFeaturePara_64 =
-		    (unsigned long long *)pFeaturePara;
-
-		void *usr_ptr = (void *)(uintptr_t) (*(pFeaturePara_64 + 1));
-
-		pVcInfo = kmalloc(
-		    sizeof(struct SENSOR_VC_INFO_STRUCT),
-		    GFP_KERNEL);
-
+			(unsigned long long *)pFeaturePara;
+		void *usr_ptr = NULL;
+		if (FeatureParaLen < sizeof(unsigned long long)*2) {
+			kfree(pFeaturePara);
+			cam_pr_err("write data out of bounds\n");
+			return -EFAULT;
+		}
+		usr_ptr =
+			(void *)(uintptr_t) (*(pFeaturePara_64 + 1));
+		pVcInfo = kmalloc(sizeof(struct SENSOR_VC_INFO_STRUCT),
+				GFP_KERNEL);
 		if (pVcInfo == NULL) {
-			pr_err(" ioctl allocate mem failed\n");
 			kfree(pFeaturePara);
 			return -ENOMEM;
 		}
-		memset(pVcInfo, 0x0, sizeof(struct SENSOR_VC_INFO_STRUCT));
-		*(pFeaturePara_64 + 1) = (uintptr_t)pVcInfo;
+		memset(pVcInfo,
+			0x0,
+			sizeof(struct SENSOR_VC_INFO_STRUCT));
+		*(pFeaturePara_64 + 1) = (uintptr_t) pVcInfo;
 
-		ret = imgsensor_sensor_feature_control(
-		    psensor,
-		    pFeatureCtrl->FeatureId,
-		    (unsigned char *)pFeaturePara,
-		    (unsigned int *)&FeatureParaLen);
+		ret = imgsensor_sensor_feature_control(psensor,
+			pFeatureCtrl->FeatureId,
+			(unsigned char *)pFeaturePara,
+			(unsigned int *)&FeatureParaLen);
 
-		if (copy_to_user(
-		    (void __user *)usr_ptr,
-		    (void *)pVcInfo,
-		    sizeof(struct SENSOR_VC_INFO_STRUCT))) {
-			pr_debug("[CAMERA_HW]ERROR: copy_to_user fail\n");
-		}
+		if (copy_to_user
+		    ((void __user *)usr_ptr, (void *)pVcInfo,
+		     sizeof(struct SENSOR_VC_INFO_STRUCT)))
+			cam_pr_err("[CAMERA_HW]ERROR: copy_to_user fail\n");
 		kfree(pVcInfo);
-		*(pFeaturePara_64 + 1) = (uintptr_t)usr_ptr;
+		*(pFeaturePara_64 + 1) = (uintptr_t) usr_ptr;
 	}
 	break;
 
@@ -1638,36 +1768,38 @@ static inline int adopt_CAMERA_HW_FeatureControl(void *pBuf)
 	{
 		struct SET_PD_BLOCK_INFO_T *pPdInfo = NULL;
 		unsigned long long *pFeaturePara_64 =
-		    (unsigned long long *)pFeaturePara;
-
-		void *usr_ptr = (void *)(uintptr_t) (*(pFeaturePara_64 + 1));
-
-		pPdInfo = kmalloc(
-		    sizeof(struct SET_PD_BLOCK_INFO_T),
-		    GFP_KERNEL);
-
+			(unsigned long long *)pFeaturePara;
+		void *usr_ptr = NULL;
+		if (FeatureParaLen < sizeof(unsigned long long)*2) {
+			kfree(pFeaturePara);
+			cam_pr_err("write data out of bounds\n");
+			return -EFAULT;
+		}
+		usr_ptr =
+			(void *)(uintptr_t) (*(pFeaturePara_64 + 1));
+		pPdInfo = kmalloc(sizeof(struct SET_PD_BLOCK_INFO_T),
+				GFP_KERNEL);
 		if (pPdInfo == NULL) {
 			kfree(pFeaturePara);
-			pr_err(" ioctl allocate mem failed\n");
+			cam_pr_err(" ioctl allocate mem failed\n");
 			return -ENOMEM;
 		}
-		memset(pPdInfo, 0x0, sizeof(struct SET_PD_BLOCK_INFO_T));
-		*(pFeaturePara_64 + 1) = (uintptr_t)pPdInfo;
+		memset(pPdInfo, 0x0,
+			sizeof(struct SET_PD_BLOCK_INFO_T));
+		*(pFeaturePara_64 + 1) = (uintptr_t) pPdInfo;
 
-		ret = imgsensor_sensor_feature_control(
-		    psensor,
-		    pFeatureCtrl->FeatureId,
-		    (unsigned char *)pFeaturePara,
-		    (unsigned int *)&FeatureParaLen);
+		ret = imgsensor_sensor_feature_control(psensor,
+			pFeatureCtrl->FeatureId,
+			(unsigned char *)pFeaturePara,
+			(unsigned int *)&FeatureParaLen);
 
-		if (copy_to_user(
-		    (void __user *)usr_ptr,
-		    (void *)pPdInfo,
-		    sizeof(struct SET_PD_BLOCK_INFO_T))) {
-			pr_debug("[CAMERA_HW]ERROR: copy_to_user fail\n");
+		if (copy_to_user((void __user *)usr_ptr,
+			(void *)pPdInfo,
+			sizeof(struct SET_PD_BLOCK_INFO_T))) {
+			cam_pr_err("[CAMERA_HW]ERROR: copy_to_user fail\n");
 		}
 		kfree(pPdInfo);
-		*(pFeaturePara_64 + 1) = (uintptr_t)usr_ptr;
+		*(pFeaturePara_64 + 1) = (uintptr_t) usr_ptr;
 	}
 	break;
 
@@ -1675,49 +1807,54 @@ static inline int adopt_CAMERA_HW_FeatureControl(void *pBuf)
 	case SENSOR_FEATURE_SET_PDAF_REG_SETTING:
 	{
 		unsigned long long *pFeaturePara_64 =
-		    (unsigned long long *)pFeaturePara;
-
-		kal_uint32 u4RegLen = (*pFeaturePara_64);
-		void *usr_ptr_Reg =
-		    (void *)(uintptr_t) (*(pFeaturePara_64 + 1));
+			(unsigned long long *)pFeaturePara;
+		kal_uint32 u4RegLen = 0;
+		void *usr_ptr_Reg = NULL;
 		kal_uint32 *pReg = NULL;
-
-		if (u4RegLen > PDAF_DATA_SIZE) {
+		if (FeatureParaLen < sizeof(unsigned long long)*2) {
 			kfree(pFeaturePara);
-			pr_debug("check: u4RegLen > PDAF_DATA_SIZE\n");
+			cam_pr_err("write data out of bounds\n");
+			return -EFAULT;
+		}
+		u4RegLen = (*pFeaturePara_64);
+		usr_ptr_Reg =
+			(void *)(uintptr_t) (*(pFeaturePara_64 + 1));
+		/* buffer size exam */
+		if ((sizeof(kal_uint8) * u4RegLen) >
+				IMGSENSOR_FEATURE_PARA_LEN_MAX) {
+			kfree(pFeaturePara);
+			cam_pr_err(" buffer size (%u) is too large\n",
+				u4RegLen);
 			return -EINVAL;
 		}
-		pReg = kmalloc_array(u4RegLen, sizeof(kal_uint8), GFP_KERNEL);
+		pReg = kmalloc_array(u4RegLen,
+				sizeof(kal_uint8),
+				GFP_KERNEL);
 		if (pReg == NULL) {
 			kfree(pFeaturePara);
-			pr_err(" ioctl allocate mem failed\n");
+			cam_pr_err(" ioctl allocate mem failed\n");
 			return -ENOMEM;
 		}
 
-		memset(pReg, 0x0, sizeof(kal_uint8)*u4RegLen);
+		memset(pReg, 0x0, sizeof(kal_uint8) * u4RegLen);
 
-		if (copy_from_user(
-		    (void *)pReg,
-		    (void *)usr_ptr_Reg,
-		    sizeof(kal_uint8)*u4RegLen)) {
-			pr_err("[CAMERA_HW]ERROR: copy from user fail\n");
-		}
+		if (copy_from_user((void *)pReg,
+			(void *)usr_ptr_Reg,
+			sizeof(kal_uint8) * u4RegLen))
+			cam_pr_err(
+			"[CAMERA_HW]ERROR: copy from user fail\n");
 
-		ret = imgsensor_sensor_feature_control(
-		    psensor,
-		    pFeatureCtrl->FeatureId,
-		    (unsigned char *)pReg,
-		    (unsigned int *)&u4RegLen);
+		ret = imgsensor_sensor_feature_control(psensor,
+			pFeatureCtrl->FeatureId,
+			(unsigned char *)pReg,
+			(unsigned int *)&u4RegLen);
 
-		if (copy_to_user(
-		    (void __user *)usr_ptr_Reg,
-		    (void *)pReg,
-		    sizeof(kal_uint8)*u4RegLen)) {
-			pr_debug("[CAMERA_HW]ERROR: copy_to_user fail\n");
-		}
+		if (copy_to_user((void __user *)usr_ptr_Reg,
+			(void *)pReg,
+			sizeof(kal_uint8) * u4RegLen))
+			cam_pr_err("[CAMERA_HW]ERROR: copy_to_user fail\n");
 		kfree(pReg);
 	}
-
 	break;
 
 	case SENSOR_FEATURE_SET_AF_WINDOW:
@@ -1725,34 +1862,38 @@ static inline int adopt_CAMERA_HW_FeatureControl(void *pBuf)
 	{
 		MUINT32 *pApWindows = NULL;
 		unsigned long long *pFeaturePara_64 =
-		    (unsigned long long *)pFeaturePara;
+			(unsigned long long *)pFeaturePara;
+		void *usr_ptr = NULL;
 
-		void *usr_ptr = (void *)(uintptr_t) (*(pFeaturePara_64));
-
+		if (FeatureParaLen < 1 * sizeof(unsigned long long)) {
+			cam_pr_err("FeatureParaLen is too small %d\n",
+				FeatureParaLen);
+			kfree(pFeaturePara);
+			return -EINVAL;
+		}
 		pApWindows = kmalloc(sizeof(MUINT32) * 6, GFP_KERNEL);
 		if (pApWindows == NULL) {
 			kfree(pFeaturePara);
-			pr_err(" ioctl allocate mem failed\n");
+			cam_pr_err(" ioctl allocate mem failed\n");
 			return -ENOMEM;
 		}
+		usr_ptr =
+			(void *)(uintptr_t) (*(pFeaturePara_64));
 		memset(pApWindows, 0x0, sizeof(MUINT32) * 6);
-		*(pFeaturePara_64) = (uintptr_t)pApWindows;
+		*(pFeaturePara_64) = (uintptr_t) pApWindows;
 
-		if (copy_from_user(
-		    (void *)pApWindows,
-		    (void *)usr_ptr,
-		    sizeof(MUINT32) * 6)) {
-			pr_err("[CAMERA_HW]ERROR: copy from user fail\n");
-		}
+		if (copy_from_user((void *)pApWindows,
+			(void *)usr_ptr,
+			sizeof(MUINT32) * 6))
+			cam_pr_err(
+			"[CAMERA_HW]ERROR: copy from user fail\n");
 
-		ret = imgsensor_sensor_feature_control(
-		    psensor,
-		    pFeatureCtrl->FeatureId,
-		    (unsigned char *)pFeaturePara,
-		    (unsigned int *)&FeatureParaLen);
-
+		ret = imgsensor_sensor_feature_control(psensor,
+			pFeatureCtrl->FeatureId,
+			(unsigned char *)pFeaturePara,
+			(unsigned int *)&FeatureParaLen);
 		kfree(pApWindows);
-		*(pFeaturePara_64) = (uintptr_t)usr_ptr;
+		*(pFeaturePara_64) = (uintptr_t) usr_ptr;
 	}
 	break;
 
@@ -1760,36 +1901,39 @@ static inline int adopt_CAMERA_HW_FeatureControl(void *pBuf)
 	{
 		struct SENSOR_EXIF_INFO_STRUCT *pExif = NULL;
 		unsigned long long *pFeaturePara_64 =
-		    (unsigned long long *)pFeaturePara;
+			(unsigned long long *)pFeaturePara;
+		void *usr_ptr = NULL;
 
-		void *usr_ptr =  (void *)(uintptr_t) (*(pFeaturePara_64));
-
-		pExif = kmalloc(
-		    sizeof(struct SENSOR_EXIF_INFO_STRUCT),
-		    GFP_KERNEL);
-
+		if (FeatureParaLen < 1 * sizeof(unsigned long long)) {
+			pr_debug("FeatureParaLen is too small %d\n",
+				FeatureParaLen);
+			kfree(pFeaturePara);
+			return -EINVAL;
+		}
+		usr_ptr =
+			(void *)(uintptr_t) (*(pFeaturePara_64));
+		pExif = kmalloc(sizeof(struct SENSOR_EXIF_INFO_STRUCT),
+				GFP_KERNEL);
 		if (pExif == NULL) {
 			kfree(pFeaturePara);
-			pr_err(" ioctl allocate mem failed\n");
+			cam_pr_err(" ioctl allocate mem failed\n");
 			return -ENOMEM;
 		}
-		memset(pExif, 0x0, sizeof(struct SENSOR_EXIF_INFO_STRUCT));
-		*(pFeaturePara_64) = (uintptr_t)pExif;
+		memset(pExif, 0x0,
+			sizeof(struct SENSOR_EXIF_INFO_STRUCT));
+		*(pFeaturePara_64) = (uintptr_t) pExif;
 
-		ret = imgsensor_sensor_feature_control(
-		    psensor,
-		    pFeatureCtrl->FeatureId,
-		    (unsigned char *)pFeaturePara,
-		    (unsigned int *)&FeatureParaLen);
+		ret = imgsensor_sensor_feature_control(psensor,
+			pFeatureCtrl->FeatureId,
+			(unsigned char *)pFeaturePara,
+			(unsigned int *)&FeatureParaLen);
 
-		if (copy_to_user(
-		    (void __user *)usr_ptr,
-		    (void *)pExif,
-		    sizeof(struct SENSOR_EXIF_INFO_STRUCT))) {
-			pr_debug("[CAMERA_HW]ERROR: copy_to_user fail\n");
-		}
+		if (copy_to_user((void __user *)usr_ptr,
+			(void *)pExif,
+			sizeof(struct SENSOR_EXIF_INFO_STRUCT)))
+			cam_pr_err("[CAMERA_HW]ERROR: copy_to_user fail\n");
 		kfree(pExif);
-		*(pFeaturePara_64) = (uintptr_t)usr_ptr;
+		*(pFeaturePara_64) = (uintptr_t) usr_ptr;
 	}
 	break;
 
@@ -1798,42 +1942,40 @@ static inline int adopt_CAMERA_HW_FeatureControl(void *pBuf)
 
 		struct SENSOR_AE_AWB_CUR_STRUCT *pCurAEAWB = NULL;
 		unsigned long long *pFeaturePara_64 =
-		    (unsigned long long *)pFeaturePara;
+			(unsigned long long *)pFeaturePara;
+		void *usr_ptr = NULL;
 
-		void *usr_ptr = (void *)(uintptr_t) (*(pFeaturePara_64));
-
+		if (FeatureParaLen < 1 * sizeof(unsigned long long)) {
+			pr_debug("FeatureParaLen is too small %d\n",
+				FeatureParaLen);
+			kfree(pFeaturePara);
+			return -EINVAL;
+		}
+		usr_ptr =
+			(void *)(uintptr_t) (*(pFeaturePara_64));
 		pCurAEAWB = kmalloc(
-		    sizeof(struct SENSOR_AE_AWB_CUR_STRUCT),
-		    GFP_KERNEL);
-
+			sizeof(struct SENSOR_AE_AWB_CUR_STRUCT),
+			GFP_KERNEL);
 		if (pCurAEAWB == NULL) {
 			kfree(pFeaturePara);
-			pr_err(" ioctl allocate mem failed\n");
+			cam_pr_err(" ioctl allocate mem failed\n");
 			return -ENOMEM;
 		}
-		memset(
-		    pCurAEAWB,
-		    0x0,
-		    sizeof(struct SENSOR_AE_AWB_CUR_STRUCT));
+		memset(pCurAEAWB, 0x0,
+			sizeof(struct SENSOR_AE_AWB_CUR_STRUCT));
+		*(pFeaturePara_64) = (uintptr_t) pCurAEAWB;
 
-		*(pFeaturePara_64) = (uintptr_t)pCurAEAWB;
+		ret = imgsensor_sensor_feature_control(psensor,
+			pFeatureCtrl->FeatureId,
+			(unsigned char *)pFeaturePara,
+			(unsigned int *)&FeatureParaLen);
 
-		ret = imgsensor_sensor_feature_control(
-		    psensor,
-		    pFeatureCtrl->FeatureId,
-		    (unsigned char *)
-		    pFeaturePara,
-		    (unsigned int *)
-		    &FeatureParaLen);
-
-		if (copy_to_user(
-		    (void __user *)usr_ptr,
-		    (void *)pCurAEAWB,
-		    sizeof(struct SENSOR_AE_AWB_CUR_STRUCT))) {
-			pr_debug("[CAMERA_HW]ERROR: copy_to_user fail\n");
-		}
+		if (copy_to_user((void __user *)usr_ptr,
+			(void *)pCurAEAWB,
+			sizeof(struct SENSOR_AE_AWB_CUR_STRUCT)))
+			cam_pr_err("[CAMERA_HW]ERROR: copy_to_user fail\n");
 		kfree(pCurAEAWB);
-		*(pFeaturePara_64) = (uintptr_t)usr_ptr;
+		*(pFeaturePara_64) = (uintptr_t) usr_ptr;
 	}
 	break;
 
@@ -1841,82 +1983,85 @@ static inline int adopt_CAMERA_HW_FeatureControl(void *pBuf)
 	{
 		struct SENSOR_DELAY_INFO_STRUCT *pDelayInfo = NULL;
 		unsigned long long *pFeaturePara_64 =
-		    (unsigned long long *)pFeaturePara;
+			(unsigned long long *)pFeaturePara;
+		void *usr_ptr = NULL;
 
-		void *usr_ptr = (void *)(uintptr_t) (*(pFeaturePara_64));
-
+		if (FeatureParaLen < 1 * sizeof(unsigned long long)) {
+			pr_debug("FeatureParaLen is too small %d\n",
+				FeatureParaLen);
+			kfree(pFeaturePara);
+			return -EINVAL;
+		}
+		usr_ptr =
+			(void *)(uintptr_t) (*(pFeaturePara_64));
 		pDelayInfo = kmalloc(
-		    sizeof(struct SENSOR_DELAY_INFO_STRUCT),
-		    GFP_KERNEL);
+			sizeof(struct SENSOR_DELAY_INFO_STRUCT),
+			GFP_KERNEL);
 
 		if (pDelayInfo == NULL) {
 			kfree(pFeaturePara);
-			pr_err(" ioctl allocate mem failed\n");
+			cam_pr_err(" ioctl allocate mem failed\n");
 			return -ENOMEM;
 		}
-		memset(
-		    pDelayInfo,
-		    0x0,
-		    sizeof(struct SENSOR_DELAY_INFO_STRUCT));
+		memset(pDelayInfo, 0x0,
+			sizeof(struct SENSOR_DELAY_INFO_STRUCT));
+		*(pFeaturePara_64) = (uintptr_t) pDelayInfo;
 
-		*(pFeaturePara_64) = (uintptr_t)pDelayInfo;
+		ret = imgsensor_sensor_feature_control(psensor,
+			pFeatureCtrl->FeatureId,
+			(unsigned char *)pFeaturePara,
+			(unsigned int *)&FeatureParaLen);
 
-		ret = imgsensor_sensor_feature_control(
-		    psensor,
-		    pFeatureCtrl->FeatureId,
-		    (unsigned char *)pFeaturePara,
-		    (unsigned int *)&FeatureParaLen);
-
-		if (copy_to_user(
-		    (void __user *)usr_ptr,
-		    (void *)pDelayInfo,
-		    sizeof(struct SENSOR_DELAY_INFO_STRUCT))) {
-			pr_debug("[CAMERA_HW]ERROR: copy_to_user fail\n");
-		}
+		if (copy_to_user((void __user *)usr_ptr,
+			(void *)pDelayInfo,
+			sizeof(struct SENSOR_DELAY_INFO_STRUCT)))
+			cam_pr_err("[CAMERA_HW]ERROR: copy_to_user fail\n");
 		kfree(pDelayInfo);
-		*(pFeaturePara_64) = (uintptr_t)usr_ptr;
+		*(pFeaturePara_64) = (uintptr_t) usr_ptr;
 
 	}
 	break;
 
 	case SENSOR_FEATURE_GET_AE_FLASHLIGHT_INFO:
 	{
-		struct SENSOR_FLASHLIGHT_AE_INFO_STRUCT *pFlashInfo = NULL;
+		struct SENSOR_FLASHLIGHT_AE_INFO_STRUCT *pFlashInfo =
+			NULL;
 		unsigned long long *pFeaturePara_64 =
-		    (unsigned long long *)pFeaturePara;
+			(unsigned long long *)pFeaturePara;
+		void *usr_ptr = NULL;
 
-		void *usr_ptr = (void *)(uintptr_t) (*(pFeaturePara_64));
-
+		if (FeatureParaLen < 1 * sizeof(unsigned long long)) {
+			pr_debug("FeatureParaLen is too small %d\n",
+				FeatureParaLen);
+			kfree(pFeaturePara);
+			return -EINVAL;
+		}
+		usr_ptr =
+			(void *)(uintptr_t) (*(pFeaturePara_64));
 		pFlashInfo = kmalloc(
-		    sizeof(struct SENSOR_FLASHLIGHT_AE_INFO_STRUCT),
-		    GFP_KERNEL);
+			sizeof(struct SENSOR_FLASHLIGHT_AE_INFO_STRUCT),
+			GFP_KERNEL);
 
 		if (pFlashInfo == NULL) {
 			kfree(pFeaturePara);
-			pr_err(" ioctl allocate mem failed\n");
+			cam_pr_err(" ioctl allocate mem failed\n");
 			return -ENOMEM;
 		}
-		memset(
-		    pFlashInfo,
-		    0x0,
-		    sizeof(struct SENSOR_FLASHLIGHT_AE_INFO_STRUCT));
+		memset(pFlashInfo, 0x0,
+			sizeof(struct SENSOR_FLASHLIGHT_AE_INFO_STRUCT));
+		*(pFeaturePara_64) = (uintptr_t) pFlashInfo;
 
-		*(pFeaturePara_64) = (uintptr_t)pFlashInfo;
+		ret = imgsensor_sensor_feature_control(psensor,
+			pFeatureCtrl->FeatureId,
+			(unsigned char *)pFeaturePara,
+			(unsigned int *)&FeatureParaLen);
 
-		ret = imgsensor_sensor_feature_control(
-		    psensor,
-		    pFeatureCtrl->FeatureId,
-		    (unsigned char *)pFeaturePara,
-		    (unsigned int *)&FeatureParaLen);
-
-		if (copy_to_user(
-		    (void __user *)usr_ptr,
-		    (void *)pFlashInfo,
-		    sizeof(struct SENSOR_FLASHLIGHT_AE_INFO_STRUCT))) {
-			pr_debug("[CAMERA_HW]ERROR: copy_to_user fail\n");
-		}
+		if (copy_to_user((void __user *)usr_ptr,
+			(void *)pFlashInfo,
+			sizeof(struct SENSOR_FLASHLIGHT_AE_INFO_STRUCT)))
+			cam_pr_err("[CAMERA_HW]ERROR: copy_to_user fail\n");
 		kfree(pFlashInfo);
-		*(pFeaturePara_64) = (uintptr_t)usr_ptr;
+		*(pFeaturePara_64) = (uintptr_t) usr_ptr;
 
 	}
 	break;
@@ -1924,83 +2069,133 @@ static inline int adopt_CAMERA_HW_FeatureControl(void *pBuf)
 	case SENSOR_FEATURE_GET_PDAF_DATA:
 	case SENSOR_FEATURE_GET_4CELL_DATA:
 	{
+		#define PDAF_DATA_SIZE 4096
 		char *pPdaf_data = NULL;
 		unsigned long long *pFeaturePara_64 =
-		    (unsigned long long *) pFeaturePara;
-		void *usr_ptr = (void *)(uintptr_t)(*(pFeaturePara_64 + 1));
-		kal_uint32 buf_size = (kal_uint32) (*(pFeaturePara_64 + 2));
-
-		if (buf_size > PDAF_DATA_SIZE) {
+			(unsigned long long *)pFeaturePara;
+		void *usr_ptr = NULL;
+		kal_uint32 buf_sz = 0;
+		if (FeatureParaLen < sizeof(unsigned long long)*3) {
 			kfree(pFeaturePara);
-			pr_debug("check: buf_size > PDAF_DATA_SIZE\n");
+			cam_pr_err("write data out of bounds\n");
+			return -EFAULT;
+		}
+		buf_sz =
+			(kal_uint32) (*(pFeaturePara_64 + 2));
+		usr_ptr =
+			(void *)(uintptr_t) (*(pFeaturePara_64 + 1));
+		/* buffer size exam */
+		if (buf_sz > PDAF_DATA_SIZE) {
+			kfree(pFeaturePara);
+			cam_pr_err(
+			"buffer size (%u) can't larger than %d bytes\n",
+				  buf_sz, PDAF_DATA_SIZE);
 			return -EINVAL;
 		}
-		pPdaf_data = kmalloc(
-		    sizeof(char) * PDAF_DATA_SIZE,
-		    GFP_KERNEL);
 
+		pPdaf_data = kmalloc(
+			sizeof(char) * PDAF_DATA_SIZE, GFP_KERNEL);
 		if (pPdaf_data == NULL) {
 			kfree(pFeaturePara);
-			pr_err(" ioctl allocate mem failed\n");
+			cam_pr_err(" ioctl allocate mem failed\n");
 			return -ENOMEM;
 		}
 		memset(pPdaf_data, 0xff, sizeof(char) * PDAF_DATA_SIZE);
 
 		if (pFeaturePara_64 != NULL)
-			*(pFeaturePara_64 + 1) = (uintptr_t)pPdaf_data;
+			*(pFeaturePara_64 + 1) = (uintptr_t) pPdaf_data;
 
 
-		ret = imgsensor_sensor_feature_control(
-		    psensor,
-		    pFeatureCtrl->FeatureId,
-		    (unsigned char *)pFeaturePara,
-		    (unsigned int *)&FeatureParaLen);
+		ret = imgsensor_sensor_feature_control(psensor,
+			pFeatureCtrl->FeatureId,
+			(unsigned char *)pFeaturePara,
+			(unsigned int *)&FeatureParaLen);
 
-		if (copy_to_user(
-		    (void __user *)usr_ptr,
-		    (void *)pPdaf_data,
-		    buf_size)) {
-			pr_debug("[CAMERA_HW]ERROR: copy_to_user fail\n");
-		}
+		if (copy_to_user((void __user *)usr_ptr,
+			(void *)pPdaf_data, buf_sz))
+			cam_pr_err("[CAMERA_HW]ERROR: copy_to_user fail\n");
 		kfree(pPdaf_data);
 		*(pFeaturePara_64 + 1) = (uintptr_t) usr_ptr;
 	}
 	break;
 
-	default:
-		ret = imgsensor_sensor_feature_control(
-		    psensor,
-		    pFeatureCtrl->FeatureId,
-		    (unsigned char *)pFeaturePara,
-		    (unsigned int *)&FeatureParaLen);
+	case SENSOR_FEATURE_SET_LSC_TBL:
+	{
+		unsigned long long *pFeaturePara_64 =
+			(unsigned long long *)pFeaturePara;
+		kal_uint32 u4RegLen = 0;
+		void *usr_ptr_Reg = NULL;
+		kal_uint32 index = 0;
+		kal_uint8 *pReg = NULL;
+		if (FeatureParaLen < sizeof(unsigned long long)*3) {
+			kfree(pFeaturePara);
+			cam_pr_err("write data out of bounds\n");
+			return -EFAULT;
+		}
+		u4RegLen =
+			(kal_uint32)(*pFeaturePara_64);
+		index = *(pFeaturePara_64 + 2);
+		usr_ptr_Reg =
+			(void *)(uintptr_t) (*(pFeaturePara_64 + 1));
+		/* buffer size exam */
+		if ((sizeof(kal_uint8) * u4RegLen) >
+			IMGSENSOR_FEATURE_PARA_LEN_MAX) {
+			kfree(pFeaturePara);
+			cam_pr_err(" buffer size (%u) is too large\n",
+				u4RegLen);
+			return -EINVAL;
+		}
+		pReg = kmalloc_array(u4RegLen, sizeof(kal_uint8),
+				GFP_KERNEL);
+		if (pReg == NULL) {
+			kfree(pFeaturePara);
+			cam_pr_err(" ioctl allocate mem failed\n");
+			return -ENOMEM;
+		}
 
-#ifdef CONFIG_MTK_CCU
+		memset(pReg, 0x0, sizeof(kal_uint8) * u4RegLen);
+
+		if (copy_from_user((void *)pReg,
+			(void *)usr_ptr_Reg,
+			sizeof(kal_uint8) * u4RegLen)) {
+			cam_pr_err(
+			"[CAMERA_HW]ERROR: copy from user fail\n");
+		}
+		*(((kal_uint8 *)pReg) + u4RegLen) = index;
+
+		ret = imgsensor_sensor_feature_control(psensor,
+			pFeatureCtrl->FeatureId,
+			(unsigned char *)pReg,
+			(unsigned int *)&u4RegLen);
+
+		if (copy_to_user((void __user *)usr_ptr_Reg,
+			(void *)pReg,
+			sizeof(kal_uint8) * u4RegLen))
+			cam_pr_err("[CAMERA_HW]ERROR: copy_to_user fail\n");
+		kfree(pReg);
+	}
+	break;
+
+	default:
+		ret = imgsensor_sensor_feature_control(psensor,
+					pFeatureCtrl->FeatureId,
+					(unsigned char *)pFeaturePara,
+					(unsigned int *)&FeatureParaLen);
+		#ifdef CONFIG_MTK_CCU
 		if (pFeatureCtrl->FeatureId == SENSOR_FEATURE_SET_FRAMERATE)
 			ccu_set_current_fps(*((int32_t *)pFeaturePara));
-#endif
+		#endif
 		break;
 	}
+
 	/* copy to user */
 	switch (pFeatureCtrl->FeatureId) {
-	case SENSOR_FEATURE_SET_MCLK_DRIVE_CURRENT:
-	{
-		MUINT32 __current = (*(MUINT32 *)pFeaturePara);
-
-		if (gimgsensor.mclk_set_drive_current != NULL) {
-			gimgsensor.mclk_set_drive_current(
-			gimgsensor.hw.pdev[IMGSENSOR_HW_ID_MCLK]->pinstance,
-				pFeatureCtrl->InvokeCamera,
-				__current);
-		} else {
-			pr_debug(
-				"%s, set drive current by pinctrl was not supported\n",
-				__func__);
-		}
-		break;
-	}
+	#ifdef CONFIG_MTK_CCU
 	case SENSOR_FEATURE_SET_I2C_BUF_MODE_EN:
-
+		imgsensor_i2c_buffer_mode(
+			(*(unsigned long long *)pFeaturePara));
 		break;
+	#endif
 	case SENSOR_FEATURE_SET_ESHUTTER:
 	case SENSOR_FEATURE_SET_GAIN:
 	case SENSOR_FEATURE_SET_DUAL_GAIN:
@@ -2046,11 +2241,7 @@ static inline int adopt_CAMERA_HW_FeatureControl(void *pBuf)
 	case SENSOR_FEATURE_GET_AF_INF:
 	case SENSOR_FEATURE_GET_AF_MACRO:
 	case SENSOR_FEATURE_GET_AF_MAX_NUM_FOCUS_AREAS:
-
-	/* return TRUE:play flashlight */
 	case SENSOR_FEATURE_GET_TRIGGER_FLASHLIGHT_INFO:
-
-	/* para: ACDK_SENSOR_3A_LOCK_ENUM */
 	case SENSOR_FEATURE_SET_YUV_3A_CMD:
 	case SENSOR_FEATURE_GET_AE_FLASHLIGHT_INFO:
 	case SENSOR_FEATURE_GET_AE_MAX_NUM_METERING_AREAS:
@@ -2075,18 +2266,12 @@ static inline int adopt_CAMERA_HW_FeatureControl(void *pBuf)
 	case SENSOR_FEATURE_SET_PDAF:
 	case SENSOR_FEATURE_SET_SHUTTER_FRAME_TIME:
 	case SENSOR_FEATURE_SET_PDFOCUS_AREA:
-	case SENSOR_FEATURE_GET_AE_EFFECTIVE_FRAME_FOR_LE:
-	case SENSOR_FEATURE_GET_AE_FRAME_MODE_FOR_LE:
 	case SENSOR_FEATURE_GET_SENSOR_SYNC_MODE_CAPACITY:
 	case SENSOR_FEATURE_GET_SENSOR_SYNC_MODE:
-		if (copy_to_user(
-		    (void __user *) pFeatureCtrl->pFeaturePara,
-		    (void *)pFeaturePara,
-		    FeatureParaLen)) {
-
+		if (copy_to_user((void __user *) pFeatureCtrl->pFeaturePara,
+			(void *)pFeaturePara, FeatureParaLen)) {
 			kfree(pFeaturePara);
-			pr_debug(
-			    "[CAMERA_HW][pSensorRegData] ioctl copy to user failed\n");
+			cam_pr_err("[CAMERA_HW] ioctl copy to user failed\n");
 			return -EFAULT;
 		}
 		break;
@@ -2096,14 +2281,13 @@ static inline int adopt_CAMERA_HW_FeatureControl(void *pBuf)
 	}
 
 	kfree(pFeaturePara);
-	if (copy_to_user(
-	    (void __user *) pFeatureCtrl->pFeatureParaLen,
-	    (void *)&FeatureParaLen,
-	    sizeof(unsigned int))) {
 
-		pr_debug(
-		    "[CAMERA_HW][pFeatureParaLen] ioctl copy to user failed\n");
-
+	if (pFeatureCtrl->pFeatureParaLen != NULL &&
+		copy_to_user(
+		(void __user *)pFeatureCtrl->pFeatureParaLen,
+		(void *)&FeatureParaLen, sizeof(unsigned int))) {
+		cam_pr_err(
+		"[CAMERA_HW][pFeatureParaLen] ioctl copy to user failed\n");
 		return -EFAULT;
 	}
 
@@ -2179,10 +2363,8 @@ static int compat_put_imagesensor_getinfo_struct(
 }
 
 static int compat_get_acdk_sensor_featurecontrol_struct(
-	struct COMPAT_ACDK_SENSOR_FEATURECONTROL_STRUCT
-	__user *data32,
-	struct ACDK_SENSOR_FEATURECONTROL_STRUCT __user *
-	data)
+	struct COMPAT_ACDK_SENSOR_FEATURECONTROL_STRUCT __user *data32,
+	struct ACDK_SENSOR_FEATURECONTROL_STRUCT __user *data)
 {
 	compat_uptr_t p;
 	compat_uint_t i;
@@ -2200,10 +2382,8 @@ static int compat_get_acdk_sensor_featurecontrol_struct(
 }
 
 static int compat_put_acdk_sensor_featurecontrol_struct(
-	struct COMPAT_ACDK_SENSOR_FEATURECONTROL_STRUCT
-	__user *data32,
-	struct ACDK_SENSOR_FEATURECONTROL_STRUCT __user *
-	data)
+	struct COMPAT_ACDK_SENSOR_FEATURECONTROL_STRUCT __user *data32,
+	struct ACDK_SENSOR_FEATURECONTROL_STRUCT __user *data)
 {
 	MUINT8 *p;
 	MUINT32 *q;
@@ -2259,8 +2439,8 @@ static int compat_put_acdk_sensor_control_struct(
 	return err;
 }
 
-static long
-imgsensor_compat_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+static long imgsensor_compat_ioctl(struct file *filp,
+	unsigned int cmd, unsigned long arg)
 {
 	long ret;
 
@@ -2273,7 +2453,9 @@ imgsensor_compat_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		struct COMPAT_IMGSENSOR_GET_CONFIG_INFO_STRUCT __user *data32;
 		struct IMGSENSOR_GET_CONFIG_INFO_STRUCT __user *data;
 		int err;
-		/*pr_debug("CAOMPAT_KDIMGSENSORIOC_X_GETINFO E\n"); */
+
+		cam_pr_debug(
+		"[CAMERA SENSOR] CAOMPAT_KDIMGSENSORIOC_X_GETINFO E\n");
 
 		data32 = compat_ptr(arg);
 		data = compat_alloc_user_space(sizeof(*data));
@@ -2285,15 +2467,13 @@ imgsensor_compat_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			return err;
 
 		ret = filp->f_op->unlocked_ioctl(
-		    filp,
-		    KDIMGSENSORIOC_X_GET_CONFIG_INFO,
-		    (unsigned long)data);
-
+			filp,
+			KDIMGSENSORIOC_X_GET_CONFIG_INFO,
+			(unsigned long)data);
 		err = compat_put_acdk_sensor_getinfo_struct(data32, data);
 
 		if (err != 0)
-			pr_debug(
-			    "[CAMERA SENSOR] compat_put_acdk_sensor_getinfo_struct failed\n");
+			cam_pr_err("[CAMERA SENSOR] compat_put_acdk_sensor_getinfo_struct failed\n");
 		return ret;
 	}
 	case COMPAT_KDIMGSENSORIOC_X_FEATURECONCTROL:
@@ -2302,7 +2482,8 @@ imgsensor_compat_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		struct ACDK_SENSOR_FEATURECONTROL_STRUCT __user *data;
 		int err;
 
-		/* pr_debug("CAOMPAT_KDIMGSENSORIOC_X_FEATURECONCTROL\n"); */
+		cam_pr_debug(
+		"[CAMERA SENSOR] CAOMPAT_KDIMGSENSORIOC_X_FEATURECONCTROL\n");
 
 		data32 = compat_ptr(arg);
 		data = compat_alloc_user_space(sizeof(*data));
@@ -2310,24 +2491,19 @@ imgsensor_compat_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			return -EFAULT;
 
 		err = compat_get_acdk_sensor_featurecontrol_struct(
-		    data32,
-		    data);
-
+			data32, data);
 		if (err)
 			return err;
 
 		ret = filp->f_op->unlocked_ioctl(
-		    filp,
-		    KDIMGSENSORIOC_X_FEATURECONCTROL,
-		    (unsigned long)data);
-
+			filp,
+			KDIMGSENSORIOC_X_FEATURECONCTROL,
+			(unsigned long)data);
 		err = compat_put_acdk_sensor_featurecontrol_struct(
-		    data32,
-		    data);
+			data32, data);
 
 		if (err != 0)
-			pr_err(
-			    "[CAMERA SENSOR] compat_put_acdk_sensor_getinfo_struct failed\n");
+			cam_pr_err("[CAMERA SENSOR] compat_put_acdk_sensor_featurecontrol_struct failed\n");
 		return ret;
 	}
 	case COMPAT_KDIMGSENSORIOC_X_CONTROL:
@@ -2336,26 +2512,27 @@ imgsensor_compat_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		struct ACDK_SENSOR_CONTROL_STRUCT __user *data;
 		int err;
 
-		pr_debug("[CAMERA SENSOR] CAOMPAT_KDIMGSENSORIOC_X_CONTROL\n");
+		cam_pr_debug(
+		"[CAMERA SENSOR] CAOMPAT_KDIMGSENSORIOC_X_CONTROL\n");
 
 		data32 = compat_ptr(arg);
 		data = compat_alloc_user_space(sizeof(*data));
 		if (data == NULL)
 			return -EFAULT;
 
-		err = compat_get_acdk_sensor_control_struct(data32, data);
+		err = compat_get_acdk_sensor_control_struct(
+			data32, data);
 		if (err)
 			return err;
 		ret = filp->f_op->unlocked_ioctl(
-		    filp,
-		    KDIMGSENSORIOC_X_CONTROL,
-		    (unsigned long)data);
-
-		err = compat_put_acdk_sensor_control_struct(data32, data);
+			filp,
+			KDIMGSENSORIOC_X_CONTROL,
+			(unsigned long)data);
+		err = compat_put_acdk_sensor_control_struct(
+			data32, data);
 
 		if (err != 0)
-			pr_err(
-			    "[CAMERA SENSOR] compat_put_acdk_sensor_getinfo_struct failed\n");
+			cam_pr_err("[CAMERA SENSOR] compat_put_acdk_sensor_control_struct failed\n");
 		return ret;
 	}
 	case COMPAT_KDIMGSENSORIOC_X_GETINFO2:
@@ -2364,7 +2541,8 @@ imgsensor_compat_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		struct IMAGESENSOR_GETINFO_STRUCT __user *data;
 		int err;
 
-		pr_debug("[CAMERA SENSOR] CAOMPAT_KDIMGSENSORIOC_X_GETINFO2\n");
+		cam_pr_debug(
+		"[CAMERA SENSOR] CAOMPAT_KDIMGSENSORIOC_X_GETINFO2\n");
 
 		data32 = compat_ptr(arg);
 		data = compat_alloc_user_space(sizeof(*data));
@@ -2375,15 +2553,14 @@ imgsensor_compat_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		if (err)
 			return err;
 		ret = filp->f_op->unlocked_ioctl(
-		    filp,
-		    KDIMGSENSORIOC_X_GETINFO2,
-		    (unsigned long)data);
-
-		err = compat_put_imagesensor_getinfo_struct(data32, data);
+			filp,
+			KDIMGSENSORIOC_X_GETINFO2,
+			(unsigned long)data);
+		err = compat_put_imagesensor_getinfo_struct(
+			data32, data);
 
 		if (err != 0)
-			pr_err(
-			    "[CAMERA SENSOR] compat_put_acdk_sensor_getinfo_struct failed\n");
+			cam_pr_err("[CAMERA SENSOR] compat_put_acdk_sensor_getinfo_struct failed\n");
 		return ret;
 	}
 	case COMPAT_KDIMGSENSORIOC_X_GETRESOLUTION2:
@@ -2397,9 +2574,9 @@ imgsensor_compat_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 }
 #endif
 
-/************************************************************************
+/******************************************************************************
  * imgsensor_ioctl
- ************************************************************************/
+ ******************************************************************************/
 static long imgsensor_ioctl(
 	struct file *a_pstFile,
 	unsigned int a_u4Command,
@@ -2411,30 +2588,23 @@ static long imgsensor_ioctl(
 	if (_IOC_DIR(a_u4Command) != _IOC_NONE) {
 		pBuff = kmalloc(_IOC_SIZE(a_u4Command), GFP_KERNEL);
 		if (pBuff == NULL) {
-			/*
-			 * pr_debug("[CAMERA SENSOR] ioctl allocate
-			 * mem failed\n");
-			 */
 			i4RetValue = -ENOMEM;
 			goto CAMERA_HW_Ioctl_EXIT;
 		}
 
 		if (_IOC_WRITE & _IOC_DIR(a_u4Command)) {
-			if (copy_from_user(
-			    pBuff,
-			    (void *)a_u4Param,
-			    _IOC_SIZE(a_u4Command))) {
-
+			if (copy_from_user(pBuff, (void *)a_u4Param,
+				_IOC_SIZE(a_u4Command))) {
 				kfree(pBuff);
-				pr_debug(
-				    "[CAMERA SENSOR] ioctl copy from user failed\n");
-				i4RetValue =  -EFAULT;
+				pBuff = NULL;
+				cam_pr_err("[CAMERA SENSOR] ioctl copy from user failed\n");
+				i4RetValue = -EFAULT;
 				goto CAMERA_HW_Ioctl_EXIT;
 			}
 		} else
 			memset(pBuff, 0, _IOC_SIZE(a_u4Command));
 	} else {
-		i4RetValue =  -EFAULT;
+		i4RetValue = -EFAULT;
 		goto CAMERA_HW_Ioctl_EXIT;
 	}
 
@@ -2454,7 +2624,7 @@ static long imgsensor_ioctl(
 	case KDIMGSENSORIOC_X_SET_MCLK_PLL:
 		i4RetValue = imgsensor_clk_set(
 		    &pgimgsensor->clk,
-		    (struct ACDK_SENSOR_MCLK_STRUCT *)pBuff);
+			(struct ACDK_SENSOR_MCLK_STRUCT *)pBuff);
 		break;
 	case KDIMGSENSORIOC_X_GET_ISP_CLK:
 /*E1(High):490, (Medium):364, (low):273*/
@@ -2462,10 +2632,8 @@ static long imgsensor_ioctl(
 #define ISP_CLK_MEDIUM 364
 #define ISP_CLK_HIGH   490
 #ifdef CONFIG_MTK_SMI_EXT
-		pr_debug(
-		"KDIMGSENSORIOC_X_GET_ISP_CLK current_mmsys_clk=%d\n",
-		current_mmsys_clk);
-
+		cam_pr_debug("KDIMGSENSORIOC_X_GET_ISP_CLK current_mmsys_clk=%d\n",
+			current_mmsys_clk);
 		if (mmdvfs_get_stable_isp_clk() == MMSYS_CLK_HIGH)
 			*(unsigned int *)pBuff = ISP_CLK_HIGH;
 		else if (mmdvfs_get_stable_isp_clk() == MMSYS_CLK_MEDIUM)
@@ -2509,188 +2677,180 @@ static long imgsensor_ioctl(
 		i4RetValue = 0;
 		break;
 	default:
-		pr_debug("No such command %d\n", a_u4Command);
+		cam_pr_err("No such command %d\n", a_u4Command);
 		i4RetValue = -EPERM;
+		goto CAMERA_HW_Ioctl_EXIT;
 		break;
 	}
 
 	if ((_IOC_READ & _IOC_DIR(a_u4Command)) &&
-		    copy_to_user((void __user *) a_u4Param,
-						  pBuff,
-						_IOC_SIZE(a_u4Command))) {
+	    copy_to_user((void __user *)a_u4Param, pBuff,
+			_IOC_SIZE(a_u4Command))) {
 		kfree(pBuff);
-		pr_debug("[CAMERA SENSOR] ioctl copy to user failed\n");
-		i4RetValue =  -EFAULT;
+		pBuff = NULL;
+		cam_pr_err("[CAMERA SENSOR] ioctl copy to user failed\n");
+		i4RetValue = -EFAULT;
 		goto CAMERA_HW_Ioctl_EXIT;
 	}
 
-	kfree(pBuff);
 CAMERA_HW_Ioctl_EXIT:
+	if (pBuff != NULL) {
+		kfree(pBuff);
+		pBuff = NULL;
+	}
 	return i4RetValue;
 }
 
 static int imgsensor_open(struct inode *a_pstInode, struct file *a_pstFile)
 {
-	mutex_lock(&imgsensor_mutex);
+	struct IMGSENSOR *pimgsensor = &gimgsensor;
 
-	if (atomic_read(&pgimgsensor->imgsensor_open_cnt) == 0)
-		imgsensor_clk_enable_all(&pgimgsensor->clk);
+	if (atomic_read(&pimgsensor->imgsensor_open_cnt) == 0)
+		imgsensor_clk_enable_all(&pimgsensor->clk);
 
-	atomic_inc(&pgimgsensor->imgsensor_open_cnt);
-	pr_info(
-	    "%s %d\n",
-	    __func__,
-	    atomic_read(&pgimgsensor->imgsensor_open_cnt));
-
-	mutex_unlock(&imgsensor_mutex);
-
+	atomic_inc(&pimgsensor->imgsensor_open_cnt);
+	cam_pr_debug("%s %d\n",
+		__func__,
+		atomic_read(&pimgsensor->imgsensor_open_cnt));
 	return 0;
 }
 
+#if defined(CONFIG_MTK_CAM_SECURITY_SUPPORT)
+static void imgsensor_release_secure_flag(void)
+{
+	struct IMGSENSOR *pimgsensor = &gimgsensor;
+
+	pimgsensor->imgsensor_sec_flag = 0;
+	cam_pr_debug("release secure flag! %d",
+		(int)pimgsensor->imgsensor_sec_flag);
+}
+#endif
+
 static int imgsensor_release(struct inode *a_pstInode, struct file *a_pstFile)
 {
-	enum IMGSENSOR_SENSOR_IDX i = IMGSENSOR_SENSOR_IDX_MIN_NUM;
+	struct IMGSENSOR *pimgsensor = &gimgsensor;
 
-	mutex_lock(&imgsensor_mutex);
+	atomic_dec(&pimgsensor->imgsensor_open_cnt);
+	if (atomic_read(&pimgsensor->imgsensor_open_cnt) == 0) {
+		imgsensor_clk_disable_all(&pimgsensor->clk);
+		imgsensor_hw_release_all(&pimgsensor->hw);
 
-	atomic_dec(&pgimgsensor->imgsensor_open_cnt);
-	if (atomic_read(&pgimgsensor->imgsensor_open_cnt) == 0) {
-		imgsensor_clk_disable_all(&pgimgsensor->clk);
-
-		if (pgimgsensor->imgsensor_oc_irq_enable != NULL) {
-			for (; i < IMGSENSOR_SENSOR_IDX_MAX_NUM; i++)
-				pgimgsensor->imgsensor_oc_irq_enable(i, false);
-		}
-
-		imgsensor_hw_release_all(&pgimgsensor->hw);
+#ifdef CONFIG_MTK_CAM_SECURITY_SUPPORT
+		imgsensor_release_secure_flag();/* to reset sensor status */
+		imgsensor_ca_release();
+#endif
 #ifdef IMGSENSOR_DFS_CTRL_ENABLE
 		imgsensor_dfs_ctrl(DFS_RELEASE, NULL);
 #endif
 	}
-	pr_info(
-	    "%s %d\n",
-	    __func__,
-	    atomic_read(&pgimgsensor->imgsensor_open_cnt));
 
-	mutex_unlock(&imgsensor_mutex);
-
+	cam_pr_debug("%s %d\n", __func__,
+		atomic_read(&pimgsensor->imgsensor_open_cnt));
 	return 0;
 }
 
 static const struct file_operations gimgsensor_file_operations = {
-	.owner = THIS_MODULE,
-	.open = imgsensor_open,
-	.release = imgsensor_release,
+	.owner          = THIS_MODULE,
+	.open           = imgsensor_open,
+	.release        = imgsensor_release,
 	.unlocked_ioctl = imgsensor_ioctl,
 #ifdef CONFIG_COMPAT
-	.compat_ioctl = imgsensor_compat_ioctl
+	.compat_ioctl   = imgsensor_compat_ioctl
 #endif
 };
 
-static inline int imgsensor_driver_register(void)
+static int imgsensor_probe(struct platform_device *pplatform_device)
 {
-	dev_t dev_no = MKDEV(IMGSENSOR_DEVICE_NNUMBER, 0);
+	struct IMGSENSOR *pimgsensor = &gimgsensor;
 
-	if (alloc_chrdev_region(&dev_no, 0, 1, IMGSENSOR_DEV_NAME)) {
-		pr_debug("[CAMERA SENSOR] Allocate device no failed\n");
-
+	/* Register char driver */
+	if (alloc_chrdev_region(&pimgsensor->dev_no, 0, 1,
+			IMGSENSOR_DEV_NAME)) {
+		cam_pr_err("[CAMERA SENSOR] Allocate device no failed\n");
 		return -EAGAIN;
 	}
 
 	/* Allocate driver */
-	gpimgsensor_cdev = cdev_alloc();
-	if (gpimgsensor_cdev ==  NULL) {
-		unregister_chrdev_region(dev_no, 1);
-		pr_debug("[CAMERA SENSOR] Allocate mem for kobject failed\n");
+	pimgsensor->pcdev = cdev_alloc();
+	if (pimgsensor->pcdev == NULL) {
+		unregister_chrdev_region(pimgsensor->dev_no, 1);
+		cam_pr_err("[CAMERA SENSOR] Allocate mem for kobject failed\n");
 		return -ENOMEM;
 	}
 
 	/* Attatch file operation. */
-	cdev_init(gpimgsensor_cdev, &gimgsensor_file_operations);
-
-	gpimgsensor_cdev->owner = THIS_MODULE;
+	cdev_init(pimgsensor->pcdev, &gimgsensor_file_operations);
+	pimgsensor->pcdev->owner = THIS_MODULE;
 
 	/* Add to system */
-	if (cdev_add(gpimgsensor_cdev, dev_no, 1)) {
-		pr_debug("Attatch file operation failed\n");
-		unregister_chrdev_region(dev_no, 1);
+	if (cdev_add(pimgsensor->pcdev, pimgsensor->dev_no, 1)) {
+		cam_pr_err("Attatch file operation failed\n");
+		unregister_chrdev_region(pimgsensor->dev_no, 1);
 		return -EAGAIN;
 	}
 
-	gpimgsensor_class = class_create(THIS_MODULE, "sensordrv");
-	if (IS_ERR(gpimgsensor_class)) {
-		int ret = PTR_ERR(gpimgsensor_class);
+	pimgsensor->pclass = class_create(THIS_MODULE, "sensordrv");
+	if (IS_ERR(pimgsensor->pclass)) {
+		int ret = PTR_ERR(pimgsensor->pclass);
 
-		pr_debug("Unable to create class, err = %d\n", ret);
+		cam_pr_err("Unable to create class, err = %d\n", ret);
 		return ret;
 	}
 
-	gimgsensor_device =
-	    device_create(
-		    gpimgsensor_class,
-		    NULL,
-		    dev_no,
-		    NULL,
-		    IMGSENSOR_DEV_NAME);
+	gimgsensor_device = device_create(pimgsensor->pclass, NULL,
+		pimgsensor->dev_no, NULL, IMGSENSOR_DEV_NAME);
+
+	gimgsensor_device->of_node =
+		of_find_compatible_node(NULL, NULL, "mediatek,camera_hw");
+	if (!gimgsensor_device->of_node) {
+		cam_pr_err("Get cust camera node failed!\n");
+		return -ENODEV;
+	}
+
+	gpimgsensor_hw_platform_device = pplatform_device;
+
+	imgsensor_clk_init(&pimgsensor->clk);
+	imgsensor_hw_init(&pimgsensor->hw);
+	imgsensor_i2c_create();
+	imgsensor_proc_init();
+	imgsensor_init_sensor_list();
+
+	atomic_set(&pimgsensor->imgsensor_open_cnt, 0);
+#ifdef CONFIG_MTK_SMI_EXT
+	mmdvfs_register_mmclk_switch_cb(
+		mmsys_clk_change_cb,
+		MMDVFS_CLIENT_ID_ISP);
+#endif
 
 	return 0;
-}
-
-static inline void imgsensor_driver_unregister(void)
-{
-	/* Release char driver */
-	cdev_del(gpimgsensor_cdev);
-
-	unregister_chrdev_region(MKDEV(IMGSENSOR_DEVICE_NNUMBER, 0), 1);
-
-	device_destroy(gpimgsensor_class, MKDEV(IMGSENSOR_DEVICE_NNUMBER, 0));
-	class_destroy(gpimgsensor_class);
 }
 
 #ifdef CONFIG_MTK_SMI_EXT
 int mmsys_clk_change_cb(int ori_clk_mode, int new_clk_mode)
 {
-	/*pr_debug("mmsys_clk_change_cb ori:%d, new:%d, current_mmsys_clk %d\n",
-	 *		ori_clk_mode,
-	 *		new_clk_mode,
-	 *		current_mmsys_clk);
-	 */
+	cam_pr_debug("%s ori: %d, new: %d, current_mmsys_clk %d\n",
+		__func__,
+		ori_clk_mode,
+		new_clk_mode,
+		current_mmsys_clk);
+
 	current_mmsys_clk = new_clk_mode;
 	return 1;
 }
 #endif
 
-static int imgsensor_probe(struct platform_device *pdev)
+static int imgsensor_remove(struct platform_device *pplatform_device)
 {
-	/* Register char driver */
-	if (imgsensor_driver_register()) {
-		pr_err("[CAMERA_HW] register char device failed!\n");
-		return -1;
-	}
+	struct IMGSENSOR *pimgsensor = &gimgsensor;
 
-	gpimgsensor_hw_platform_device = pdev;
-
-#ifndef CONFIG_FPGA_EARLY_PORTING
-	imgsensor_clk_init(&pgimgsensor->clk);
-#endif
-	imgsensor_hw_init(&pgimgsensor->hw);
-	imgsensor_i2c_create();
-	imgsensor_proc_init();
-
-	atomic_set(&pgimgsensor->imgsensor_open_cnt, 0);
-#ifdef CONFIG_MTK_SMI_EXT
-	mmdvfs_register_mmclk_switch_cb(
-	    mmsys_clk_change_cb,
-	    MMDVFS_CLIENT_ID_ISP);
-#endif
-
-	return 0;
-}
-
-static int imgsensor_remove(struct platform_device *pdev)
-{
 	imgsensor_i2c_delete();
-	imgsensor_driver_unregister();
+
+	/* Release char driver */
+	cdev_del(pimgsensor->pcdev);
+	unregister_chrdev_region(pimgsensor->dev_no, 1);
+
+	device_destroy(pimgsensor->pclass, pimgsensor->dev_no);
+	class_destroy(pimgsensor->pclass);
 
 	return 0;
 }
@@ -2735,15 +2895,12 @@ static struct platform_driver gimgsensor_platform_driver = {
  */
 static int __init imgsensor_init(void)
 {
-	pr_info("[camerahw_probe] start\n");
+	cam_pr_debug("[camerahw_probe] start\n");
 
 	if (platform_driver_register(&gimgsensor_platform_driver)) {
-		pr_err("failed to register CAMERA_HW driver\n");
+		cam_pr_err("failed to register CAMERA_HW driver\n");
 		return -ENODEV;
 	}
-
-	/*prevent imgsensor race condition in vulunerbility test*/
-	mutex_init(&imgsensor_mutex);
 
 #ifdef CONFIG_CAM_TEMPERATURE_WORKQUEUE
 	memset((void *)&cam_temperature_wq, 0, sizeof(cam_temperature_wq));

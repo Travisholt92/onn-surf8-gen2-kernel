@@ -76,6 +76,7 @@ static unsigned int __mt_gpufreq_get_cur_volt(void);
 static unsigned int __mt_gpufreq_get_cur_freq(void);
 static unsigned int __mt_gpufreq_get_cur_vsram_volt(void);
 static int __mt_gpufreq_get_opp_idx_by_volt(unsigned int volt);
+int __mt_gpufreq_get_opp_idx_by_freq(unsigned int volt);
 static unsigned int __mt_gpufreq_get_vsram_by_target_volt(unsigned int volt);
 static unsigned int __mt_gpufreq_get_limited_freq_by_power(unsigned int
 							   limited_power);
@@ -123,9 +124,9 @@ static void __mt_gpufreq_vgpu_volt_switch(enum g_volt_switch_enum switch_way,
 					  unsigned int volt_old,
 					  unsigned int volt_new);
 
+
 void (*mtk_devfreq_set_cur_freq_fp)(unsigned long) = NULL;
 EXPORT_SYMBOL(mtk_devfreq_set_cur_freq_fp);
-
 /**
  * ===============================================
  * SECTION : Local variables definition
@@ -495,39 +496,6 @@ void mt_gpufreq_disable_MTCMOS(void)
 
 	mutex_unlock(&mt_gpufreq_lock);
 }
-
-/* API : get idx on opp table */
-int mt_gpufreq_get_opp_idx_by_freq(unsigned int freq)
-{
-	int i = g_max_opp_idx_num - 1;
-
-	if (!g_opp_table)
-		return 0;
-
-	while (i >= 0) {
-		if (g_opp_table[i--].gpufreq_khz >= freq)
-			goto EXIT;
-	}
-
-EXIT:
-	return (i+1);
-}
-
-/*
- * Thermal may limit OPP table index,
- * SVS/PTP may change the voltage for current OPP.
- */
-void mt_gpufreq_devfreq_target(unsigned int limited_freq)
-{
-	int limited_idx;
-
-	limited_idx = mt_gpufreq_get_opp_idx_by_freq(limited_freq);
-
-	gpufreq_pr_debug("%s, limited_idx = %d\n", __func__, limited_idx);
-
-	mt_gpufreq_target(limited_idx, true);
-}
-EXPORT_SYMBOL(mt_gpufreq_devfreq_target);
 
 /*
  * API : GPU voltage on/off setting
@@ -971,6 +939,23 @@ void mt_gpufreq_low_batt_callback(LOW_BATTERY_LEVEL low_battery_level)
 #endif	/* ifdef MT_GPUFREQ_LOW_BATT_VOLT_PROTECT */
 
 /*
+ * Thermal may limit OPP table index,
+ * SVS/PTP may change the voltage for current OPP.
+ */
+void mt_gpufreq_devfreq_target(unsigned int limited_freq)
+{
+	int limited_idx;
+
+	limited_idx = mt_gpufreq_get_opp_idx_by_freq(limited_freq);
+
+	gpufreq_pr_debug("%s, limited_idx = %d\n", __func__, limited_idx);
+
+	mt_gpufreq_target(limited_idx, true);
+}
+EXPORT_SYMBOL(mt_gpufreq_devfreq_target);
+
+
+/*
  * API : set limited OPP table index for Thermal protection
  */
 void mt_gpufreq_thermal_protect(unsigned int limited_power)
@@ -1096,6 +1081,7 @@ static int mt_gpufreq_opp_dump_proc_show(struct seq_file *m, void *v)
 	for (i = g_segment_max_opp_idx; i < g_max_opp_idx_num; i++) {
 		seq_printf(m, "[%d] ", i - g_segment_max_opp_idx);
 		seq_printf(m, "freq = %d, ", g_opp_table[i].gpufreq_khz);
+
 		if (g_enable_aging_test) {
 			if (g_opp_table[i].gpufreq_volt <= 75000) {
 				seq_printf(m, "volt = %d, ",
@@ -1545,6 +1531,7 @@ static ssize_t mt_gpufreq_dvfs_enable_proc_write(struct file *file,
 			g_dvfs_enable = false;
 		else
 			g_dvfs_enable = true;
+		ret = 0;
 	}
 
 out:
@@ -2343,6 +2330,23 @@ EXIT:
 	return i + 1;
 }
 
+/* API : get idx on opp table */
+int mt_gpufreq_get_opp_idx_by_freq(unsigned int freq)
+{
+	int i = g_max_opp_idx_num - 1;
+
+	if (!g_opp_table)
+		return 0;
+
+	while (i >= 0) {
+		if (g_opp_table[i--].gpufreq_khz >= freq)
+			goto EXIT;
+	}
+
+EXIT:
+	return (i+1);
+}
+
 /*
  * calculate vsram_volt via given volt
  */
@@ -2497,6 +2501,7 @@ static void __mt_gpufreq_low_batt_protect(unsigned int limited_index)
  */
 static void __mt_gpufreq_kick_pbm(int enable)
 {
+#ifdef MTK_HAVE_PBM
 	unsigned int power;
 	unsigned int cur_freq;
 	unsigned int cur_volt;
@@ -2552,6 +2557,7 @@ static void __mt_gpufreq_kick_pbm(int enable)
 		kicker_pbm_by_gpu(false, 0, cur_volt / 100);
 #endif
 	}
+#endif
 }
 
 /*
@@ -2682,7 +2688,7 @@ static void __mt_gpufreq_set_initial(void)
 	mutex_lock(&mt_gpufreq_lock);
 
 	/* default OPP index */
-	if (g_segment_id == MT8168_SEGMENT && g_segment_id == MT6767_SEGMENT)
+	if (g_segment_id == MT8168_SEGMENT)
 		g_cur_opp_idx = g_segment_max_opp_idx;
 	else
 		g_cur_opp_idx = 0;
@@ -2749,7 +2755,6 @@ static int __mt_gpufreq_init_pmic(struct platform_device *pdev)
 #ifdef CONFIG_MTK_QOS_SUPPORT
 	pm_qos_add_request(&g_pmic->pm_vgpu, PM_QOS_VCORE_OPP, VCORE_OPP_0);
 	pm_qos_add_request(&g_pmic->pm_v_emi_gpu, PM_QOS_EMI_OPP, DDR_OPP_0);
-
 #endif
 	g_pmic->reg_vcore = regulator_get(&pdev->dev, "vcore");
 	if (IS_ERR(g_pmic->reg_vcore)) {
@@ -2928,7 +2933,7 @@ static int __mt_gpufreq_pdrv_probe(struct platform_device *pdev)
 	    ("@%s: g_cur_freq = %d, g_cur_volt = %d, g_cur_vsram_volt = %d\n",
 	     __func__, g_cur_opp_freq, g_cur_opp_volt, g_cur_opp_vsram_volt);
 
-	gpufreq_pr_info("@%s: g_cur_opp_idx = %d\n", __func__, g_cur_opp_idx);
+	gpufreq_pr_info("@%s: cg_cur_opp_idx = %d\n", __func__, g_cur_opp_idx);
 	g_gpufreq_pdev_p = pdev;
 	pm_runtime_enable(&pdev->dev);
 

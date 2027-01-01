@@ -100,7 +100,6 @@ static cm_mgr_value_handler_t cm_mgr_loading_dbg_handler;
 static cm_mgr_value_handler_t cm_mgr_ratio_dbg_handler;
 static cm_mgr_value_handler_t cm_mgr_bw_dbg_handler;
 static cm_mgr_value_handler_t cm_mgr_valid_dbg_handler;
-static int cm_mgr_dram_type_pcddr;
 
 #define CM_MGR_MET_REG_FN_VALUE(name)				\
 	void cm_mgr_register_##name(cm_mgr_value_handler_t handler)	\
@@ -264,11 +263,6 @@ static int cm_mgr_check_dram_type(void)
 		cm_mgr_idx = CM_MGR_LP4X_2CH_3200;
 	else if (ddr_type == TYPE_LPDDR3)
 		cm_mgr_idx = CM_MGR_LP3_1CH_1866;
-	else {
-		cm_mgr_enable = 0;
-		cm_mgr_dram_type_pcddr = 1;
-	}
-
 	cm_platform_dprintk("#@# %s(%d) ddr_type 0x%x, ddr_hz %d, idx 0x%x\n",
 				__func__, __LINE__, ddr_type, ddr_hz,
 				cm_mgr_idx);
@@ -631,17 +625,6 @@ void cm_mgr_ratio_timer_en(int enable)
 	}
 }
 
-bool is_8168_dram_type_pcddr(void)
-{
-	if (cm_mgr_dram_type_pcddr) {
-		cm_platform_dprintk("CM manager do not support PCDDR!\n");
-		cm_platform_dprintk("%s get_ddr_type() = %d\n",
-				     __func__, get_ddr_type());
-		return true;
-	} else
-		return false;
-}
-
 static struct pm_qos_request ddr_opp_req;
 static int debounce_times_perf_down_local;
 static int pm_qos_update_request_status;
@@ -854,62 +837,6 @@ int cm_mgr_get_dram_opp(void)
 	return dram_opp_cur;
 }
 
-#ifndef	CM_EMI_API
-int cm_mgr_check_bw_status(void)
-{
-	if (cm_mgr_get_bw() > CM_MGR_BW_VALUE)
-		return 1;
-	else
-		return 0;
-}
-#endif
-
 void cm_mgr_emi_latency(int enable)
 {
 }
-
-#ifdef USE_CPU_TO_DRAM_MAP
-static int cm_mgr_cpu_opp_to_dram[CM_MGR_CPU_OPP_SIZE] = {
-/* star from cpu opp 0 */
-	0,
-	0,
-	0,
-	0,
-	1,
-	1,
-	1,
-	1,
-	1,
-	2,
-	2,
-	2,
-	2,
-	2,
-	2,
-	2,
-};
-
-static void cm_mgr_process(struct work_struct *work)
-{
-	pm_qos_update_request(&ddr_opp_req_by_cpu_opp, cm_mgr_cpu_to_dram_opp);
-}
-
-void cm_mgr_update_dram_by_cpu_opp(int cpu_opp)
-{
-	int ret = 0;
-	int dram_opp = 0;
-
-	if (!is_dvfsrc_enabled())
-		return;
-
-	if ((cpu_opp >= 0) && (cpu_opp < CM_MGR_CPU_OPP_SIZE))
-		dram_opp = cm_mgr_cpu_opp_to_dram[cpu_opp];
-
-	if (cm_mgr_cpu_to_dram_opp == dram_opp)
-		return;
-
-	cm_mgr_cpu_to_dram_opp = dram_opp;
-
-	ret = schedule_delayed_work(&cm_mgr_work, 1);
-}
-#endif /* USE_CPU_TO_DRAM_MAP */

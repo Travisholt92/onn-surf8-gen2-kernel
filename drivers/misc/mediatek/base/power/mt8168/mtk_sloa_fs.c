@@ -28,7 +28,11 @@
 #include "mtk_sloa_fs.h"
 #include <pmic_api.h>
 
+static bool is_conn2ap_wakeup;
 static void __iomem *scpsys_base;	/* 0x10006000 */
+
+#define PCM_32K_TICKS_PER_SEC		(32768)
+#define PCM_TICK_TO_SEC(TICK)		(TICK/PCM_32K_TICKS_PER_SEC)
 
 /* SMC call's marco */
 #define SMC_CALL(_name, _arg0, _arg1, _arg2) \
@@ -37,6 +41,7 @@ static void __iomem *scpsys_base;	/* 0x10006000 */
 
 #define BUF_SIZE	(PAGE_SIZE / 4)
 #define UN_INIT		(100)
+#define R12_CONN2AP_WAKEUP_B	(5)
 
 /* scpsys */
 #define SPM_BASE			(scpsys_base)
@@ -1602,13 +1607,15 @@ int sloa_suspend_26m_mode(enum clk_26m mode)
 	}
 
 	/* set Vcore sleep voltage by pmic id */
-	pmic_id = pmic_get_register_value(PMIC_SWCID);
-	if (pmic_id == PMIC_MT6390_CHIP_ID)
+	pmic_id = mt6357_upmu_get_swcid();
+	if (pmic_id == PMIC_MT6390_SWCID) {
 		pmic_set_register_value(vcore_index, 0x3);	/* 600mV */
-	else
+	} else if (pmic_id == PMIC_MT6357_SWCID) {
 		pmic_set_register_value(vcore_index, 0x2);	/* 625mV */
-
-	pr_debug("pmic id = 0x%x\n", pmic_id);
+	} else {
+		pr_err("unknown pmic id = 0x%x\n", pmic_id);
+		WARN_ON(1);
+	}
 
 	if (mode == FAKE_DCXO_26M) {
 		clk_buf_mode_set(CLK_BUF_BB_MD, 1);		/* SW mode */
@@ -1685,9 +1692,15 @@ static int sloa_syscore_suspend(void)
 	pr_notice("pwr = 0x%x, pwr_2nd = 0x%x, sw_rsv_10 = 0x%x\n",
 		  readl(PWR_STATUS), readl(PWR_STATUS_2ND),
 		  readl(SPM_SW_RSV_10));
+	pr_crit("[sloa] @@@@@@@@@@@@@@@@ Chip_pm_enter @@@@@@@@@@@@@@@@\n");
 
 	return 0;
 }
+bool sloa_is_conn2ap_wakeup(void)
+{
+	return is_conn2ap_wakeup;
+}
+EXPORT_SYMBOL(sloa_is_conn2ap_wakeup);
 
 static void spm_output_wake_reason(const struct wake_status *wakesta)
 {
@@ -1699,6 +1712,10 @@ static void spm_output_wake_reason(const struct wake_status *wakesta)
 			pr_notice("wake up by %s, assert %u, timeout = %u\n",
 				  wakeup_src_str[i], wakesta->assert_pc,
 				  wakesta->timer_out);
+			if (i == R12_CONN2AP_WAKEUP_B)
+				is_conn2ap_wakeup = true;
+			else
+				is_conn2ap_wakeup = false;
 			break;
 		} else if (wakesta->r12 == 0) {
 			pr_notice("r12 = 0?, assert %u, timeout = %u\n",
@@ -1717,6 +1734,10 @@ static void spm_output_wake_reason(const struct wake_status *wakesta)
 		  wakesta->wake_misc, wakesta->wake_event_mask);
 	pr_notice("ddren_sta = 0x%x, r13 = 0x%x, rsv_6 = 0x%x\n",
 		  wakesta->ddren_sta, wakesta->r13, wakesta->rsv_6);
+	pr_notice("Suspended for     %d.%03d seconds",
+		  PCM_TICK_TO_SEC(wakesta->timer_out),
+		  PCM_TICK_TO_SEC((wakesta->timer_out %
+				  PCM_32K_TICKS_PER_SEC) * 1000));
 }
 
 static void spm_get_wakeup_status(struct wake_status *wakesta)
@@ -1757,6 +1778,7 @@ static void sloa_syscore_resume(void)
 	spm_get_wakeup_status(&spm_wakesta);
 	spm_clean_after_wakeup();
 	spm_output_wake_reason(&spm_wakesta);
+	pr_crit("[sloa] @@@@@@@@@@@@@@@@ Chip_pm_end @@@@@@@@@@@@@@@@\n");
 }
 
 static struct syscore_ops sloa_syscore_ops = {
