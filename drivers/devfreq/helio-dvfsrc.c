@@ -1,578 +1,238 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (c) 2019 MediaTek Inc.
+ * Copyright (C) 2017 MediaTek Inc.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 
-#include <linux/clk.h>
 #include <linux/devfreq.h>
-#include <linux/device.h>
-#include <linux/err.h>
-#include <linux/kernel.h>
+#include <linux/delay.h>
 #include <linux/module.h>
-#include <linux/platform_device.h>
-#include <linux/pm_qos.h>
-#include <linux/sched.h>
-#include <linux/mutex.h>
 #include <linux/spinlock.h>
-#include <linux/sched/clock.h>
-#include <linux/of.h>
-#include <linux/mfd/syscon.h>
-#include <linux/regmap.h>
-#include <linux/regulator/consumer.h>
+#include <linux/platform_device.h>
+
+#include <linux/notifier.h>
+#include <linux/pm_qos.h>
+
+#include <linux/slab.h>
 
 #include "governor.h"
 
+#include <helio-dvfsrc.h>
+#include <helio-dvfsrc-opp.h>
+#include <mtk_dvfsrc_reg.h>
+#include <mtk_spm_vcore_dvfs.h>
+#include <mtk_spm_vcore_dvfs_ipi.h>
+#ifdef CONFIG_MTK_TINYSYS_SSPM_SUPPORT
+#include <v1/sspm_ipi.h>
+#include <sspm_ipi_pin.h>
+#endif
+
+#include <mtk_vcorefs_governor.h>
+
 #include <mt-plat/aee.h>
-#include <mt-plat/mtk_secure_api.h>
-#include <mtk_dramc.h>
 
-#include "helio-dvfsrc.h"
-#include "mtk_dvfsrc_reg.h"
-
+#include <linux/regulator/consumer.h>
 static struct regulator *vcore_reg_id;
-static struct helio_dvfsrc *dvfsrc;
-static DEFINE_MUTEX(sw_req1_mutex);
-static DEFINE_SPINLOCK(force_req_lock);
-static DEFINE_SPINLOCK(spm_lock);
-static int local_spm_load_firmware_status = 1;
 
-#define DVFSRC_REG(offset) (dvfsrc->regs + offset)
+__weak void helio_dvfsrc_platform_init(struct helio_dvfsrc *dvfsrc) { }
+__weak void spm_check_status_before_dvfs(void) { }
+__weak int spm_dvfs_flag_init(void) { return 0; }
+__weak int vcore_opp_init(void) { return 0; }
+__weak int spm_vcorefs_get_dvfs_opp(void) { return 0; }
 
-enum vcorefs_smc_cmd {
-	VCOREFS_SMC_CMD_0,
-	VCOREFS_SMC_CMD_1,
-	VCOREFS_SMC_CMD_2,
-	VCOREFS_SMC_CMD_3,
-	NUM_VCOREFS_SMC_CMD,
-};
+static struct opp_profile opp_table[VCORE_DVFS_OPP_NUM];
+struct helio_dvfsrc *dvfsrc;
 
-u32 spm_read(u32 offset)
+
+int get_cur_vcore_dvfs_opp(void)
 {
-	unsigned int val;
+	int dvfsrc_level_bit = dvfsrc_read(dvfsrc, DVFSRC_LEVEL) >> 16;
+	int dvfsrc_level = 0;
 
-	regmap_read(dvfsrc->spm_map, offset, &val);
-
-	return val;
-}
-
-static void spm_dvfsfw_init(void)
-{
-	unsigned long flags;
-
-	spin_lock_irqsave(&spm_lock, flags);
-	mt_secure_call(MTK_SIP_KERNEL_SPM_VCOREFS_ARGS,
-			VCOREFS_SMC_CMD_0, 0, 0, 0);
-
-	spin_unlock_irqrestore(&spm_lock, flags);
-}
-
-void spm_go_to_vcorefs(int spm_flags)
-{
-	unsigned long flags;
-
-	spin_lock_irqsave(&spm_lock, flags);
-	mt_secure_call(MTK_SIP_KERNEL_SPM_VCOREFS_ARGS,
-			VCOREFS_SMC_CMD_1, spm_flags, 0, 0);
-
-	spin_unlock_irqrestore(&spm_lock, flags);
-}
-
-void spm_dvfs_pwrap_cmd(int pwrap_cmd, int pwrap_vcore)
-{
-	unsigned long flags;
-
-	spin_lock_irqsave(&spm_lock, flags);
-	mt_secure_call(MTK_SIP_KERNEL_SPM_VCOREFS_ARGS,
-			VCOREFS_SMC_CMD_3, pwrap_cmd, pwrap_vcore, 0);
-
-	spin_unlock_irqrestore(&spm_lock, flags);
-}
-
-u32 spm_get_dvfs_level(void)
-{
-	return spm_read(SPM_SW_RSV_9) & 0xFFFF;
-}
-
-u32 spm_get_dvfs_final_level(void)
-{
-	int rsv9 = spm_read(SPM_SW_RSV_9) & 0xFFFF;
-	int event_sta = spm_read(SPM_DVFS_EVENT_STA) & 0xFFFF;
-
-	if (event_sta != 0)
-		return min(rsv9, event_sta);
-	else
-		return rsv9;
-}
-
-int is_spm_enabled(void)
-{
-	return spm_read(PCM_REG15_DATA) != 0 ? 1 : 0;
-}
-
-void mtk_spmfw_init(int dvfsrc_en, int skip_check)
-{
-	if (is_spm_enabled() != 0x0 && !skip_check)
-		return;
-
-	spm_dvfsfw_init();
-
-	spm_go_to_vcorefs(dvfsrc->dvfsrc_flag);
-}
-
-int __weak dram_steps_freq(unsigned int step)
-{
-	pr_info("get dram steps_freq fail\n");
-	return -1;
-}
-
-u32 dvfsrc_read(u32 offset)
-{
-	return readl(DVFSRC_REG(offset));
-}
-
-void dvfsrc_write(u32 offset, u32 val)
-{
-	writel(val, DVFSRC_REG(offset));
-}
-
-#define dvfsrc_rmw(offset, val, mask, shift) \
-	dvfsrc_write(offset, (dvfsrc_read(offset) & ~(mask << shift)) \
-			| (val << shift))
-
-static void dvfsrc_set_sw_req(int data, int mask, int shift)
-{
-	dvfsrc_rmw(DVFSRC_SW_REQ, data, mask, shift);
-}
-
-void dvfsrc_set_sw_req2(int data, int mask, int shift)
-{
-	dvfsrc_rmw(DVFSRC_SW_REQ2, data, mask, shift);
-}
-
-static void dvfsrc_get_timestamp(char *p)
-{
-	int ret = 0;
-
-	u64 sec = local_clock();
-	u64 usec = do_div(sec, 1000000000);
-
-	do_div(usec, 1000000);
-	ret = sprintf(p, "%llu.%llu", sec, usec);
-	if (ret < 0)
-		pr_info("sprintf fail\n");
-}
-
-static void dvfsrc_set_force_start(int data)
-{
-	dvfsrc->opp_forced = 1;
-	dvfsrc_get_timestamp(dvfsrc->force_start);
-	dvfsrc_write(DVFSRC_FORCE, data);
-	dvfsrc_rmw(DVFSRC_BASIC_CONTROL, 1,
-			FORCE_EN_TAR_MASK, FORCE_EN_TAR_SHIFT);
-}
-
-static void dvfsrc_set_force_end(void)
-{
-	dvfsrc_write(DVFSRC_FORCE, 0);
-}
-
-static int get_target_level(void)
-{
-	return (dvfsrc_read(DVFSRC_LEVEL) & 0xFFFF);
-}
-
-static void dvfsrc_release_force(void)
-{
-	dvfsrc_rmw(DVFSRC_BASIC_CONTROL, 0,
-			FORCE_EN_TAR_MASK, FORCE_EN_TAR_SHIFT);
-	dvfsrc_write(DVFSRC_FORCE, 0);
-	dvfsrc_get_timestamp(dvfsrc->force_end);
-	dvfsrc->opp_forced = 0;
-}
-
-static void dvfsrc_set_sw_bw(int type, int data)
-{
-	switch (type) {
-	case PM_QOS_MEMORY_BANDWIDTH:
-		dvfsrc_write(DVFSRC_SW_BW_0, data / 100);
-		break;
-	case PM_QOS_CPU_MEMORY_BANDWIDTH:
-		dvfsrc_write(DVFSRC_SW_BW_1, data / 100);
-		break;
-	case PM_QOS_GPU_MEMORY_BANDWIDTH:
-		dvfsrc_write(DVFSRC_SW_BW_2, data / 100);
-		break;
-	case PM_QOS_MM_MEMORY_BANDWIDTH:
-		dvfsrc_write(DVFSRC_SW_BW_3, data / 100);
-		break;
-	case PM_QOS_OTHER_MEMORY_BANDWIDTH:
-		dvfsrc_write(DVFSRC_SW_BW_4, data / 100);
-		break;
-	default:
-		break;
-	}
-}
-
-static int commit_data(int type, int data, int check_spmfw)
-{
-	int ret = 0;
-	int level = 16, opp = 16;
-	unsigned long flags;
-	int opp_uv = 0;
-	int vcore_uv = 0;
-
-	if (!is_dvfsrc_enabled())
-		return ret;
-
-	if ((spm_get_spmfw_idx() >= SPMFW_PC4_2CH_2667) &&
-	   ((type == PM_QOS_EMI_OPP) ||
-	   (type == PM_QOS_POWER_MODEL_DDR_REQUEST)))
-		return ret;
-
-	if (check_spmfw)
-		mtk_spmfw_init(1, 0);
-
-	switch (type) {
-	case PM_QOS_MEMORY_BANDWIDTH:
-	case PM_QOS_CPU_MEMORY_BANDWIDTH:
-	case PM_QOS_GPU_MEMORY_BANDWIDTH:
-	case PM_QOS_MM_MEMORY_BANDWIDTH:
-	case PM_QOS_OTHER_MEMORY_BANDWIDTH:
-		if (data < 0)
-			data = 0;
-		dvfsrc_set_sw_bw(type, data);
-		break;
-	case PM_QOS_EMI_OPP:
-		mutex_lock(&sw_req1_mutex);
-		if (data >= DDR_OPP_NUM || data < 0)
-			data = DDR_OPP_NUM - 1;
-
-		opp = data;
-		level = DDR_OPP_NUM - data - 1;
-
-		dvfsrc_set_sw_req(level, EMI_SW_AP_MASK, EMI_SW_AP_SHIFT);
-
-		if (!is_opp_forced() && check_spmfw) {
-			ret = dvfsrc_wait_for_completion(
-					get_cur_ddr_opp() <= opp,
-					DVFSRC_TIMEOUT);
-		}
-
-		mutex_unlock(&sw_req1_mutex);
-		break;
-	case PM_QOS_VCORE_OPP:
-		mutex_lock(&sw_req1_mutex);
-		if (spm_get_spmfw_idx() >= SPMFW_PC4_2CH_2667) {
-			if (data >= VCORE_OPP_1)
-				data = VCORE_OPP_1;
-		}
-
-		if (data >= VCORE_OPP_NUM || data < 0)
-			data = VCORE_OPP_NUM - 1;
-
-		opp = data;
-
-		if (spm_get_spmfw_idx() >= SPMFW_PC4_2CH_2667)
-			level = VCORE_OPP_2 - data - 1;
-		else
-			level = VCORE_OPP_NUM - data - 1;
-
-		dvfsrc_set_sw_req(level, VCORE_SW_AP_MASK, VCORE_SW_AP_SHIFT);
-
-		if (!is_opp_forced() && check_spmfw) {
-			ret = dvfsrc_wait_for_completion(
-					(get_target_level() == 0),
-					DVFSRC_TIMEOUT);
-			ret = dvfsrc_wait_for_completion(
-					get_cur_vcore_opp() <= opp,
-					DVFSRC_TIMEOUT);
-			if (vcore_reg_id) {
-				vcore_uv = regulator_get_voltage(vcore_reg_id);
-				opp_uv = get_vcore_uv_table(opp);
-				if (vcore_uv < opp_uv) {
-					pr_info("DVFS FAIL = %d %d 0x%x\n",
-				vcore_uv, opp_uv, dvfsrc_read(DVFSRC_LEVEL));
-					dvfsrc_dump_reg(NULL, 0);
-					aee_kernel_warning("DVFSRC",
-						"%s: failed.", __func__);
-				}
-			}
-		}
-
-		mutex_unlock(&sw_req1_mutex);
-		break;
-	case PM_QOS_POWER_MODEL_DDR_REQUEST:
-		if (data >= DDR_OPP_NUM || data < 0)
-			data = 0;
-
-		opp = DDR_OPP_NUM - data - 1;
-		level = data;
-
-		dvfsrc_set_sw_req2(level,
-				EMI_SW_AP2_MASK, EMI_SW_AP2_SHIFT);
-		break;
-	case PM_QOS_VCORE_DVFS_FIXED_OPP:
-		spin_lock_irqsave(&force_req_lock, flags);
-		if (data >= VCORE_DVFS_OPP_NUM || data < 0)
-			data = VCORE_DVFS_OPP_NUM;
-		else
-			data++;
-
-		opp = data;
-		level = VCORE_DVFS_OPP_NUM - data - 1;
-		pr_info("DVFS PM_QOS_VCORE_DVFS_FIXED_OPP = %d %d\n",
-			data, level);
-		if (opp >= VCORE_DVFS_OPP_NUM) {
-			dvfsrc_release_force();
-			spin_unlock_irqrestore(&force_req_lock, flags);
+	for (dvfsrc_level = 0;
+		dvfsrc_level < VCORE_DVFS_OPP_NUM - 1; dvfsrc_level++)
+		if ((dvfsrc_level_bit & (1 << dvfsrc_level)) > 0)
 			break;
-		}
-		dvfsrc_set_force_start(1 << level);
-		if (check_spmfw) {
-			ret = dvfsrc_wait_for_completion(
-					get_cur_vcore_dvfs_opp() == opp,
-					DVFSRC_TIMEOUT);
-		}
 
-		dvfsrc_set_force_end();
-		spin_unlock_irqrestore(&force_req_lock, flags);
+	return VCORE_DVFS_OPP_NUM - dvfsrc_level - 1;
+}
+
+void dvfsrc_update_opp_table(void)
+{
+	struct opp_profile *opp_ctrl_table = opp_table;
+	int opp;
+
+	mutex_lock(&dvfsrc->devfreq->lock);
+	for (opp = 0; opp < VCORE_DVFS_OPP_NUM; opp++)
+		opp_ctrl_table[opp].vcore_uv = vcorefs_get_vcore_by_steps(opp);
+
+	mutex_unlock(&dvfsrc->devfreq->lock);
+}
+
+char *dvfsrc_get_opp_table_info(char *p)
+{
+	struct opp_profile *opp_ctrl_table = opp_table;
+	int i;
+	char *buff_end = p + PAGE_SIZE;
+
+	for (i = 0; i < VCORE_DVFS_OPP_NUM; i++) {
+		p += snprintf(p, buff_end - p,
+				"[OPP%d] vcore_uv: %d (0x%x)\n",
+				i, opp_ctrl_table[i].vcore_uv,
+				vcore_uv_to_pmic(opp_ctrl_table[i].vcore_uv));
+		p += snprintf(p, buff_end - p, "[OPP%d] ddr_khz : %d\n",
+				i, opp_ctrl_table[i].ddr_khz);
+		p += snprintf(p, buff_end - p, "\n");
+	}
+
+	for (i = 0; i < VCORE_DVFS_OPP_NUM; i++)
+		p += snprintf(p, buff_end - p,
+				"OPP%d  : %u\n", i, opp_ctrl_table[i].vcore_uv);
+
+	return p;
+}
+#if !defined(CONFIG_MACH_MT6771) && !defined(CONFIG_MACH_MT6765)
+
+int dvfsrc_get_bw(int type)
+{
+	int ret = 0;
+	int i;
+
+	switch (type) {
+	case QOS_TOTAL:
+		ret = dvfsrc_sram_read(dvfsrc, QOS_TOTAL_BW);
+		break;
+	case QOS_CPU:
+		ret = dvfsrc_sram_read(dvfsrc, QOS_CPU_BW);
+		break;
+	case QOS_MM:
+		ret = dvfsrc_sram_read(dvfsrc, QOS_MM_BW);
+		break;
+	case QOS_GPU:
+		ret = dvfsrc_sram_read(dvfsrc, QOS_GPU_BW);
+		break;
+	case QOS_MD_PERI:
+		ret = dvfsrc_sram_read(dvfsrc, QOS_MD_PERI_BW);
+		break;
+	case QOS_TOTAL_AVE:
+		for (i = 0; i < QOS_TOTAL_BW_BUF_SIZE; i++)
+			ret += dvfsrc_sram_read(dvfsrc, QOS_TOTAL_BW_BUF(i));
+		ret /= QOS_TOTAL_BW_BUF_SIZE;
 		break;
 	default:
 		break;
-	}
-
-	if (ret < 0) {
-		dev_err(dvfsrc->dev,
-			"type: 0x%x, data: 0x%x, opp: %d, level: %d\n", type,
-			data, opp, level);
-		dvfsrc_dump_reg(NULL, 0);
-		aee_kernel_warning("DVFSRC", "%s: failed.", __func__);
 	}
 
 	return ret;
 }
 
-static void dvfsrc_restore(void)
+#ifdef CONFIG_MTK_TINYSYS_SSPM_SUPPORT
+void dvfsrc_update_sspm_vcore_opp_table(int opp, unsigned int vcore_uv)
 {
-	int i;
+	struct qos_data qos_d;
 
-	for (i = PM_QOS_CPU_MEMORY_BANDWIDTH; i < PM_QOS_NUM_CLASSES; i++)
-		commit_data(i, pm_qos_request(i), 0);
+	qos_d.cmd = QOS_IPI_VCORE_OPP;
+	qos_d.u.vcore_opp.opp = opp;
+	qos_d.u.vcore_opp.vcore_uv = vcore_uv;
+
+	qos_ipi_to_sspm_command(&qos_d, 3);
 }
 
-int spm_load_firmware_status(void)
+void dvfsrc_update_sspm_ddr_opp_table(int opp, unsigned int ddr_khz)
 {
-	if (local_spm_load_firmware_status == 1)
-		local_spm_load_firmware_status =
-		mt_secure_call(MTK_SIP_KERNEL_SPM_FIRMWARE_STATUS, 0, 0, 0, 0);
+	struct qos_data qos_d;
 
-	if (!local_spm_load_firmware_status)
-		dev_err(dvfsrc->dev, "SPM FIRMWARE IS NOT READY\n");
-	/* -1 not init, 0: not loaded, 1: loaded, 2: loaded and kicked */
-	return local_spm_load_firmware_status;
+	qos_d.cmd = QOS_IPI_DDR_OPP;
+	qos_d.u.ddr_opp.opp = opp;
+	qos_d.u.ddr_opp.ddr_khz = ddr_khz;
+
+	qos_ipi_to_sspm_command(&qos_d, 3);
 }
 
-void helio_dvfsrc_enable(int dvfsrc_en)
+#endif
+#endif
+
+void dvfsrc_init_opp_table(void)
 {
-	int ret;
+	struct opp_profile *opp_ctrl_table = opp_table;
+	int opp;
 
-	if (dvfsrc_en > 1 || dvfsrc_en < 0)
-		return;
+	mutex_lock(&dvfsrc->devfreq->lock);
+	dvfsrc->curr_vcore_uv = vcorefs_get_curr_vcore();
+	dvfsrc->curr_ddr_khz = vcorefs_get_curr_ddr();
 
-	if (!spm_load_firmware_status())
-		return;
+	pr_info("curr_vcore_uv: %u, curr_ddr_khz: %u\n",
+			dvfsrc->curr_vcore_uv,
+			dvfsrc->curr_ddr_khz);
 
-	dvfsrc->qos_enabled = 1;
-	dvfsrc->dvfsrc_enabled = dvfsrc_en;
-	dvfsrc->opp_forced = 0;
+	for (opp = 0; opp < VCORE_DVFS_OPP_NUM; opp++) {
+		opp_ctrl_table[opp].vcore_uv = vcorefs_get_vcore_by_steps(opp);
+		opp_ctrl_table[opp].ddr_khz = vcorefs_get_ddr_by_steps(opp);
 
-	ret = sprintf(dvfsrc->force_start, "0");
-	if (ret < 0)
-		pr_info("sprintf fail\n");
-	ret = sprintf(dvfsrc->force_end, "0");
-	if (ret < 0)
-		pr_info("sprintf fail\n");
+#ifdef CONFIG_MTK_TINYSYS_SSPM_SUPPORT
+		dvfsrc_update_sspm_vcore_opp_table(opp,
+						opp_ctrl_table[opp].vcore_uv);
+		dvfsrc_update_sspm_ddr_opp_table(opp,
+						opp_ctrl_table[opp].ddr_khz);
+#endif
 
-	dvfsrc_restore();
-
-	if (dvfsrc_en)
-		dvfsrc_en |= (dvfsrc->dvfsrc_flag << 1);
-
-	mtk_spmfw_init(dvfsrc_en, 1);
-}
-
-void helio_dvfsrc_flag_set(int flag)
-{
-	dvfsrc->dvfsrc_flag = flag;
-}
-
-int helio_dvfsrc_flag_get(void)
-{
-	return	dvfsrc->dvfsrc_flag;
-}
-
-void dvfsrc_opp_table_init(void)
-{
-	int i;
-	int vcore_opp, ddr_opp;
-
-	for (i = 0; i < VCORE_DVFS_OPP_NUM; i++) {
-		vcore_opp = get_vcore_opp(i);
-		ddr_opp = get_ddr_opp(i);
-
-		if (vcore_opp == VCORE_OPP_UNREQ || ddr_opp == DDR_OPP_UNREQ) {
-			set_opp_table(i, 0, 0);
-			continue;
-		}
-		set_opp_table(i, get_vcore_uv_table(vcore_opp),
-				dram_steps_freq(ddr_opp) * 1000);
+		pr_info("opp %u: vcore_uv: %u, ddr_khz: %u\n", opp,
+				opp_ctrl_table[opp].vcore_uv,
+				opp_ctrl_table[opp].ddr_khz);
 	}
+
+	spm_vcorefs_pwarp_cmd();
+	mutex_unlock(&dvfsrc->devfreq->lock);
 }
 
-int get_vcore_dvfs_level(void)
-{
-	return dvfsrc_read(DVFSRC_LEVEL) >> CURRENT_LEVEL_SHIFT;
-}
-
-int is_qos_enabled(void)
+int is_qos_can_work(void)
 {
 	if (dvfsrc)
-		return dvfsrc->qos_enabled == 1;
-	return 0;
-}
-
-int is_dvfsrc_enabled(void)
-{
-	if (dvfsrc)
-		return dvfsrc->dvfsrc_enabled == 1;
+		return dvfsrc->enable;
 
 	return 0;
-}
-
-int is_opp_forced(void)
-{
-	if (dvfsrc)
-		return dvfsrc->opp_forced == 1;
-
-	return 0;
-}
-
-static void get_pm_qos_info(char *p)
-{
-	char timestamp[20];
-	char *buff_end = p + PAGE_SIZE;
-
-	dvfsrc_get_timestamp(timestamp);
-	p += snprintf(p, buff_end - p, "%-24s: %d\n",
-			"PM_QOS_MEMORY_BW",
-			pm_qos_request(PM_QOS_MEMORY_BANDWIDTH));
-	p += snprintf(p, buff_end - p, "%-24s: %d\n",
-			"PM_QOS_CPU_MEMORY_BW",
-			pm_qos_request(PM_QOS_CPU_MEMORY_BANDWIDTH));
-	p += snprintf(p, buff_end - p, "%-24s: %d\n",
-			"PM_QOS_GPU_MEMORY_BW",
-			pm_qos_request(PM_QOS_GPU_MEMORY_BANDWIDTH));
-	p += snprintf(p, buff_end - p, "%-24s: %d\n",
-			"PM_QOS_MM_MEMORY_BW",
-			pm_qos_request(PM_QOS_MM_MEMORY_BANDWIDTH));
-	p += snprintf(p, buff_end - p, "%-24s: %d\n",
-			"PM_QOS_OTHER_MEMORY_BW",
-			pm_qos_request(PM_QOS_OTHER_MEMORY_BANDWIDTH));
-	p += snprintf(p, buff_end - p, "%-24s: 0x%x\n",
-			"PM_QOS_EMI_OPP",
-			pm_qos_request(PM_QOS_EMI_OPP));
-	p += snprintf(p, buff_end - p, "%-24s: 0x%x\n",
-			"PM_QOS_VCORE_OPP",
-			pm_qos_request(PM_QOS_VCORE_OPP));
-	p += snprintf(p, buff_end - p, "%-24s: 0x%x\n",
-			"PM_QOS_FORCE_OPP",
-			pm_qos_request(PM_QOS_VCORE_DVFS_FIXED_OPP));
-	p += snprintf(p, buff_end - p, "%-24s: 0x%x\n",
-			"PM_QOS_PM_DDR_REQ",
-			pm_qos_request(PM_QOS_POWER_MODEL_DDR_REQUEST));
-	p += snprintf(p, buff_end - p, "%-24s: %s\n",
-			"Current Timestamp", timestamp);
-	p += snprintf(p, buff_end - p, "%-24s: %s\n",
-			"Force Start Timestamp", dvfsrc->force_start);
-	p += snprintf(p, buff_end - p, "%-24s: %s\n",
-			"Force End Timestamp", dvfsrc->force_end);
-}
-
-u32 dvfsrc_dump_reg(char *ptr, u32 count)
-{
-	char buf[1024];
-	u32 index = 0;
-
-	memset(buf, '\0', sizeof(buf));
-	get_opp_info(buf);
-	if (ptr) {
-		index += scnprintf(&ptr[index], (count - index - 1),
-		"%s\n", buf);
-	} else
-		pr_info("%s\n", buf);
-
-	memset(buf, '\0', sizeof(buf));
-	get_dvfsrc_reg(buf);
-	if (ptr) {
-		index += scnprintf(&ptr[index], (count - index - 1),
-		"%s\n", buf);
-	} else
-		pr_info("%s\n", buf);
-
-	memset(buf, '\0', sizeof(buf));
-	get_dvfsrc_record(buf);
-	if (ptr) {
-		index += scnprintf(&ptr[index], (count - index - 1),
-		"%s\n", buf);
-	} else
-		pr_info("%s\n", buf);
-
-	memset(buf, '\0', sizeof(buf));
-
-	if (ptr) {
-		index += scnprintf(&ptr[index], (count - index - 1),
-		"%s\n", buf);
-	} else
-		pr_info("%s\n", buf);
-
-	memset(buf, '\0', sizeof(buf));
-	get_pm_qos_info(buf);
-	if (ptr) {
-		index += scnprintf(&ptr[index], (count - index - 1),
-		"%s\n", buf);
-	} else
-		pr_info("%s\n", buf);
-
-	return index;
 }
 
 static struct devfreq_dev_profile helio_devfreq_profile = {
 	.polling_ms	= 0,
 };
 
-void helio_dvfsrc_reg_config(struct reg_config *config)
+static int helio_dvfsrc_reg_config(struct helio_dvfsrc *dvfsrc,
+					struct reg_config *config)
 {
-	int idx = 0;
+#if 0
+	int i;
 
-	while (config[idx].offset != -1) {
-		dvfsrc_write(config[idx].offset, config[idx].val);
-		idx++;
-	}
-}
+	mutex_lock(&dvfsrc->devfreq->lock);
+	for (i = 0; config[i].offset != -1; i++)
+		dvfsrc_write(dvfsrc, config[i].offset, config[i].val);
 
-void dvfsrc_set_power_model_ddr_request(unsigned int level)
-{
-	commit_data(PM_QOS_POWER_MODEL_DDR_REQUEST, level, 1);
+	mutex_unlock(&dvfsrc->devfreq->lock);
+#endif
+	return 0;
 }
 
 static int helio_governor_event_handler(struct devfreq *devfreq,
 					unsigned int event, void *data)
 {
+	struct helio_dvfsrc *dvfsrc;
+
+	dvfsrc = dev_get_drvdata(devfreq->dev.parent);
+
 	switch (event) {
 	case DEVFREQ_GOV_SUSPEND:
+		helio_dvfsrc_reg_config(dvfsrc, dvfsrc->suspend_config);
 		break;
 
 	case DEVFREQ_GOV_RESUME:
+		helio_dvfsrc_reg_config(dvfsrc, dvfsrc->resume_config);
 		break;
 
 	default:
@@ -586,10 +246,287 @@ static struct devfreq_governor helio_dvfsrc_governor = {
 	.event_handler = helio_governor_event_handler,
 };
 
+static void helio_dvfsrc_enable(struct helio_dvfsrc *dvfsrc)
+{
+	mutex_lock(&dvfsrc->devfreq->lock);
+
+#if !defined(CONFIG_MACH_MT6771) && !defined(CONFIG_MACH_MT6765)
+	dvfsrc_write(dvfsrc, DVFSRC_VCORE_REQUEST,
+		(dvfsrc_read(dvfsrc, DVFSRC_VCORE_REQUEST) & ~(0x3 << 20)));
+	dvfsrc_write(dvfsrc, DVFSRC_EMI_REQUEST,
+		(dvfsrc_read(dvfsrc, DVFSRC_EMI_REQUEST) & ~(0x3 << 20)));
+#endif
+
+	dvfsrc->enable = 1;
+
+	mutex_unlock(&dvfsrc->devfreq->lock);
+}
+
+int is_dvfsrc_opp_fixed(void)
+{
+	if (!is_qos_can_work())
+		return 1;
+
+	if ((spm_dvfs_flag_init()&
+		(SPM_FLAG_DIS_VCORE_DVS|SPM_FLAG_DIS_VCORE_DFS)) != 0)
+		return 1;
+
+	if (dvfsrc->skip)
+		return 1;
+
+#if defined(CONFIG_MACH_MT6771)
+	if (is_force_opp_enable())
+		return 1;
+#endif
+
+	return 0;
+}
+
+static int commit_data(struct helio_dvfsrc *dvfsrc, int type, int data)
+{
+	int ret = 0;
+	int level = 0;
+	int opp = 0;
+	int last_cnt = 0;
+	int opp_uv;
+	int vcore_uv = 0;
+
+	mutex_lock(&dvfsrc->devfreq->lock);
+
+	if (!dvfsrc->enable)
+		goto out;
+
+	if (is_force_opp_enable())
+		goto out;
+
+	if (dvfsrc->skip)
+		goto out;
+
+	spm_check_status_before_dvfs();
+
+	if (type == PM_QOS_EMI_OPP ||
+	    type == PM_QOS_VCORE_OPP ||
+	    type == PM_QOS_VCORE_DVFS_FIXED_OPP) {
+		last_cnt = dvfsrc_read(dvfsrc, DVFSRC_LAST);
+		ret = wait_for_completion
+			(is_dvfsrc_in_progress(dvfsrc) == 0, DVFSRC_TIMEOUT);
+		if (ret) {
+			pr_info("[%s] wait no idle, class: %d, data: 0x%x",
+				__func__, type, data);
+			pr_info("rc_level: 0x%x (last: %d -> %d)\n",
+				dvfsrc_read(dvfsrc, DVFSRC_LEVEL),
+				last_cnt, dvfsrc_read(dvfsrc, DVFSRC_LAST));
+
+			/* aee_kernel_warning(NULL); */
+			/* goto out; */
+		}
+	}
+
+	switch (type) {
+	case PM_QOS_MEMORY_BANDWIDTH:
+		if (data == PM_QOS_MEMORY_BANDWIDTH_DEFAULT_VALUE)
+			break;
+		if (dvfsrc->log_mask & (0x1 << type))
+			pr_info("[%s] class: %d, data: 0x%x\n",
+				__func__, type, data);
+		dvfsrc_write(dvfsrc, DVFSRC_SW_BW_0, data / 100);
+		break;
+	case PM_QOS_CPU_MEMORY_BANDWIDTH:
+		dvfsrc_write(dvfsrc, DVFSRC_SW_BW_1, data / 100);
+		break;
+	case PM_QOS_GPU_MEMORY_BANDWIDTH:
+		dvfsrc_write(dvfsrc, DVFSRC_SW_BW_2, data / 100);
+		break;
+	case PM_QOS_MM_MEMORY_BANDWIDTH:
+#if defined(CONFIG_MACH_MT6771)
+		dvfsrc_write(dvfsrc, DVFSRC_SW_BW_3, data / 75); /* x 4/3 */
+#else
+		dvfsrc_write(dvfsrc, DVFSRC_SW_BW_3, data / 100);
+#endif
+		break;
+	case PM_QOS_MD_PERI_MEMORY_BANDWIDTH:
+		dvfsrc_write(dvfsrc, DVFSRC_SW_BW_4, data / 100);
+		break;
+	case PM_QOS_EMI_OPP:
+		if (dvfsrc->log_mask & (0x1 << type))
+			pr_info("[%s] class: %d, data: 0x%x\n",
+				__func__, type, data);
+
+		if (data >= DDR_OPP_NUM)
+			data = DDR_OPP_NUM - 1;
+		else if (data < 0)
+			data = DDR_OPP_NUM - 1;
+
+		level = DDR_OPP_NUM - data - 1;
+		dvfsrc_write(dvfsrc, DVFSRC_SW_REQ,
+				(dvfsrc_read(dvfsrc, DVFSRC_SW_REQ)
+				& ~(0x3)) | level);
+		udelay(1);
+		ret = wait_for_completion
+		(is_dvfsrc_in_progress(dvfsrc) == 0, DVFSRC_TIMEOUT);
+		udelay(1);
+#if defined(CONFIG_MACH_MT6771)
+		opp = get_min_opp_for_ddr(data);
+		ret = wait_for_completion(spm_vcorefs_get_dvfs_opp() <= opp,
+				SPM_DVFS_TIMEOUT);
+#else
+		ret = wait_for_completion
+		(get_dvfsrc_level(dvfsrc) >= emi_to_vcore_dvfs_level[level],
+		SPM_DVFS_TIMEOUT);
+#endif
+		if (ret < 0) {
+			pr_info
+			("[%s] wair not complete, class: %d, data: 0x%x\n",
+			__func__, type, data);
+			spm_vcorefs_dump_dvfs_regs(NULL);
+			aee_kernel_warning("VCOREFS",
+			"emi_opp cannot be done.");
+		}
+
+		break;
+	case PM_QOS_VCORE_OPP:
+		if (dvfsrc->log_mask & (0x1 << type))
+			pr_info("[%s] class: %d, data: 0x%x\n",
+				__func__, type, data);
+
+		if (data >= VCORE_OPP_NUM)
+			data = VCORE_OPP_NUM - 1;
+		else if (data < 0)
+			data = VCORE_OPP_NUM - 1;
+
+		level = ((VCORE_OPP_NUM - data - 1) << 24);
+		dvfsrc_write(dvfsrc, DVFSRC_VCORE_REQUEST2,
+				(dvfsrc_read(dvfsrc, DVFSRC_VCORE_REQUEST2)
+				& ~(0x03000000)) | level);
+		udelay(1);
+		ret = wait_for_completion
+		(is_dvfsrc_in_progress(dvfsrc) == 0, DVFSRC_TIMEOUT);
+		udelay(1);
+#if defined(CONFIG_MACH_MT6771)
+		opp = get_min_opp_for_vcore(data);
+		ret = wait_for_completion(spm_vcorefs_get_dvfs_opp() <= opp,
+				SPM_DVFS_TIMEOUT);
+#else
+		ret = wait_for_completion
+		(get_dvfsrc_level(dvfsrc) >= vcore_to_vcore_dvfs_level[level],
+				SPM_DVFS_TIMEOUT);
+#endif
+		if (ret < 0) {
+			pr_info
+			("[%s] not complete, class: %d, data: 0x%x\n",
+			__func__, type, data);
+			spm_vcorefs_dump_dvfs_regs(NULL);
+			aee_kernel_warning("VCOREFS",
+			"vcore_opp cannot be done.");
+		}
+
+		if (vcore_reg_id) {
+			vcore_uv = regulator_get_voltage(vcore_reg_id);
+			opp_uv = get_vcore_opp_volt(opp);
+				if (vcore_uv < opp_uv) {
+					pr_info("DVFS FAIL= %d %d 0x%08x %08x\n",
+					vcore_uv, opp_uv,
+					dvfsrc_read(dvfsrc, DVFSRC_LEVEL),
+					spm_vcorefs_get_dvfs_opp());
+
+					aee_kernel_warning("DVFSRC",
+						"VCORE failed.",
+						__func__);
+				}
+		}
+		break;
+	case PM_QOS_VCORE_DVFS_FIXED_OPP:
+		if (dvfsrc->log_mask & (0x1 << type))
+			pr_info("[%s] class: %d, data: 0x%x\n",
+					__func__, type, data);
+
+		if (data >= VCORE_DVFS_OPP_NUM)
+			data = VCORE_DVFS_OPP_NUM;
+
+		if (data == VCORE_DVFS_OPP_NUM) { /* no fix opp*/
+			dvfsrc_write(dvfsrc, DVFSRC_BASIC_CONTROL,
+					(dvfsrc_read(dvfsrc,
+					DVFSRC_BASIC_CONTROL) & ~(1 << 15)));
+			dvfsrc_write(dvfsrc, DVFSRC_FORCE,
+				       dvfsrc_read(dvfsrc, DVFSRC_FORCE)
+				       & 0xFFFF0000);
+		} else { /* fix opp */
+			level = 1 << (VCORE_DVFS_OPP_NUM - data - 1);
+			dvfsrc_write(dvfsrc, DVFSRC_FORCE, level);
+			dvfsrc_write(dvfsrc, DVFSRC_BASIC_CONTROL,
+				(dvfsrc_read(dvfsrc, DVFSRC_BASIC_CONTROL)
+				| (1 << 15)));
+#if defined(CONFIG_MACH_MT6771)
+			ret = wait_for_completion
+			(spm_vcorefs_get_dvfs_opp() == data, SPM_DVFS_TIMEOUT);
+#else
+			ret = wait_for_completion
+			(get_dvfsrc_level(dvfsrc) ==
+				vcore_dvfs_to_vcore_dvfs_level[level],
+			SPM_DVFS_TIMEOUT);
+#endif
+			if (ret < 0) {
+				pr_info
+				("[%s] not complete, class: %d, data: 0x%x\n",
+				__func__, type, data);
+				spm_vcorefs_dump_dvfs_regs(NULL);
+				aee_kernel_exception("VCOREFS",
+				"dvfsrc cannot be done.");
+			}
+
+		}
+		break;
+	default:
+		break;
+	}
+
+out:
+	mutex_unlock(&dvfsrc->devfreq->lock);
+
+	return ret;
+}
+
+#if !defined(CONFIG_MACH_MT6771) && !defined(CONFIG_MACH_MT6765)
+void dvfsrc_set_vcore_request(unsigned int mask, unsigned int vcore_level)
+{
+	int r = 0;
+	unsigned int val = 0;
+
+	mutex_lock(&dvfsrc->devfreq->lock);
+
+	/* check DVFS idle */
+	r = wait_for_completion
+		(is_dvfsrc_in_progress(dvfsrc) == 0, SPM_DVFS_TIMEOUT);
+	if (r < 0) {
+		spm_vcorefs_dump_dvfs_regs(NULL);
+		aee_kernel_exception("VCOREFS", "dvfsrc cannot be idle.");
+		goto out;
+	}
+
+	val = (spm_read(DVFSRC_VCORE_REQUEST) & ~mask) | vcore_level;
+	dvfsrc_write(dvfsrc, DVFSRC_VCORE_REQUEST, val);
+
+	r = wait_for_completion(
+	get_dvfsrc_level(dvfsrc) >= vcore_to_vcore_dvfs_level[vcore_level],
+	SPM_DVFS_TIMEOUT);
+	if (r < 0) {
+		spm_vcorefs_dump_dvfs_regs(NULL);
+		aee_kernel_exception("VCOREFS", "dvfsrc cannot be done.");
+	}
+
+out:
+	mutex_unlock(&dvfsrc->devfreq->lock);
+}
+#endif
+
 static int pm_qos_memory_bw_notify(struct notifier_block *b,
 		unsigned long l, void *v)
 {
-	commit_data(PM_QOS_MEMORY_BANDWIDTH, l, 1);
+	struct helio_dvfsrc *dvfsrc;
+
+	dvfsrc = container_of(b, struct helio_dvfsrc, pm_qos_memory_bw_nb);
+
+	commit_data(dvfsrc, PM_QOS_MEMORY_BANDWIDTH, l);
 
 	return NOTIFY_OK;
 }
@@ -597,7 +534,11 @@ static int pm_qos_memory_bw_notify(struct notifier_block *b,
 static int pm_qos_cpu_memory_bw_notify(struct notifier_block *b,
 		unsigned long l, void *v)
 {
-	commit_data(PM_QOS_CPU_MEMORY_BANDWIDTH, l, 1);
+	struct helio_dvfsrc *dvfsrc;
+
+	dvfsrc = container_of(b, struct helio_dvfsrc, pm_qos_cpu_memory_bw_nb);
+
+	commit_data(dvfsrc, PM_QOS_CPU_MEMORY_BANDWIDTH, l);
 
 	return NOTIFY_OK;
 }
@@ -605,7 +546,11 @@ static int pm_qos_cpu_memory_bw_notify(struct notifier_block *b,
 static int pm_qos_gpu_memory_bw_notify(struct notifier_block *b,
 		unsigned long l, void *v)
 {
-	commit_data(PM_QOS_GPU_MEMORY_BANDWIDTH, l, 1);
+	struct helio_dvfsrc *dvfsrc;
+
+	dvfsrc = container_of(b, struct helio_dvfsrc, pm_qos_gpu_memory_bw_nb);
+
+	commit_data(dvfsrc, PM_QOS_GPU_MEMORY_BANDWIDTH, l);
 
 	return NOTIFY_OK;
 }
@@ -613,23 +558,36 @@ static int pm_qos_gpu_memory_bw_notify(struct notifier_block *b,
 static int pm_qos_mm_memory_bw_notify(struct notifier_block *b,
 		unsigned long l, void *v)
 {
-	commit_data(PM_QOS_MM_MEMORY_BANDWIDTH, l, 1);
+	struct helio_dvfsrc *dvfsrc;
+
+	dvfsrc = container_of(b, struct helio_dvfsrc, pm_qos_mm_memory_bw_nb);
+
+	commit_data(dvfsrc, PM_QOS_MM_MEMORY_BANDWIDTH, l);
 
 	return NOTIFY_OK;
 }
 
-static int pm_qos_other_memory_bw_notify(struct notifier_block *b,
+static int pm_qos_md_peri_memory_bw_notify(struct notifier_block *b,
 		unsigned long l, void *v)
 {
-	commit_data(PM_QOS_OTHER_MEMORY_BANDWIDTH, l, 1);
+	struct helio_dvfsrc *dvfsrc;
+
+	dvfsrc = container_of(b,
+			struct helio_dvfsrc, pm_qos_md_peri_memory_bw_nb);
+
+	commit_data(dvfsrc, PM_QOS_MD_PERI_MEMORY_BANDWIDTH, l);
 
 	return NOTIFY_OK;
 }
 
-static int pm_qos_ddr_opp_notify(struct notifier_block *b,
+static int pm_qos_emi_opp_notify(struct notifier_block *b,
 		unsigned long l, void *v)
 {
-	commit_data(PM_QOS_EMI_OPP, l, 1);
+	struct helio_dvfsrc *dvfsrc;
+
+	dvfsrc = container_of(b, struct helio_dvfsrc, pm_qos_emi_opp_nb);
+
+	commit_data(dvfsrc, PM_QOS_EMI_OPP, l);
 
 	return NOTIFY_OK;
 }
@@ -637,135 +595,110 @@ static int pm_qos_ddr_opp_notify(struct notifier_block *b,
 static int pm_qos_vcore_opp_notify(struct notifier_block *b,
 		unsigned long l, void *v)
 {
-	commit_data(PM_QOS_VCORE_OPP, l, 1);
+	struct helio_dvfsrc *dvfsrc;
+
+	dvfsrc = container_of(b, struct helio_dvfsrc, pm_qos_vcore_opp_nb);
+
+	commit_data(dvfsrc, PM_QOS_VCORE_OPP, l);
 
 	return NOTIFY_OK;
 }
 
-static int pm_qos_vcore_dvfs_force_opp_notify(struct notifier_block *b,
+static int pm_qos_vcore_dvfs_fixed_opp_notify(struct notifier_block *b,
 		unsigned long l, void *v)
 {
-	commit_data(PM_QOS_VCORE_DVFS_FIXED_OPP, l, 1);
+	struct helio_dvfsrc *dvfsrc;
+
+	dvfsrc = container_of(b,
+			struct helio_dvfsrc, pm_qos_vcore_dvfs_fixed_opp_nb);
+
+	commit_data(dvfsrc, PM_QOS_VCORE_DVFS_FIXED_OPP, l);
 
 	return NOTIFY_OK;
 }
 
-static int pm_qos_power_model_ddr_request_notify(struct notifier_block *b,
-		unsigned long l, void *v)
-{
-	commit_data(PM_QOS_POWER_MODEL_DDR_REQUEST, l, 1);
-
-	return NOTIFY_OK;
-}
-
-static void pm_qos_notifier_register(void)
+static void pm_qos_notifier_register(struct helio_dvfsrc *dvfsrc)
 {
 	dvfsrc->pm_qos_memory_bw_nb.notifier_call =
-		pm_qos_memory_bw_notify;
+					pm_qos_memory_bw_notify;
 	dvfsrc->pm_qos_cpu_memory_bw_nb.notifier_call =
-		pm_qos_cpu_memory_bw_notify;
+					pm_qos_cpu_memory_bw_notify;
 	dvfsrc->pm_qos_gpu_memory_bw_nb.notifier_call =
-		pm_qos_gpu_memory_bw_notify;
+					pm_qos_gpu_memory_bw_notify;
 	dvfsrc->pm_qos_mm_memory_bw_nb.notifier_call =
-		pm_qos_mm_memory_bw_notify;
-	dvfsrc->pm_qos_other_memory_bw_nb.notifier_call =
-		pm_qos_other_memory_bw_notify;
-	dvfsrc->pm_qos_ddr_opp_nb.notifier_call =
-		pm_qos_ddr_opp_notify;
-	dvfsrc->pm_qos_vcore_opp_nb.notifier_call =
-		pm_qos_vcore_opp_notify;
-	dvfsrc->pm_qos_vcore_dvfs_force_opp_nb.notifier_call =
-		pm_qos_vcore_dvfs_force_opp_notify;
-	dvfsrc->pm_qos_power_model_ddr_request_nb.notifier_call =
-		pm_qos_power_model_ddr_request_notify;
+					pm_qos_mm_memory_bw_notify;
+	dvfsrc->pm_qos_md_peri_memory_bw_nb.notifier_call =
+					pm_qos_md_peri_memory_bw_notify;
+	dvfsrc->pm_qos_emi_opp_nb.notifier_call = pm_qos_emi_opp_notify;
+	dvfsrc->pm_qos_vcore_opp_nb.notifier_call = pm_qos_vcore_opp_notify;
+	dvfsrc->pm_qos_vcore_dvfs_fixed_opp_nb.notifier_call =
+					pm_qos_vcore_dvfs_fixed_opp_notify;
 
 	pm_qos_add_notifier(PM_QOS_MEMORY_BANDWIDTH,
-			&dvfsrc->pm_qos_memory_bw_nb);
+					&dvfsrc->pm_qos_memory_bw_nb);
 	pm_qos_add_notifier(PM_QOS_CPU_MEMORY_BANDWIDTH,
-			&dvfsrc->pm_qos_cpu_memory_bw_nb);
+					&dvfsrc->pm_qos_cpu_memory_bw_nb);
 	pm_qos_add_notifier(PM_QOS_GPU_MEMORY_BANDWIDTH,
-			&dvfsrc->pm_qos_gpu_memory_bw_nb);
+					&dvfsrc->pm_qos_gpu_memory_bw_nb);
 	pm_qos_add_notifier(PM_QOS_MM_MEMORY_BANDWIDTH,
-			&dvfsrc->pm_qos_mm_memory_bw_nb);
-	pm_qos_add_notifier(PM_QOS_OTHER_MEMORY_BANDWIDTH,
-			&dvfsrc->pm_qos_other_memory_bw_nb);
-	pm_qos_add_notifier(PM_QOS_EMI_OPP,
-			&dvfsrc->pm_qos_ddr_opp_nb);
-	pm_qos_add_notifier(PM_QOS_VCORE_OPP,
-			&dvfsrc->pm_qos_vcore_opp_nb);
+					&dvfsrc->pm_qos_mm_memory_bw_nb);
+	pm_qos_add_notifier(PM_QOS_MD_PERI_MEMORY_BANDWIDTH,
+					&dvfsrc->pm_qos_md_peri_memory_bw_nb);
+	pm_qos_add_notifier(PM_QOS_EMI_OPP, &dvfsrc->pm_qos_emi_opp_nb);
+	pm_qos_add_notifier(PM_QOS_VCORE_OPP, &dvfsrc->pm_qos_vcore_opp_nb);
 	pm_qos_add_notifier(PM_QOS_VCORE_DVFS_FIXED_OPP,
-			&dvfsrc->pm_qos_vcore_dvfs_force_opp_nb);
-	pm_qos_add_notifier(PM_QOS_POWER_MODEL_DDR_REQUEST,
-			&dvfsrc->pm_qos_power_model_ddr_request_nb);
+				&dvfsrc->pm_qos_vcore_dvfs_fixed_opp_nb);
 }
 
 static int helio_dvfsrc_probe(struct platform_device *pdev)
 {
-	int ret = 0;
+	int ret;
 	struct resource *res;
-	struct device_node *np = pdev->dev.of_node;
 
 	dvfsrc = devm_kzalloc(&pdev->dev, sizeof(*dvfsrc), GFP_KERNEL);
 	if (!dvfsrc)
 		return -ENOMEM;
 
-	dvfsrc->dev = &pdev->dev;
-
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+
 	dvfsrc->regs = devm_ioremap_resource(&pdev->dev, res);
 	if (IS_ERR(dvfsrc->regs))
 		return PTR_ERR(dvfsrc->regs);
 
-	dvfsrc->spm_map =
-		syscon_regmap_lookup_by_compatible("mediatek,mt8168-scpsys");
-	if (IS_ERR(dvfsrc->spm_map)) {
-		dev_err(dvfsrc->dev, "no syscon\n");
-		return -ENODEV;
-	}
+	res = platform_get_resource(pdev, IORESOURCE_MEM, 1);
 
-	dvfsrc->clk_dvfsrc = devm_clk_get(dvfsrc->dev, "dvfsrc");
-	if (IS_ERR(dvfsrc->clk_dvfsrc)) {
-		dev_err(dvfsrc->dev, "failed to get clock: %ld\n",
-			PTR_ERR(dvfsrc->clk_dvfsrc));
-		return PTR_ERR(dvfsrc->clk_dvfsrc);
-	}
-
-	ret = clk_prepare_enable(dvfsrc->clk_dvfsrc);
-	if (ret) {
-		dev_err(dvfsrc->dev, "failed to enable clock: %ld\n",
-			PTR_ERR(dvfsrc->clk_dvfsrc));
-		return ret;
-	}
-
-	if (of_property_read_u32(np, "dvfsrc_flag",
-	   (u32 *) &dvfsrc->dvfsrc_flag))
-		dvfsrc->dvfsrc_flag = 0;
-
-
-	platform_set_drvdata(pdev, dvfsrc);
-
-	dvfsrc->devfreq = devm_devfreq_add_device(&pdev->dev,
-						 &helio_devfreq_profile,
-						 "helio_dvfsrc",
-						 NULL);
+	dvfsrc->sram_regs = devm_ioremap_resource(&pdev->dev, res);
+	if (IS_ERR(dvfsrc->sram_regs))
+		return PTR_ERR(dvfsrc->sram_regs);
 
 	ret = helio_dvfsrc_add_interface(&pdev->dev);
 	if (ret)
 		return ret;
 
-	pm_qos_notifier_register();
+	helio_dvfsrc_platform_init(dvfsrc);
 
 	vcore_reg_id = regulator_get(&pdev->dev, "vcore");
 	if (!vcore_reg_id)
 		pr_info("regulator_get vcore_reg_id failed\n");
 
-	dvfsrc_opp_level_mapping();
-	dvfsrc_opp_table_init();
-	spm_load_firmware_status();
+	dvfsrc->devfreq = devm_devfreq_add_device(&pdev->dev,
+						 &helio_devfreq_profile,
+						 "helio_dvfsrc",
+						 NULL);
+#if !defined(CONFIG_MACH_MT6771) && !defined(CONFIG_MACH_MT6765)
+	vcore_opp_init();
+	dvfsrc_init_opp_table();
+	spm_check_status_before_dvfs();
 
-	helio_dvfsrc_platform_init(dvfsrc);
+	ret = helio_dvfsrc_reg_config(dvfsrc, dvfsrc->init_config);
+	if (ret)
+		return ret;
+#endif
 
-	dev_info(dvfsrc->dev, "init done\n");
+	pm_qos_notifier_register(dvfsrc);
+	helio_dvfsrc_enable(dvfsrc);
+
+	platform_set_drvdata(pdev, dvfsrc);
 
 	return 0;
 }
@@ -777,8 +710,8 @@ static int helio_dvfsrc_remove(struct platform_device *pdev)
 }
 
 static const struct of_device_id helio_dvfsrc_of_match[] = {
-	{ .compatible = "mediatek,dvfsrc" },
-	{ .compatible = "mediatek,dvfsrc-v2" },
+	{ .compatible = "mediatek,dvfsrc_top" },
+	{ .compatible = "mediatek,helio-dvfsrc-v2" },
 	{ },
 };
 
@@ -786,6 +719,7 @@ MODULE_DEVICE_TABLE(of, helio_dvfsrc_of_match);
 
 static __maybe_unused int helio_dvfsrc_suspend(struct device *dev)
 {
+	struct helio_dvfsrc *dvfsrc = dev_get_drvdata(dev);
 	int ret = 0;
 
 	ret = devfreq_suspend_device(dvfsrc->devfreq);
@@ -799,6 +733,7 @@ static __maybe_unused int helio_dvfsrc_suspend(struct device *dev)
 
 static __maybe_unused int helio_dvfsrc_resume(struct device *dev)
 {
+	struct helio_dvfsrc *dvfsrc = dev_get_drvdata(dev);
 	int ret = 0;
 
 	ret = devfreq_resume_device(dvfsrc->devfreq);
