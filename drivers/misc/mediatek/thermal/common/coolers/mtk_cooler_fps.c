@@ -48,7 +48,7 @@
 
 #ifdef CONFIG_MTK_DYNAMIC_FPS_FRAMEWORK_SUPPORT
 
-#if defined(CONFIG_MTK_FPSGO) || defined(CONFIG_MTK_FPSGO_V3)
+#ifdef CONFIG_MTK_FPSGO_FSTB
 	#define FPS_COOLER_USE_DFPS				(0)
 #else
 	#define FPS_COOLER_USE_DFPS				(1)
@@ -158,7 +158,7 @@ static unsigned int fps_target_adjust;
 #endif
 
 #ifndef __GED_TYPE_H__
-enum GED_INFO {
+enum GED_INFO_TAG {
 GED_EVENT_GAS_MODE,
 GED_UNDEFINED
 };
@@ -168,13 +168,6 @@ enum {
 	GAS_CATEGORY_OTHERS,
 };
 #endif
-
-int __attribute__ ((weak))
-disp_mgr_get_session_info(struct disp_session_info *info)
-{
-	pr_notice("E_WF: %s doesn't exist\n", __func__);
-	return 0;
-}
 
 unsigned long  __attribute__ ((weak))
 ged_query_info(GED_INFO eType)
@@ -844,7 +837,7 @@ static int mtk_cl_fps_proc_read(struct seq_file *m, void *v)
 static ssize_t mtk_cl_fps_proc_write(
 struct file *filp, const char __user *buffer, size_t count, loff_t *data)
 {
-	int len = 0;
+	unsigned int len = 0;
 	char desc[128];
 	int klog_on, fps0, fps1, fps2, fps3;
 

@@ -28,10 +28,6 @@
 #include "mtu3_dr.h"
 #include <mtk_sloa_fs.h>
 
-#ifdef CONFIG_MTK_USB2JTAG_SUPPORT
-#include <mtk_usb2jtag.h>
-#endif
-
 #define PORT_PLS_MASK   (0xf << 5)
 #define XDEV_U0         (0x0 << 5)
 #define XDEV_U1         (0x1 << 5)
@@ -161,7 +157,7 @@ int ssusb_clks_enable(struct ssusb_mtk *ssusb)
 
 	ret = clk_prepare_enable(ssusb->xhci_clk);
 	if (ret) {
-		dev_err(ssusb->dev, "failed to enable xhci_clk\n");
+		dev_info(ssusb->dev, "failed to enable xhci_clk\n");
 		goto xhci_clk_err;
 	}
 
@@ -324,7 +320,7 @@ static int get_ssusb_rscs(struct platform_device *pdev, struct ssusb_mtk *ssusb)
 			"phys", "#phy-cells");
 	if (ssusb->num_phys > 0) {
 		ssusb->phys = devm_kcalloc(dev, ssusb->num_phys,
-				sizeof(*ssusb->phys), GFP_KERNEL);
+					sizeof(*ssusb->phys), GFP_KERNEL);
 		if (!ssusb->phys)
 			return -ENOMEM;
 	} else {
@@ -343,11 +339,17 @@ static int get_ssusb_rscs(struct platform_device *pdev, struct ssusb_mtk *ssusb)
 		ssusb->keep_ao = true;
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "ippc");
+	if (!res)
+		dev_info(dev, "failed to get resource ippc\n");
 	ssusb->ippc_base = devm_ioremap_resource(dev, res);
 	if (IS_ERR(ssusb->ippc_base))
 		return PTR_ERR(ssusb->ippc_base);
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "xhci");
+	if (!res) {
+		dev_info(dev, "failed to get resource xhci\n");
+		return -EINVAL;
+	}
 	ssusb->xhci_base = devm_ioremap(dev, res->start, resource_size(res));
 	if (IS_ERR(ssusb->xhci_base))
 		return PTR_ERR(ssusb->xhci_base);
@@ -366,19 +368,19 @@ static int get_ssusb_rscs(struct platform_device *pdev, struct ssusb_mtk *ssusb)
 	if (ret)
 		return ret;
 
-	ssusb->u3ports_disable =
-		of_property_read_bool(node, "mediatek,u3ports-disable");
-
 	if (ssusb->dr_mode != USB_DR_MODE_OTG)
 		return 0;
 
+	otg_sx->use_typec = of_property_read_bool(node, "mediatek,use-typec");
 	/* if dual-role mode is supported */
-	vbus = devm_regulator_get(&pdev->dev, "vbus");
-	if (IS_ERR(vbus)) {
-		dev_err(dev, "failed to get vbus\n");
-		return PTR_ERR(vbus);
+	if (!otg_sx->use_typec) {
+		vbus = devm_regulator_get(&pdev->dev, "vbus");
+		if (IS_ERR(vbus)) {
+			dev_err(dev, "failed to get vbus\n");
+			return PTR_ERR(vbus);
+		}
+		otg_sx->vbus = vbus;
 	}
-	otg_sx->vbus = vbus;
 
 	otg_sx->is_u3_drd = of_property_read_bool(node, "mediatek,usb3-drd");
 	otg_sx->manual_drd_enabled =
@@ -403,26 +405,12 @@ static int get_ssusb_rscs(struct platform_device *pdev, struct ssusb_mtk *ssusb)
 	return 0;
 }
 
-static void otg_detect_work_func(struct work_struct *work)
-{
-	struct delayed_work *dwork = to_delayed_work(work);
-	struct ssusb_mtk *ssusb =
-		container_of(dwork, struct ssusb_mtk, otg_detect_dwork);
-
-	ssusb_otg_detect(ssusb);
-}
-
 static int mtu3_probe(struct platform_device *pdev)
 {
 	struct device_node *node = pdev->dev.of_node;
 	struct device *dev = &pdev->dev;
 	struct ssusb_mtk *ssusb;
 	int ret = -ENOMEM;
-
-#ifdef CONFIG_MTK_USB2JTAG_SUPPORT
-	if (usb2jtag_mode())
-		return 0;
-#endif
 
 	/* all elements are set to ZERO as default value */
 	ssusb = devm_kzalloc(dev, sizeof(*ssusb), GFP_KERNEL);
@@ -501,7 +489,6 @@ static int mtu3_probe(struct platform_device *pdev)
 	}
 
 	sloa_suspend_infra_power(true);
-	INIT_DELAYED_WORK(&ssusb->otg_detect_dwork, otg_detect_work_func);
 
 	return 0;
 
@@ -519,11 +506,6 @@ comm_init_err:
 static int mtu3_remove(struct platform_device *pdev)
 {
 	struct ssusb_mtk *ssusb = platform_get_drvdata(pdev);
-
-#ifdef CONFIG_MTK_USB2JTAG_SUPPORT
-	if (usb2jtag_mode())
-		return 0;
-#endif
 
 	switch (ssusb->dr_mode) {
 	case USB_DR_MODE_PERIPHERAL:
@@ -578,11 +560,6 @@ static int __maybe_unused mtu3_suspend(struct device *dev)
 
 	dev_dbg(dev, "%s\n", __func__);
 
-#ifdef CONFIG_MTK_USB2JTAG_SUPPORT
-	if (usb2jtag_mode())
-		return 0;
-#endif
-
 	if (ssusb->is_host)
 		port0_dev_exist = is_usb_dev_connect(ssusb, 0);
 	if (ssusb->keep_ao)
@@ -594,17 +571,15 @@ static int __maybe_unused mtu3_suspend(struct device *dev)
 	else
 		ssusb->infra_on = false;
 
-	if (ssusb->keep_ao || ssusb->is_host) {
-		if (!ssusb->infra_on)
-			ssusb_host_exit(ssusb);
+	if (ssusb->is_host || ssusb->keep_ao)
+		ssusb_wakeup_enable(ssusb);
 
-		if (ssusb->is_host || ssusb->keep_ao)
-			ssusb_wakeup_enable(ssusb);
-
-		dev_dbg(dev, "Do phy power and clock off\n");
-		ssusb_phy_power_off(ssusb);
+	dev_dbg(dev, "Do phy power and clock off\n");
+	if (ssusb->keep_ao) {
 		ssusb_clks_disable(ssusb);
+		ssusb_phy_power_off(ssusb);
 	}
+
 	if (!ssusb->infra_on) {
 		dev_dbg(dev, "Infra power off\n");
 		sloa_suspend_infra_power(false);
@@ -616,53 +591,26 @@ static int __maybe_unused mtu3_suspend(struct device *dev)
 static int __maybe_unused mtu3_resume(struct device *dev)
 {
 	struct platform_device *pdev = to_platform_device(dev);
-	struct device_node *node = pdev->dev.of_node;
 	struct ssusb_mtk *ssusb = platform_get_drvdata(pdev);
-	void __iomem *ibase;
 	int ret;
-
-#ifdef CONFIG_MTK_USB2JTAG_SUPPORT
-	if (usb2jtag_mode())
-		return 0;
-#endif
-	ibase = ssusb->ippc_base;
 
 	if (!ssusb->infra_on)
 		sloa_suspend_infra_power(true);
 
-	if (ssusb->keep_ao || ssusb->is_host) {
+	if (ssusb->keep_ao) {
 		ret = ssusb_clks_enable(ssusb);
 		if (ret)
 			goto clks_err;
-
 		ret = ssusb_phy_power_on(ssusb);
 		if (ret)
 			goto err_power_on;
-
-		if (ssusb->keep_ao && !ssusb->infra_on) {
-			ssusb_ip_sw_reset(ssusb);
-			mtu3_setbits(ibase, U3D_SSUSB_DEV_RST_CTRL,
-				SSUSB_DEV_SW_RST);
-			udelay(1);
-			mtu3_clrbits(ibase, U3D_SSUSB_DEV_RST_CTRL,
-				SSUSB_DEV_SW_RST);
-			ret = ssusb_host_init(ssusb, node);
-			if (ret) {
-				dev_err(dev, "failed to initialize host\n");
-				goto err_host_init;
-			}
-		}
 	}
+
 	if (ssusb->is_host)
 		ssusb_wakeup_disable(ssusb);
 
-	if (!ssusb->infra_on)
-		schedule_delayed_work(&ssusb->otg_detect_dwork, 1*HZ);
-
 	return 0;
 
-err_host_init:
-	ssusb_phy_power_off(ssusb);
 err_power_on:
 	ssusb_clks_disable(ssusb);
 clks_err:

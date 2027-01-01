@@ -26,7 +26,7 @@
 #include <linux/sched/clock.h>
 
 #ifdef PLL_HOPPING_READY
-#include <mtk_freqhopping_drv.h>
+#include <mt_freqhopping_drv.h>
 #endif
 
 #ifdef USE_MTK_DRAMC

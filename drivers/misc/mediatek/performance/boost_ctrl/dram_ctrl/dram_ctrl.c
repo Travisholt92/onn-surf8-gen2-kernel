@@ -17,9 +17,7 @@
 #include <linux/string.h>
 
 /*if PM_DEVFREQ*/
-#ifndef MTK_QOS_SUPPORT
 #define MTK_QOS_SUPPORT
-#endif
 /*#endif # PM_DEVFREQ*/
 
 #if defined(MTK_QOS_SUPPORT)

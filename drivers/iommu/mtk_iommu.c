@@ -352,13 +352,6 @@ static void mtk_iommu_config(struct mtk_iommu_data *data,
 	}
 }
 
-static unsigned long mtk_iommu_pgt_base;
-
-unsigned long mtk_get_pgt_base(void)
-{
-	return mtk_iommu_pgt_base;
-}
-EXPORT_SYMBOL(mtk_get_pgt_base);
 static int mtk_iommu_domain_finalise(struct mtk_iommu_domain *dom)
 {
 	struct mtk_iommu_data *data = mtk_iommu_get_m4u_data();
@@ -371,7 +364,7 @@ static int mtk_iommu_domain_finalise(struct mtk_iommu_domain *dom)
 			IO_PGTABLE_QUIRK_TLBI_ON_MAP,
 		.pgsize_bitmap = mtk_iommu_ops.pgsize_bitmap,
 		.ias = 32,
-		.oas = 33,
+		.oas = 32,
 		.tlb = &mtk_iommu_gather_ops,
 		.iommu_dev = data->dev,
 	};
@@ -387,7 +380,6 @@ static int mtk_iommu_domain_finalise(struct mtk_iommu_domain *dom)
 
 	/* Update our support page sizes bitmap */
 	dom->domain.pgsize_bitmap = dom->cfg.pgsize_bitmap;
-	mtk_iommu_pgt_base = dom->cfg.arm_v7s_cfg.ttbr[0];
 	return 0;
 }
 
@@ -430,57 +422,8 @@ static void mtk_iommu_domain_free(struct iommu_domain *domain)
 	kfree(to_mtk_domain(domain));
 }
 
-#ifdef CONFIG_ARM64
-static void mtk_iommu_get_resv_regions(struct device *dev,
-				      struct list_head *head)
-{
-	struct mtk_iommu_data *data = mtk_iommu_get_m4u_data();
-	unsigned int i, total_cnt = data->plat_data->spec_cnt;
-	const struct mtk_iommu_resv_iova_region *spec_data;
-	struct iommu_resv_region *region;
-	unsigned long base = 0;
-	size_t size = 0;
-	int prot = IOMMU_WRITE | IOMMU_READ;
-
-	if (!total_cnt || !of_device_is_compatible(dev->of_node,
-				data->plat_data->spec_device_comp))
-		return;
-
-	spec_data = data->plat_data->spec_region;
-
-	for (i = 0; i < total_cnt; i++) {
-		size = 0;
-		if (spec_data[i].iova_size) {
-			base = spec_data[i].iova_base;
-			size = spec_data[i].iova_size;
-		} else if (spec_data[i].get_resv_data)
-			spec_data[i].get_resv_data(&base, &size, data);
-		if (!size)
-			continue;
-
-		region = iommu_alloc_resv_region(base, size, prot,
-						 spec_data[i].type);
-		if (!region)
-			return;
-
-		list_add_tail(&region->list, head);
-
-		/* for debug */
-		dev_info(data->dev, "%s iova 0x%x ~ 0x%x\n",
-			(spec_data[i].type == IOMMU_RESV_DIRECT) ? "dm" : "rsv",
-			(unsigned int)base, (unsigned int)(base + size - 1));
-	}
-}
-
-static void mtk_iommu_put_resv_regions(struct device *dev,
-				      struct list_head *head)
-{
-	struct iommu_resv_region *entry, *next;
-
-	list_for_each_entry_safe(entry, next, head, list)
-		kfree(entry);
-}
-#else
+#ifndef CONFIG_ARM64
+/* reserve all iova region only one time for arm32 evb */
 static int mtk_iommu_reserve_region(struct mtk_iommu_data *data)
 {
 	struct iommu_domain *domain = &data->m4u_dom->domain;
@@ -553,14 +496,6 @@ static int mtk_iommu_attach_device(struct iommu_domain *domain,
 	}
 
 	mtk_iommu_config(data, dev, true);
-
-	if (!dev->dma_parms) {
-		dev->dma_parms = kzalloc(sizeof(*dev->dma_parms), GFP_KERNEL);
-		if (!dev->dma_parms)
-			return -ENOMEM;
-	}
-	dma_set_max_seg_size(dev, DMA_BIT_MASK(32));
-
 	return 0;
 }
 
@@ -571,10 +506,6 @@ static void mtk_iommu_detach_device(struct iommu_domain *domain,
 
 	if (!data)
 		return;
-
-	if (!dev->dma_parms)
-		kfree(dev->dma_parms);
-	dev->dma_parms = NULL;
 
 	mtk_iommu_config(data, dev, false);
 }
@@ -630,7 +561,7 @@ static phys_addr_t mtk_iommu_iova_to_phys(struct iommu_domain *domain,
 	pa = dom->iop->iova_to_phys(dom->iop, iova);
 	spin_unlock_irqrestore(&dom->pgtlock, flags);
 
-	if (data->enable_4GB && pa && pa < MTK_IOMMU_4GB_MODE_REMAP_BASE)
+	if (data->enable_4GB && pa < MTK_IOMMU_4GB_MODE_REMAP_BASE)
 		pa |= BIT_ULL(32);
 
 	return pa;
@@ -771,6 +702,60 @@ static int mtk_iommu_of_xlate(struct device *dev, struct of_phandle_args *args)
 	return iommu_fwspec_add_ids(dev, args->args, 1);
 }
 
+#ifdef CONFIG_ARM64
+/* reserve/dir-map iova region for arm64 evb */
+static void mtk_iommu_get_resv_regions(struct device *dev,
+				       struct list_head *head)
+{
+	struct mtk_iommu_data *data = mtk_iommu_get_m4u_data();
+	unsigned int i, total_cnt = data->plat_data->spec_cnt;
+	const struct mtk_iommu_resv_iova_region *spec_data;
+	struct iommu_resv_region *region;
+	unsigned long base = 0;
+	size_t size = 0;
+	int prot = IOMMU_WRITE | IOMMU_READ;
+
+	if (!total_cnt || !of_device_is_compatible(dev->of_node,
+				data->plat_data->spec_device_comp))
+		return;
+
+	spec_data = data->plat_data->spec_region;
+
+	for (i = 0; i < total_cnt; i++) {
+		size = 0;
+		if (spec_data[i].iova_size) {
+			base = spec_data[i].iova_base;
+			size = spec_data[i].iova_size;
+		} else if (spec_data[i].get_resv_data)
+			spec_data[i].get_resv_data(&base, &size, data);
+		if (!size)
+			continue;
+
+		region = iommu_alloc_resv_region(base, size, prot,
+						 spec_data[i].type);
+		if (!region)
+			return;
+
+		list_add_tail(&region->list, head);
+
+		/* for debug */
+		dev_info(data->dev, "%s iova 0x%x ~ 0x%x\n",
+			(spec_data[i].type == IOMMU_RESV_DIRECT) ? "dm" : "rsv",
+			(unsigned int)base, (unsigned int)(base + size - 1));
+	}
+}
+
+static void mtk_iommu_put_resv_regions(struct device *dev,
+				      struct list_head *head)
+{
+	struct iommu_resv_region *entry, *next;
+
+	list_for_each_entry_safe(entry, next, head, list)
+		kfree(entry);
+}
+
+#endif
+
 static struct iommu_ops mtk_iommu_ops = {
 	.domain_alloc	= mtk_iommu_domain_alloc,
 	.domain_free	= mtk_iommu_domain_free,
@@ -827,7 +812,7 @@ static int mtk_iommu_hw_init(const struct mtk_iommu_data *data)
 		F_INT_PRETETCH_TRANSATION_FIFO_FAULT;
 	writel_relaxed(regval, data->base + REG_MMU_INT_MAIN_CONTROL);
 
-	if (m4u_plat == M4U_MT8173 || m4u_plat == M4U_MT8167)
+	if (m4u_plat == M4U_MT8173)
 		regval = (data->protect_base >> 1) | (data->enable_4GB << 31);
 	else
 		regval = lower_32_bits(data->protect_base) |
@@ -848,8 +833,8 @@ static int mtk_iommu_hw_init(const struct mtk_iommu_data *data)
 	 * It's MISC control register whose default value is ok
 	 * except mt8173 and mt8183.
 	 */
-	if (m4u_plat == M4U_MT8167 || m4u_plat == M4U_MT8168 ||
-	    m4u_plat == M4U_MT8173 || m4u_plat == M4U_MT8183)
+	if (m4u_plat == M4U_MT8168 || m4u_plat == M4U_MT8173 ||
+	    m4u_plat == M4U_MT8183)
 		writel_relaxed(0, data->base + REG_MMU_STANDARD_AXI_MODE);
 
 	if (devm_request_irq(data->dev, data->irq, mtk_iommu_isr, 0,
@@ -1078,34 +1063,10 @@ static void mtk_get_sec_rsv_region(unsigned long *base, size_t *size,
 
 	*size = dom->sec_iova_size;
 #else
-	/* Here reserve the region with zero iova,
-	 * so that user wouldn't get a zero iova.
-	 */
-	*size = 0x10000;
+	*size = 0;
 #endif
 	*base = 0;
 }
-
-static const struct mtk_iommu_resv_iova_region mt8167_iommu_rsv_list[2] = {
-	{	.iova_base = 0,
-		.iova_size = 0,
-		.type = IOMMU_RESV_DIRECT,
-		.get_resv_data = mtk_get_disp_dm_region,
-	},
-	{	.iova_base = 0,
-		.iova_size = 0,
-		.type = IOMMU_RESV_RESERVED,
-		.get_resv_data = mtk_get_sec_rsv_region,
-	},
-};
-
-static const struct mtk_iommu_plat_data mt8167_data = {
-	.m4u_plat = M4U_MT8167,
-	.has_4gb_mode = true,
-	.spec_device_comp = "mediatek,mtk-pseudo-m4u",
-	.spec_cnt = ARRAY_SIZE(mt8167_iommu_rsv_list),
-	.spec_region = &mt8167_iommu_rsv_list[0],
-};
 
 static const struct mtk_iommu_resv_iova_region mt8168_iommu_rsv_list[3] = {
 	{	.iova_base = 0,
@@ -1145,7 +1106,6 @@ static const struct mtk_iommu_plat_data mt8183_data = {
 
 static const struct of_device_id mtk_iommu_of_ids[] = {
 	{ .compatible = "mediatek,mt2712-m4u", .data = &mt2712_data},
-	{ .compatible = "mediatek,mt8167-m4u", .data = &mt8167_data},
 	{ .compatible = "mediatek,mt8168-m4u", .data = &mt8168_data},
 	{ .compatible = "mediatek,mt8173-m4u", .data = &mt8173_data},
 	{ .compatible = "mediatek,mt8183-m4u", .data = &mt8183_data},

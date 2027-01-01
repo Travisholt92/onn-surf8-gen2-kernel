@@ -59,10 +59,10 @@
 #include <linux/kthread.h>
 #endif
 
+#ifndef CONFIG_MACH_MT8168
 #if defined(ATM_USES_PPM)
 #include "mtk_ppm_api.h"
 #else
-#ifndef CONFIG_MACH_MT8168
 #include "mt_cpufreq.h"
 #endif
 #endif
@@ -80,20 +80,14 @@
 #if !defined(CFG_LVTS_DOMINATOR)
 #define CFG_LVTS_DOMINATOR	0
 #endif
-
-#if !defined(CONFIG_LVTS_ERROR_AEE_WARNING)
-#define CONFIG_LVTS_ERROR_AEE_WARNING	0
+#include <linux/reboot.h>
+#ifdef CONFIG_AMZN_SIGN_OF_LIFE
+#include <linux/amzn_sign_of_life.h>
+#endif
+#ifdef CONFIG_THERMAL_SHUTDOWN_LAST_KMESG
+#include <linux/thermal_framework.h>
 #endif
 
-#if CONFIG_LVTS_ERROR_AEE_WARNING
-#if DUMP_VCORE_VOLTAGE
-#include <linux/regulator/consumer.h>
-#endif
-#endif
-
-#if !defined(LVTS_VALID_DATA_TIME_PROFILING)
-#define LVTS_VALID_DATA_TIME_PROFILING	0
-#endif
 /*=============================================================
  *Local variable definition
  *=============================================================
@@ -197,19 +191,13 @@ static char g_bind9[20] = "";
 #endif
 
 struct mt_gpufreq_power_table_info *mtk_gpu_power;
-/* max GPU opp idx from GPU DVFS driver, default is 0 */
-int gpu_max_opp;
+
 #if 0
 int Num_of_GPU_OPP = 1;		/* Set this value =1 for non-DVS GPU */
 #else				/* DVFS GPU */
 int Num_of_GPU_OPP;
 #endif
 
-#if CONFIG_LVTS_ERROR_AEE_WARNING
-#if DUMP_VCORE_VOLTAGE
-struct regulator *vcore_reg_id;
-#endif
-#endif
 /*=============================================================
  * Local function definition
  *=============================================================
@@ -219,15 +207,11 @@ struct regulator *vcore_reg_id;
 static void _mt_thermal_aee_init(void)
 {
 	int i;
-#if defined(THERMAL_AEE_SELECTED_TS)
-	aee_rr_init_thermal_temp(THERMAL_AEE_MAX_SELECTED_TS);
-	for (i = 0; i < THERMAL_AEE_MAX_SELECTED_TS; i++)
-		aee_rr_rec_thermal_temp(i, 0xFF);
-#else
+
 	aee_rr_init_thermal_temp(TS_ENUM_MAX);
 	for (i = 0; i < TS_ENUM_MAX; i++)
 		aee_rr_rec_thermal_temp(i, 0xFF);
-#endif
+
 	aee_rr_rec_thermal_status(0xFF);
 	aee_rr_rec_thermal_ATM_status(0xFF);
 	aee_rr_rec_thermal_ktime(0xFFFFFFFFFFFFFFFF);
@@ -276,15 +260,12 @@ mt_gpufreq_get_max_power(void)
 	return 0;
 }
 
-#if !defined(CONFIG_MEDIATEK_MT6577_AUXADC)
-int __attribute__ ((weak))
+	int __attribute__ ((weak))
 IMM_IsAdcInitReady(void)
 {
 	pr_notice("E_WF: %s doesn't exist\n", __func__);
 	return 0;
 }
-#endif
-
 #if 0
 #if defined(ATM_USES_PPM)
 	void __attribute__ ((weak))
@@ -342,32 +323,13 @@ mt_ppm_thermal_get_max_power(void)
 	return 0;
 }
 
-	unsigned int  __attribute__((weak))
-mt_gpufreq_get_seg_max_opp_index(void)
-{
-	pr_notice("E_WF: %s doesn't exist\n", __func__);
-	return 0;
-}
-
-	unsigned int  __attribute__((weak))
-mt_gpufreq_get_dvfs_table_num(void)
-{
-	pr_notice("E_WF: %s doesn't exist\n", __func__);
-	return 0;
-}
-
 /*=============================================================*/
-long long int thermal_get_current_time_us(void)
+long long thermal_get_current_time_us(void)
 {
 	struct timeval t;
-	long long int temp;
 
 	do_gettimeofday(&t);
-
-	temp = (((long long int) t.tv_sec) * 1000000
-		+ t.tv_usec);
-
-	return temp;
+	return ((t.tv_sec & 0xFFF) * 1000000 + t.tv_usec);
 }
 
 static void tscpu_fast_initial_sw_workaround(void)
@@ -437,14 +399,7 @@ int mtk_gpufreq_register(struct mt_gpufreq_power_table_info *freqs, int num)
 			i, freqs[i].gpufreq_khz, freqs[i].gpufreq_power);
 	}
 
-	gpu_max_opp = mt_gpufreq_get_seg_max_opp_index();
-	Num_of_GPU_OPP = gpu_max_opp + mt_gpufreq_get_dvfs_table_num();
-	/* error check */
-	if (gpu_max_opp >= num || Num_of_GPU_OPP > num || !Num_of_GPU_OPP) {
-		gpu_max_opp = 0;
-		Num_of_GPU_OPP = num;
-	}
-
+	Num_of_GPU_OPP = num;	/* GPU OPP count */
 	return 0;
 }
 EXPORT_SYMBOL(mtk_gpufreq_register);
@@ -602,6 +557,30 @@ static int tscpu_get_crit_temp
 	return 0;
 }
 
+static int tscpu_thermal_notify(struct thermal_zone_device *thermal,
+				int trip, enum thermal_trip_type type)
+{
+#ifdef CONFIG_AMZN_SIGN_OF_LIFE
+	if (type == THERMAL_TRIP_CRITICAL) {
+		pr_err("[%s][%s]type:[%s] Thermal shutdown CPU, current temp=%d, trip=%d, trip_temp=%d\n",
+			__func__, dev_name(&thermal->device), thermal->type,
+			thermal->temperature, trip, trip_temp[trip]);
+		life_cycle_set_thermal_shutdown_reason(THERMAL_SHUTDOWN_REASON_SOC);
+	}
+#endif
+
+#ifdef CONFIG_THERMAL_SHUTDOWN_LAST_KMESG
+	if (type == THERMAL_TRIP_CRITICAL) {
+		pr_err("%s: thermal_shutdown notify\n", __func__);
+		last_kmsg_thermal_shutdown();
+		pr_err("%s: thermal_shutdown notify end\n", __func__);
+	}
+#endif
+	if (type == THERMAL_TRIP_CRITICAL)
+		set_shutdown_enable_dcap(&thermal->device);
+
+	return 0;
+}
 static int tscpu_get_temp
 (struct thermal_zone_device *thermal, int *t)
 {
@@ -711,6 +690,7 @@ static struct thermal_zone_device_ops mtktscpu_dev_ops = {
 	.get_trip_type = tscpu_get_trip_type,
 	.get_trip_temp = tscpu_get_trip_temp,
 	.get_crit_temp = tscpu_get_crit_temp,
+	.notify = tscpu_thermal_notify,
 };
 
 static int tscpu_read_Tj_out(struct seq_file *m, void *v)
@@ -933,28 +913,16 @@ static int tscpu_read_opp(struct seq_file *m, void *v)
 {
 	unsigned int cpu_power, gpu_power;
 	unsigned int gpu_loading = 0;
-#if defined(THERMAL_VPU_SUPPORT)
-	unsigned int vpu_power;
-#endif
-#if defined(THERMAL_MDLA_SUPPORT)
-	unsigned int mdla_power;
-#endif
 
 	cpu_power = apthermolmt_get_cpu_power_limit();
 	gpu_power = apthermolmt_get_gpu_power_limit();
-#if defined(THERMAL_VPU_SUPPORT)
-	vpu_power = apthermolmt_get_vpu_power_limit();
-#endif
-#if defined(THERMAL_MDLA_SUPPORT)
-	mdla_power = apthermolmt_get_mdla_power_limit();
-#endif
 
 #if CPT_ADAPTIVE_AP_COOLER
 
 	if (!mtk_get_gpu_loading(&gpu_loading))
 		gpu_loading = 0;
 
-	seq_printf(m, "%d,%d,%d,%d,%d",
+	seq_printf(m, "%d,%d,%d,%d,%d\n",
 			(int)((cpu_power != 0x7FFFFFFF) ? cpu_power : 0),
 			(int)((gpu_power != 0x7FFFFFFF) ? gpu_power : 0),
 			/* ((NULL == mtk_thermal_get_gpu_loading_fp) ?
@@ -963,16 +931,6 @@ static int tscpu_read_opp(struct seq_file *m, void *v)
 			(int)gpu_loading, (int)mt_gpufreq_get_cur_freq(),
 			get_target_tj());
 
-#if defined(THERMAL_VPU_SUPPORT)
-	seq_printf(m, ",%d",
-		   (int)((vpu_power != 0x7FFFFFFF) ? vpu_power : 0));
-#endif
-#if defined(THERMAL_MDLA_SUPPORT)
-	seq_printf(m, ",%d",
-		   (int)((mdla_power != 0x7FFFFFFF) ? mdla_power : 0));
-#endif
-
-	seq_puts(m, "\n");
 #else
 	seq_printf(m, "%d,%d,0,%d\n",
 			(int)((cpu_power != 0x7FFFFFFF) ? cpu_power : 0),
@@ -1062,7 +1020,7 @@ static int tscpu_read(struct seq_file *m, void *v)
 			trip_temp[8], g_THERMAL_TRIP[8], g_bind8,
 			trip_temp[9], g_THERMAL_TRIP[9], g_bind9, interval);
 
-	for (i = gpu_max_opp; i < Num_of_GPU_OPP; i++)
+	for (i = 0; i < Num_of_GPU_OPP; i++)
 		seq_printf(m, "g %d %d %d\n", i, mtk_gpu_power[i].gpufreq_khz,
 				mtk_gpu_power[i].gpufreq_power);
 
@@ -1219,18 +1177,6 @@ static ssize_t tscpu_write
 		&ptr_mtktscpu_data->t_type[9], ptr_mtktscpu_data->bind9,
 		&ptr_mtktscpu_data->time_msec) == 32) {
 
-		if (num_trip < 0 || num_trip > 10 ||
-			(num_trip >= 1 &&
-			strncmp("mtk", ptr_mtktscpu_data->bind0, 3) != 0)) {
-#ifdef CONFIG_MTK_AEE_FEATURE
-			aee_kernel_warning_api(__FILE__, __LINE__,
-						DB_OPT_DEFAULT, __func__,
-						"Bad argument");
-#endif
-			tscpu_dprintk("%s bad argument\n", __func__);
-			kfree(ptr_mtktscpu_data);
-			return -EINVAL;
-		}
 
 		/* modify for PTPOD, if disable Thermal,
 		 * PTPOD still need to use this function for getting temperature
@@ -1244,8 +1190,21 @@ static ssize_t tscpu_write
 		tscpu_dprintk("%s tscpu_unregister_thermal\n", __func__);
 		tscpu_unregister_thermal();
 
+		if (num_trip < 0 || num_trip > 10) {
+#ifdef CONFIG_MTK_AEE_FEATURE
+			aee_kernel_warning_api(__FILE__, __LINE__,
+						DB_OPT_DEFAULT, "tscpu_write",
+						"Bad argument");
+#endif
+			tscpu_dprintk("%s bad argument\n", __func__);
+			kfree(ptr_mtktscpu_data);
+			up(&sem_mutex);
+			return -EINVAL;
+		}
+
 		for (i = 0; i < num_trip; i++)
 			g_THERMAL_TRIP[i] =  ptr_mtktscpu_data->t_type[i];
+
 
 		g_bind0[0] = g_bind1[0] = g_bind2[0] =
 			g_bind3[0] = g_bind4[0] = g_bind5[0] =
@@ -1430,7 +1389,7 @@ static ssize_t tscpu_write
 	tscpu_dprintk("%s bad argument\n", __func__);
 #ifdef CONFIG_MTK_AEE_FEATURE
 	aee_kernel_warning_api(__FILE__, __LINE__, DB_OPT_DEFAULT,
-							__func__,
+							"tscpu_write",
 							"Bad argument");
 #endif
 	kfree(ptr_mtktscpu_data);
@@ -1480,7 +1439,7 @@ static int tscpu_thermal_suspend
 	int cnt = 0;
 	int temp = 0;
 
-	tscpu_printk("%s\n", __func__);
+	tscpu_dprintk("%s\n", __func__);
 #if THERMAL_PERFORMANCE_PROFILE
 	struct timeval begin, end;
 	unsigned long val;
@@ -1511,6 +1470,9 @@ static int tscpu_thermal_suspend
 			cnt++;
 		} while (temp != 0x0 && cnt < 50);
 #else
+#if CFG_THERM_LVTS
+		lvts_thermal_pause_all_periodoc_temp_sensing();
+#endif
 		thermal_pause_all_periodoc_temp_sensing(); /* TEMPMSRCTL1 */
 
 		do {
@@ -1523,18 +1485,13 @@ static int tscpu_thermal_suspend
 			cnt++;
 		} while (temp != 0x0 && cnt < 50);
 #if CFG_THERM_LVTS
-		lvts_disable_all_sensing_points();
-		lvts_wait_for_all_sensing_point_idle();
-		lvts_reset_device_and_stop_clk();
+		lvts_thermal_disable_all_periodoc_temp_sensing();
 #endif
 		/* disable periodic temp measurement on sensor 0~2 */
 		thermal_disable_all_periodoc_temp_sensing(); /* TEMPMONCTL0 */
 #endif
 
 		/*TSCON1[5:4]=2'b11, Buffer off */
-		/*
-		 *mt6768 TSCON0[29:28]=2'b11, Buffer off
-		 */
 		/* turn off the sensor buffer to save power */
 		mt_reg_sync_writel(readl(TS_CONFIGURE) | TS_TURN_OFF,
 								TS_CONFIGURE);
@@ -1559,7 +1516,7 @@ static int tscpu_thermal_resume(struct platform_device *dev)
 	int temp = 0;
 	int cnt = 0;
 
-	tscpu_printk("%s\n", __func__);
+	tscpu_dprintk("%s\n", __func__);
 
 	g_tc_resume = 1; /* set "1", don't read temp during start resume */
 
@@ -1572,19 +1529,15 @@ static int tscpu_thermal_resume(struct platform_device *dev)
 #endif
 		tscpu_reset_thermal();
 		/*
-		 *  TS_CON0[29:28] default is 0x03, this is buffer off
+		 *  TS_CON1 default is 0x30, this is buffer off
 		 *  we should turn on this buffer berore we use thermal sensor,
 		 *  or this buffer off will let TC read a very small value
 		 *  from auxadc and this small value will trigger thermal reboot
 		 */
 		temp = readl(TS_CONFIGURE);
 
-
-		/*
-		 * Please set TS_CON0[29:28]=2'b00 before perform
-		 * thermal measurement. It requires 100uS wait time
-		 */
-		temp &= ~(TS_TURN_OFF); //0x30000000
+		/* TS_CON1[5:4]=2'b00,   00: Buffer on, TSMCU to AUXADC */
+		temp &= ~(TS_TURN_OFF);
 
 		mt_reg_sync_writel(temp, TS_CONFIGURE);	/* read abb need */
 		/* RG_TS2AUXADC < set from 2'b11 to 2'b00
@@ -1603,11 +1556,6 @@ static int tscpu_thermal_resume(struct platform_device *dev)
 #if CFG_THERM_LVTS
 		lvts_device_identification();
 		lvts_Device_Enable_Init_all_Devices();
-#if LVTS_DEVICE_AUTO_RCK == 0
-		lvts_device_read_count_RC_N();
-#else
-		lvts_device_enable_auto_rck();
-#endif
 		lvts_efuse_setting();
 #endif
 
@@ -1647,9 +1595,12 @@ static int tscpu_thermal_resume(struct platform_device *dev)
 
 		tscpu_clear_all_temp();
 #if CFG_THERM_LVTS
-		lvts_disable_all_sensing_points();
+		lvts_thermal_pause_all_periodoc_temp_sensing();
+		lvts_thermal_disable_all_periodoc_temp_sensing();
+
+		Enable_LVTS_CTRL_for_thermal_Data_Fetch();
 		lvts_tscpu_thermal_initial_all_tc();
-		lvts_enable_all_sensing_points();
+		lvts_thermal_release_all_periodoc_temp_sensing();
 #endif
 
 #if CFG_LVTS_DOMINATOR
@@ -1840,26 +1791,6 @@ static const struct file_operations mtktscpu_opp_fops = {
 	.release = single_release,
 };
 
-#if LVTS_VALID_DATA_TIME_PROFILING
-static int lvts_time_profiling_read_opp(struct seq_file *m, void *v)
-{
-	lvts_dump_time_profiling_result(m);
-
-	return 0;
-}
-static int lvts_time_profiling_open_opp(struct inode *inode, struct file *file)
-{
-	return single_open(file, lvts_time_profiling_read_opp, NULL);
-}
-
-static const struct file_operations lvts_time_profiling_opp_fops = {
-	.owner = THIS_MODULE,
-	.open = lvts_time_profiling_open_opp,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = single_release,
-};
-#endif
 static int tscpu_open_log(struct inode *inode, struct file *file)
 {
 	return single_open(file, tscpu_read_log, NULL);
@@ -1912,6 +1843,7 @@ static const struct file_operations mtktscpu_read_temperature_fops = {
 	.open = tscpu_read_temperature_open,
 	.read = seq_read,
 	.llseek = seq_lseek,
+	.write = tscpu_write,
 	.release = single_release,
 };
 
@@ -2096,13 +2028,8 @@ void tscpu_update_tempinfo(void)
 		g_tc_resume = 0;
 
 #if (CONFIG_THERMAL_AEE_RR_REC == 1)
-#if defined(THERMAL_AEE_SELECTED_TS)
-	for (i = 0; i < THERMAL_AEE_MAX_SELECTED_TS; i++)
-		aee_rr_rec_thermal_temp(i, get_aee_selected_tsX[i]() / 1000);
-#else
 	for (i = 0; i < TS_ENUM_MAX; i++)
 		aee_rr_rec_thermal_temp(i, get_immediate_tsX[i]() / 1000);
-#endif
 	aee_rr_rec_thermal_status(TSCPU_NORMAL);
 	aee_rr_rec_thermal_ktime(ktime_to_us(now));
 #endif
@@ -2240,11 +2167,6 @@ static void init_thermal(void)
 	lvts_thermal_cal_prepare();
 	lvts_device_identification();
 	lvts_Device_Enable_Init_all_Devices();
-#if LVTS_DEVICE_AUTO_RCK == 0
-	lvts_device_read_count_RC_N();
-#else
-	lvts_device_enable_auto_rck();
-#endif
 	lvts_efuse_setting();
 #endif
 
@@ -2280,13 +2202,6 @@ static void init_thermal(void)
 	 *  or this buffer off will let TC read a very small value from auxadc
 	 *  and this small value will trigger thermal reboot
 	 */
-
-	/*
-	 *  mt6768 TS_CON0 default is 2'b00, this is buffer off
-	 *  we should turn on this buffer berore we use thermal sensor,
-	 *  or this buffer off will let TC read a very small value from auxadc
-	 *  and this small value will trigger thermal reboot
-	 */
 	temp = readl(TS_CONFIGURE);
 
 	temp &= ~(TS_TURN_OFF);	/* TS_CON1[5:4]=2'b00,   00: Buffer on,
@@ -2301,10 +2216,6 @@ static void init_thermal(void)
 	udelay(200);
 
 	WARN_ON_ONCE((readl(TS_CONFIGURE) & TS_TURN_OFF) != 0x0);
-
-#if !defined(CONFIG_MEDIATEK_MT6577_AUXADC)
-	WARN_ON_ONCE(IMM_IsAdcInitReady() != 1);
-#endif
 
 	/* add this function to read all temp first to avoid
 	 * write TEMPPROTTC first will issue an fake signal to RGU
@@ -2337,9 +2248,11 @@ static void init_thermal(void)
 	thermal_release_all_periodoc_temp_sensing();
 
 #if CFG_THERM_LVTS
-	lvts_disable_all_sensing_points();
+	lvts_thermal_pause_all_periodoc_temp_sensing();
+	lvts_thermal_disable_all_periodoc_temp_sensing();
+	Enable_LVTS_CTRL_for_thermal_Data_Fetch();
 	lvts_tscpu_thermal_initial_all_tc();
-	lvts_enable_all_sensing_points();
+	lvts_thermal_release_all_periodoc_temp_sensing();
 #endif
 	read_all_tc_temperature();
 }
@@ -2368,11 +2281,6 @@ static void tscpu_create_fs(void)
 
 		entry = proc_create("thermlmt", 0444, NULL,
 							&mtktscpu_opp_fops);
-
-#if LVTS_VALID_DATA_TIME_PROFILING
-		entry = proc_create("timeProfiling", 0444,
-				mtktscpu_dir, &lvts_time_profiling_opp_fops);
-#endif
 
 		entry = proc_create("ttpct", 0444, NULL,
 							&mtktscpu_ttpct_fops);
@@ -2499,13 +2407,6 @@ static int tscpu_thermal_probe(struct platform_device *dev)
 	mtkTTimer_register("mtktscpu", tscpu_start_thermal_timer,
 					tscpu_cancel_thermal_timer);
 
-#if CONFIG_LVTS_ERROR_AEE_WARNING
-#if DUMP_VCORE_VOLTAGE
-	vcore_reg_id = regulator_get(&dev->dev, "vcore");
-	if (!vcore_reg_id)
-		tscpu_warn("regulator_get vcore_reg_id failed\n");
-#endif
-#endif
 	return err;
 }
 
