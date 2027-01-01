@@ -7472,7 +7472,7 @@ int primary_display_is_sleepd(void)
 }
 
 /* ------------------------------------------------------------------
- * Stock MT6765 kernel line-alignment placeholder (block C, 5 lines).
+ * Stock MT8168 kernel line-alignment placeholder (block C, 5 lines).
  * The stock primary_display.c has 5 more lines before the DISPERR
  * sites below (they shift from 7477 to 7482 to match stock).
  */

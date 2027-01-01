@@ -628,7 +628,7 @@ EXPORT_SYMBOL(xfrm_state_alloc);
 void __xfrm_state_destroy(struct xfrm_state *x)
 {
 	/* ------------------------------------------------------------------
-	 * Stock MT6765 kernel line-alignment placeholder (block A).
+	 * Stock MT8168 kernel line-alignment placeholder (block A).
 	 * The stock xfrm_state.c contains 10 more lines before this
 	 * WARN_ON site than this tree does. No donor source explains
 	 * what those lines contain, so they are reproduced here as
@@ -639,7 +639,7 @@ void __xfrm_state_destroy(struct xfrm_state *x)
 	 */
 	WARN_ON(x->km.state != XFRM_STATE_DEAD);
 	/* ------------------------------------------------------------------
-	 * Stock MT6765 kernel line-alignment placeholder (block B).
+	 * Stock MT8168 kernel line-alignment placeholder (block B).
 	 * The stock xfrm_state.c contains 24 more lines between this
 	 * WARN site and the first shifted reference further down in
 	 * the file (xfrm_state_find at stock line 1291 versus our
