@@ -49,6 +49,12 @@
 #define PA0_RG_U2PLL_FORCE_ON		BIT(15)
 #define PA0_RG_USB20_INTR_EN		BIT(5)
 
+#define U3P_USBPHYACR1		0x004
+#define PA1_RG_VRT_SEL			GENMASK(14, 12)
+#define PA1_RG_VRT_SEL_VAL(x)	((0x7 & (x)) << 12)
+#define PA1_RG_TERM_SEL		GENMASK(10, 8)
+#define PA1_RG_TERM_SEL_VAL(x)	((0x7 & (x)) << 8)
+
 #define U3P_USBPHYACR2		0x008
 #define PA2_RG_SIF_U2PLL_FORCE_EN	BIT(18)
 
@@ -98,7 +104,14 @@
 #define P2C_RG_UART_EN			BIT(16)
 #define P2C_RG_VBUSVALID		BIT(5)
 #define P2C_RG_SESSEND			BIT(4)
+#define P2C_RG_BVALID			BIT(3)
 #define P2C_RG_AVALID			BIT(2)
+#define P2C_RG_IDDIG			BIT(1)
+#define P2C_RG_FORCE_VBUSVALID		BIT(13)
+#define P2C_RG_FORCE_SESSEND		BIT(12)
+#define P2C_RG_FORCE_BVALID		BIT(11)
+#define P2C_RG_FORCE_AVALID		BIT(10)
+#define P2C_RG_FORCE_IDDIG		BIT(9)
 
 #define U3P_U3_CHIP_GPIO_CTLD		0x0c
 #define P3C_REG_IP_SW_RST		BIT(31)
@@ -293,6 +306,9 @@ struct mtk_phy_instance {
 	struct clk *ref_clk;	/* reference clock of anolog phy */
 	u32 index;
 	u8 type;
+	int eye_src;
+	int eye_vrt;
+	int eye_term;
 };
 
 struct mtk_tphy {
@@ -305,6 +321,7 @@ struct mtk_tphy {
 	int nphys;
 };
 
+
 static void hs_slew_rate_calibrate(struct mtk_tphy *tphy,
 	struct mtk_phy_instance *instance)
 {
@@ -314,6 +331,10 @@ static void hs_slew_rate_calibrate(struct mtk_tphy *tphy,
 	int calibration_val;
 	int fm_out;
 	u32 tmp;
+
+	/* use force value */
+	if (instance->eye_src)
+		return;
 
 	/* enable USB ring oscillator */
 	tmp = readl(com + U3P_USBPHYACR5);
@@ -505,6 +526,7 @@ static void u2_phy_instance_power_on(struct mtk_tphy *tphy,
 	writel(tmp, com + U3P_U2PHYDTM0);
 
 	/* OTG Enable */
+	#ifndef U2PHY_FORCE_DEVICE_MODE
 	tmp = readl(com + U3P_USBPHYACR6);
 	tmp |= PA6_RG_U2_OTG_VBUSCMP_EN;
 	writel(tmp, com + U3P_USBPHYACR6);
@@ -513,6 +535,18 @@ static void u2_phy_instance_power_on(struct mtk_tphy *tphy,
 	tmp |= P2C_RG_VBUSVALID | P2C_RG_AVALID;
 	tmp &= ~P2C_RG_SESSEND;
 	writel(tmp, com + U3P_U2PHYDTM1);
+	#else
+	tmp = readl(com + U3P_USBPHYACR6);
+	tmp &= ~PA6_RG_U2_OTG_VBUSCMP_EN;
+	writel(tmp, com + U3P_USBPHYACR6);
+
+	tmp = readl(com + U3P_U2PHYDTM1);
+	tmp |= P2C_RG_VBUSVALID | P2C_RG_BVALID | P2C_RG_AVALID | P2C_RG_IDDIG;
+	tmp |= P2C_RG_FORCE_VBUSVALID | P2C_RG_FORCE_BVALID;
+	tmp |= P2C_RG_FORCE_AVALID | P2C_RG_FORCE_IDDIG | P2C_RG_FORCE_SESSEND;
+	tmp &= ~P2C_RG_SESSEND;
+	writel(tmp, com + U3P_U2PHYDTM1);
+	#endif
 
 	if (tphy->pdata->avoid_rx_sen_degradation && index) {
 		tmp = readl(com + U3D_U2PHYDCR0);
@@ -800,6 +834,52 @@ static void phy_v2_banks_init(struct mtk_tphy *tphy,
 		bc11_instance = instance;
 }
 
+static void phy_parse_property(struct mtk_tphy *tphy,
+				struct mtk_phy_instance *instance)
+{
+	struct device *dev = &instance->phy->dev;
+
+	if (instance->type != PHY_TYPE_USB2)
+		return;
+
+	device_property_read_u32(dev, "mediatek,eye-src",
+				 &instance->eye_src);
+	device_property_read_u32(dev, "mediatek,eye-vrt",
+				 &instance->eye_vrt);
+	device_property_read_u32(dev, "mediatek,eye-term",
+				 &instance->eye_term);
+}
+
+static void u2_phy_props_set(struct mtk_tphy *tphy,
+			     struct mtk_phy_instance *instance)
+{
+	struct u2phy_banks *u2_banks = &instance->u2_banks;
+	void __iomem *com = u2_banks->com;
+	u32 tmp;
+
+
+	if (instance->eye_src) {
+		tmp = readl(com + U3P_USBPHYACR5);
+		tmp &= ~PA5_RG_U2_HSTX_SRCTRL;
+		tmp |= PA5_RG_U2_HSTX_SRCTRL_VAL(instance->eye_src);
+		writel(tmp, com + U3P_USBPHYACR5);
+	}
+
+	if (instance->eye_vrt) {
+		tmp = readl(com + U3P_USBPHYACR1);
+		tmp &= ~PA1_RG_VRT_SEL;
+		tmp |= PA1_RG_VRT_SEL_VAL(instance->eye_vrt);
+		writel(tmp, com + U3P_USBPHYACR1);
+	}
+
+	if (instance->eye_term) {
+		tmp = readl(com + U3P_USBPHYACR1);
+		tmp &= ~PA1_RG_TERM_SEL;
+		tmp |= PA1_RG_TERM_SEL_VAL(instance->eye_term);
+		writel(tmp, com + U3P_USBPHYACR1);
+	}
+}
+
 static int mtk_phy_init(struct phy *phy)
 {
 	struct mtk_phy_instance *instance = phy_get_drvdata(phy);
@@ -815,12 +895,13 @@ static int mtk_phy_init(struct phy *phy)
 	ret = clk_prepare_enable(instance->ref_clk);
 	if (ret) {
 		dev_err(tphy->dev, "failed to enable ref_clk\n");
-		return ret;
+		goto fail1;
 	}
 
 	switch (instance->type) {
 	case PHY_TYPE_USB2:
 		u2_phy_instance_init(tphy, instance);
+		u2_phy_props_set(tphy, instance);
 		break;
 	case PHY_TYPE_USB3:
 		u3_phy_instance_init(tphy, instance);
@@ -833,13 +914,19 @@ static int mtk_phy_init(struct phy *phy)
 		break;
 	default:
 		dev_err(tphy->dev, "incompatible PHY type\n");
-		return -EINVAL;
+		goto fail2;
 	}
 
 	clk_disable_unprepare(instance->ref_clk);
 	clk_disable_unprepare(tphy->u3phya_ref);
 
 	return 0;
+
+fail2:
+	clk_disable_unprepare(instance->ref_clk);
+fail1:
+	clk_disable_unprepare(tphy->u3phya_ref);
+	return -EINVAL;
 }
 
 static int mtk_phy_power_on(struct phy *phy)
@@ -857,7 +944,7 @@ static int mtk_phy_power_on(struct phy *phy)
 	ret = clk_prepare_enable(instance->ref_clk);
 	if (ret) {
 		dev_err(tphy->dev, "failed to enable ref_clk\n");
-		return ret;
+		goto fail;
 	}
 
 	if (instance->type == PHY_TYPE_USB2) {
@@ -868,6 +955,10 @@ static int mtk_phy_power_on(struct phy *phy)
 	}
 
 	return 0;
+
+fail:
+	clk_disable_unprepare(tphy->u3phya_ref);
+	return ret;
 }
 
 static int mtk_phy_power_off(struct phy *phy)
@@ -901,7 +992,7 @@ static int mtk_phy_exit(struct phy *phy)
 	ret = clk_prepare_enable(instance->ref_clk);
 	if (ret) {
 		dev_err(tphy->dev, "failed to enable ref_clk\n");
-		return ret;
+		goto fail;
 	}
 
 	if (instance->type == PHY_TYPE_USB2)
@@ -909,7 +1000,12 @@ static int mtk_phy_exit(struct phy *phy)
 
 	clk_disable_unprepare(instance->ref_clk);
 	clk_disable_unprepare(tphy->u3phya_ref);
+
 	return 0;
+
+fail:
+	clk_disable_unprepare(tphy->u3phya_ref);
+	return ret;
 }
 
 static struct phy *mtk_phy_xlate(struct device *dev,
@@ -953,6 +1049,8 @@ static struct phy *mtk_phy_xlate(struct device *dev,
 		dev_err(dev, "phy version is not supported\n");
 		return ERR_PTR(-EINVAL);
 	}
+
+	phy_parse_property(tphy, instance);
 
 	return instance->phy;
 }
@@ -1088,6 +1186,7 @@ static int mtk_tphy_probe(struct platform_device *pdev)
 
 	provider = devm_of_phy_provider_register(dev, mtk_phy_xlate);
 
+
 	return PTR_ERR_OR_ZERO(provider);
 put_child:
 	of_node_put(child_np);
@@ -1137,51 +1236,6 @@ void Charger_Detect_Release(void)
 	writel(tmp, com + U3P_USBPHYACR6);
 }
 EXPORT_SYMBOL_GPL(Charger_Detect_Release);
-
-#ifdef CONFIG_MTK_USB2JTAG_SUPPORT
-int usb2jtag_usb_init(void)
-{
-	struct device_node *node;
-	void __iomem *usb_phy_base;
-	unsigned int temp;
-
-	pr_notice("[USB2JTAG] %s ++\n", __func__);
-
-	node = of_find_compatible_node(NULL, NULL, "mediatek,generic-tphy-v2");
-	if (!node) {
-		pr_err("[USB2JTAG] node mediatek,generic-tphy-v2 not found\n");
-		return -1;
-	}
-
-	node = of_get_child_by_name(node, "u2port0");
-	if (!node) {
-		pr_err("[USB2JTAG] node u2port0 not found\n");
-		return -2;
-	}
-
-	usb_phy_base = of_iomap(node, 1);
-	if (!usb_phy_base) {
-		pr_err("[USB2JTAG] iomap usb_phy_base failed\n");
-		return -3;
-	}
-
-	temp = readl(usb_phy_base + 0x320);
-	writel(temp | (1 << 9), usb_phy_base + 0x320);
-
-	temp = readl(usb_phy_base + 0x318);
-	writel(temp & ~(1 << 23), usb_phy_base + 0x318);
-
-	temp = readl(usb_phy_base + 0x300);
-	writel(temp | 0x21, usb_phy_base + 0x300);
-
-	/* wait stable */
-	mdelay(1);
-
-	iounmap(usb_phy_base);
-
-	return 0;
-}
-#endif
 
 MODULE_AUTHOR("Chunfeng Yun <chunfeng.yun@mediatek.com>");
 MODULE_DESCRIPTION("MediaTek T-PHY driver");
