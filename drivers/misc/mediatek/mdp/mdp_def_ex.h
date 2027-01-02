@@ -103,6 +103,10 @@ struct mdp_submit {
 	uint64_t job_id;
 	/* [IN] secure execution data */
 	struct cmdqSecDataStruct secData;
+	/* The stock kernel has 40 more bytes here and never reads them. They
+	 * count for the ioctl numbers, user space needs the same size.
+	 */
+	uint64_t reserved[5];
 };
 
 struct mdp_read_v1 {

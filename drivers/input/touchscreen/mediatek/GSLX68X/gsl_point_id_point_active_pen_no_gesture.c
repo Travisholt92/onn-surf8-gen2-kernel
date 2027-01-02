@@ -1876,7 +1876,7 @@ static void PointReport(struct gsl_touch_info *cinfo)
 		return;
 	}
 	for (i = 0; i < POINT_MAX; i++)
-		data[i] = dp[i] = 0;
+		data[i] = 0;
 	num = 0;
 	if (global_flag.other.id_over) {
 		for (i = 0; i < POINT_MAX && num < point_num_max; i++) {
@@ -3624,8 +3624,9 @@ static int GestureLRUD(void)
 	int min_scale = 5;
 	int start = gesture_num / 8;
 	int end = gesture_num - 1 - start * 2;
-	int x_s, y_s;
-	int ret = FALSE;
+	int x_rest, y_rest;
+	int x_dis, y_dis;
+	int ret;
 	int n = 0;
 
 	if (gesture_deal & GESTURE_XY) {
@@ -3636,12 +3637,10 @@ static int GestureLRUD(void)
 		return FALSE;
 	gesture_deal &= ~GESTURE_LRUD;
 	/* hundreds of the scales: how far a stroke may leave its line */
-	x_s = x_scale % 100;
-	y_s = y_scale % 100;
-	if (x_scale <= 100)
-		x_s = x_scale;
-	if (y_scale <= 100)
-		y_s = y_scale;
+	x_rest = x_scale % 100;
+	y_rest = y_scale % 100;
+	x_rest = x_scale > 100 ? x_rest : x_scale;
+	y_rest = y_scale > 100 ? y_rest : y_scale;
 	x1 = gesture_buf[start].other.x;
 	y1 = gesture_buf[start].other.y;
 	x_max = x_min = x1;
@@ -3650,12 +3649,14 @@ static int GestureLRUD(void)
 	y2 = gesture_buf[end].other.y;
 	middle_x = (x1 + x2) / 2;
 	middle_y = (y1 + y2) / 2;
+	x_dis = (int)sen_num_nokey * 64 / x_rest;
+	y_dis = (int)drv_num_nokey * 64 / y_rest;
 	for (i = start + 1; i <= end; i++) {
-		if (abs(gesture_buf[i].other.x-middle_x) < (int)sen_num_nokey * 64 / x_s)
+		if (abs(gesture_buf[i].other.x-middle_x) < x_dis)
 			flag3 |= 0x1;
 		else
 			flag3 |= 0x2;
-		if (abs(gesture_buf[i].other.y-middle_y) < (int)drv_num_nokey * 64 / y_s)
+		if (abs(gesture_buf[i].other.y-middle_y) < y_dis)
 			flag3 |= (0x1 << 4);
 		else
 			flag3 |= (0x2 << 4);
@@ -3678,22 +3679,26 @@ static int GestureLRUD(void)
 	}
 	if (flag3 == 0x2031 || flag3 == 0x2131
 			|| flag3 == 0x2231 || flag3 == 0x2331) {
-		if (y_scale / 100 == 0 || x_max - x_min < y_scale / 100 * 64)
-			ret = 0xa1fc;
+		if (y_scale / 100 != 0 && x_max - x_min >= y_scale / 100 * 64)
+			return FALSE;
+		ret = 0xa1fc;
 	} else if (flag3 == 0x1031 || flag3 == 0x1131
 			|| flag3 == 0x1231 || flag3 == 0x1331) {
-		if (y_scale / 100 == 0 || x_max - x_min < y_scale / 100 * 64)
-			ret = 0xa1fd;
+		if (y_scale / 100 != 0 && x_max - x_min >= y_scale / 100 * 64)
+			return FALSE;
+		ret = 0xa1fd;
 	} else if (flag3 == 0x213 || flag3 == 0x1213 || flag3 == 0x2213) {
-		if (x_scale / 100 == 0 || y_max - y_min < x_scale / 100 * 64)
-			ret = 0xa1fb;
+		if (x_scale / 100 != 0 && y_max - y_min >= x_scale / 100 * 64)
+			return FALSE;
+		ret = 0xa1fb;
 	} else if (flag3 == 0x113 || flag3 == 0x1113
 			|| flag3 == 0x2113 || flag3 == 0x3113) {
-		if (x_scale / 100 == 0 || y_max - y_min < x_scale / 100 * 64)
-			ret = 0xa1fa;
-	}
-	if (ret == FALSE)
+		if (x_scale / 100 != 0 && y_max - y_min >= x_scale / 100 * 64)
+			return FALSE;
+		ret = 0xa1fa;
+	} else {
 		return FALSE;
+	}
 	for (i = 0; i < gesture_num; i++)
 		n += (gesture_buf[i].all >> 13) & 1;
 	if (n >= gesture_num / 2 && n > 3)

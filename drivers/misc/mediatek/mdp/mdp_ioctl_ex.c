@@ -542,10 +542,6 @@ static s32 cmdq_mdp_handle_setup(struct mdp_submit *user_job,
 	if (user_job->prop_size && user_job->prop_addr &&
 		user_job->prop_size < CMDQ_MAX_USER_PROP_SIZE) {
 		handle->prop_addr = kzalloc(iprop_size, GFP_KERNEL);
-		if (!handle->prop_addr) {
-			CMDQ_ERR("Can't allocate memory for cmdq mdp handle\n");
-			return -ENOMEM;
-		}
 		handle->prop_size = iprop_size;
 		if (copy_from_user(handle->prop_addr,
 				CMDQ_U32_PTR(user_job->prop_addr),
