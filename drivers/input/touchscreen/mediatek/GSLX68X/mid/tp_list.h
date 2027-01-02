@@ -46,7 +46,7 @@
 static int tpd_keys_local[3] = {KEY_MENU, KEY_HOMEPAGE, KEY_BACK};
 static int tpd_keys_local_home[1] = {KEY_HOMEPAGE};
 
-static TP_PROJECT_DATA S101E_project_data[] = {
+TP_PROJECT_DATA S101E_project_data[] = {
 	{
 		.name = "S101E_AG",
 		.tp_id = {0xff, 0xff, 0xff, 0xff},
@@ -56,7 +56,7 @@ static TP_PROJECT_DATA S101E_project_data[] = {
 	},
 };
 
-static TP_PROJECT_DATA C854_project_data[] = {
+TP_PROJECT_DATA C854_project_data[] = {
 	{
 		.name = "C854G_TP_MF595",
 		.tp_id = {0xff, 0xff, 0xff, 0xff},
@@ -73,7 +73,7 @@ static TP_PROJECT_DATA C854_project_data[] = {
 	},
 };
 
-static TP_PROJECT_DATA RC15F2_project_data[] = {
+TP_PROJECT_DATA RC15F2_project_data[] = {
 	{
 		.name = "RC15F2_OLM",
 		.tp_id = {0xff, 0xff, 0xff, 0xff},
@@ -83,7 +83,7 @@ static TP_PROJECT_DATA RC15F2_project_data[] = {
 	},
 };
 
-static TP_PROJECT_DATA C102_project_data[] = {
+TP_PROJECT_DATA C102_project_data[] = {
 	{
 		.name = "C102_DPT",
 		.tp_id = {0xff, 0xff, 0xff, 0xff},
@@ -100,7 +100,7 @@ static TP_PROJECT_DATA C102_project_data[] = {
 	},
 };
 
-static TP_PROJECT_DATA C86G_project_data[] = {
+TP_PROJECT_DATA C86G_project_data[] = {
 	{
 		.name = "C86G_AG",
 		.tp_id = {0xff, 0xff, 0xff, 0xff},
@@ -110,7 +110,7 @@ static TP_PROJECT_DATA C86G_project_data[] = {
 	},
 };
 
-static TP_PROJECT_DATA C805G_project_data[] = {
+TP_PROJECT_DATA C805G_project_data[] = {
 	{
 		.name = "C805G_XC_WXGA_8",
 		.tp_id = {0xff, 0xff, 0xff, 0xff},
@@ -190,7 +190,7 @@ static TP_PROJECT_DATA C805G_project_data[] = {
 	},
 };
 
-static TP_PROJECT_DATA S805E_project_data[] = {
+TP_PROJECT_DATA S805E_project_data[] = {
 	{
 		.name = "S805E_HK_WXGA_8",
 		.tp_id = {0xff, 0xff, 0xff, 0xff},
@@ -235,7 +235,7 @@ static TP_PROJECT_DATA S805E_project_data[] = {
 	},
 };
 
-static TP_PROJECT_DATA S808_project_data[] = {
+TP_PROJECT_DATA S808_project_data[] = {
 	{
 		.name = "S808_DFL_WUXGA_101",
 		.tp_id = {0xff, 0xff, 0xff, 0xff},
@@ -259,7 +259,7 @@ static TP_PROJECT_DATA S808_project_data[] = {
 	},
 };
 
-static TP_PROJECT_DATA S737_project_data[] = {
+TP_PROJECT_DATA S737_project_data[] = {
 	{
 		.name = "S737_GSL1680",
 		.tp_id = {0xff, 0xff, 0xff, 0xff},
@@ -269,7 +269,7 @@ static TP_PROJECT_DATA S737_project_data[] = {
 	},
 };
 
-static TP_PROJECT_DATA C732_project_data[] = {
+TP_PROJECT_DATA C732_project_data[] = {
 	{
 		.name = "C732_DFL_WXGA_8",
 		.tp_id = {0xff, 0xff, 0xff, 0xff},
@@ -293,7 +293,7 @@ static TP_PROJECT_DATA C732_project_data[] = {
 	},
 };
 
-static TP_PROJECT_DATA C710_project_data[] = {
+TP_PROJECT_DATA C710_project_data[] = {
 	{
 		.name = "C710_gsl3676",
 		.tp_id = {0xff, 0xff, 0xff, 0xff},
@@ -303,7 +303,7 @@ static TP_PROJECT_DATA C710_project_data[] = {
 	},
 };
 
-static TP_PROJECT_DATA S117N_project_data[] = {
+TP_PROJECT_DATA S117N_project_data[] = {
 	{
 		.name = "S117N_gsl3676",
 		.tp_id = {0xff, 0xff, 0xff, 0xff},
