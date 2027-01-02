@@ -4656,7 +4656,7 @@ static const struct fw_data GSLX680_FW_C732_DFL_WXGA_8[] = {
 	{0x7c, 0x383a3231},
 };
 
-static unsigned int gsl_config_data_id_C732_DFL_WXGA_8[512] = {
+unsigned int gsl_config_data_id_C732_DFL_WXGA_8[512] = {
 	0x00a3dc31, 0x00000200, 0x00000000, 0x00000000,
 	0x00000000, 0x00000000, 0x00000000, 0x00000000,
 	0x00000000, 0x00000000, 0x00000000, 0x00000000,
