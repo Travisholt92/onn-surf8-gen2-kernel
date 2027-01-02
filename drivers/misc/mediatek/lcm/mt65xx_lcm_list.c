@@ -1756,5 +1756,10 @@ static int __init lcm_init(void)
 
 	return 0;
 }
+static void __exit lcm_exit(void)
+{
+	platform_driver_unregister(&lcm_driver);
+}
 late_initcall(lcm_init);
+module_exit(lcm_exit);
 #endif

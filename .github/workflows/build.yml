@@ -68,6 +68,8 @@ jobs:
           # The header archive of stock holds the time of the start, the banner the time of the link.
           export KBUILD_BUILD_TIMESTAMP='Wed Dec 8 12:20:55 CST 2021'
           for d in init/ kernel/; do ci/kmake.sh . out -j"$(nproc)" $d >> build.log 2>&1 || status=$?; done
+          # The built-in initramfs of stock: 2021-12-08 04:20:56 UTC
+          KBUILD_BUILD_TIMESTAMP=@1638937256 ci/kmake.sh . out usr/ >> build.log 2>&1 || status=$?
           export KBUILD_BUILD_TIMESTAMP='Wed Dec 8 12:28:48 CST 2021'
           ci/kmake.sh . out -k -j"$(nproc)" Image >> build.log 2>&1 || status=$?
           ccache -s | head -8
