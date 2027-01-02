@@ -3617,8 +3617,8 @@ static void GestureInit(void)
 static int GestureLRUD(void)
 {
 	int x1, y1, i;
-	int x_max, x_min, y_max, y_min;
 	int flag3 = 0;
+	int y_max, y_min, x_min, x_max;
 	int middle_x;
 	int middle_y;
 	int min_scale = 5;
