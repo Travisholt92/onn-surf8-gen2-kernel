@@ -1111,7 +1111,7 @@ static struct device cm_mgr_device = {
 static void cm_mgr_update_fw(void)
 {
 	int j = 0;
-	const struct firmware *fw;
+	const struct firmware *fw = NULL;
 	int err;
 	int copy_size = 0;
 	int offset = 0;
@@ -1166,13 +1166,14 @@ static void cm_mgr_update_fw(void)
 				goto out_fw;
 			}
 			ptr = _cpu_power_gain_ptr(1, 1, count);
-			if (ptr)
+			if (ptr) {
 				memcpy(ptr, fw->data + offset, copy_size);
 
-			offset += copy_size;
-			copy_size = sizeof(cpu_power_gain_DownLow0);
-			pr_info("offset 0x%x, copy_size 0x%x\n",
-					offset, copy_size);
+				offset += copy_size;
+				copy_size = sizeof(cpu_power_gain_DownLow0);
+				pr_info("offset 0x%x, copy_size 0x%x\n",
+						offset, copy_size);
+			}
 			if (fw->size < (copy_size + offset)) {
 				pr_info("cpu_power_gain_DownLow%d 0x%x, 0x%x",
 						count,
@@ -1181,13 +1182,14 @@ static void cm_mgr_update_fw(void)
 				goto out_fw;
 			}
 			ptr = _cpu_power_gain_ptr(0, 1, count);
-			if (ptr)
+			if (ptr) {
 				memcpy(ptr, fw->data + offset, copy_size);
 
-			offset += copy_size;
-			copy_size = sizeof(cpu_power_gain_UpHigh0);
-			pr_info("offset 0x%x, copy_size 0x%x\n",
-					offset, copy_size);
+				offset += copy_size;
+				copy_size = sizeof(cpu_power_gain_UpHigh0);
+				pr_info("offset 0x%x, copy_size 0x%x\n",
+						offset, copy_size);
+			}
 			if (fw->size < (copy_size + offset)) {
 				pr_info("cpu_power_gain_UpHigh%d 0x%x, 0x%x",
 						count,
@@ -1196,13 +1198,14 @@ static void cm_mgr_update_fw(void)
 				goto out_fw;
 			}
 			ptr = _cpu_power_gain_ptr(1, 0, count);
-			if (ptr)
+			if (ptr) {
 				memcpy(ptr, fw->data + offset, copy_size);
 
-			offset += copy_size;
-			copy_size = sizeof(cpu_power_gain_DownHigh0);
-			pr_info("offset 0x%x, copy_size 0x%x\n",
-					offset, copy_size);
+				offset += copy_size;
+				copy_size = sizeof(cpu_power_gain_DownHigh0);
+				pr_info("offset 0x%x, copy_size 0x%x\n",
+						offset, copy_size);
+			}
 			if (fw->size < (copy_size + offset)) {
 				pr_info("cpu_power_gain_DownHigh%d 0x%x, 0x%x",
 						count,
