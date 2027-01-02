@@ -61,7 +61,7 @@ static kal_bool DR_State = KAL_TRUE;
 
 static struct imgsensor_info_struct imgsensor_info = {
 	.sensor_id = GC5025MIPI_SENSOR_ID,
-	.checksum_value = 0x56d1c29c,
+	.checksum_value = 0xf7375923,
 
 	.pre = {
 		.pclk = 288000000,
@@ -1088,7 +1088,6 @@ static void sensor_init(void)
 	write_cmos_sensor(0x2a, 0x0a);
 	write_cmos_sensor(0x2b, 0x08);
 	write_cmos_sensor(0xfe, 0x00);
-	write_cmos_sensor(0x3f, 0x91);
 }
 
 static void preview_setting(void)
@@ -1717,6 +1716,33 @@ static kal_uint32 feature_control(MSDK_SENSOR_FEATURE_ENUM feature_id,
 	case SENSOR_FEATURE_GET_PIXEL_CLOCK_FREQ:
 		*feature_return_para_32 = imgsensor.pclk;
 		*feature_para_len = 4;
+		break;
+	case SENSOR_FEATURE_GET_MIPI_PIXEL_RATE:
+		{
+			kal_uint32 rate;
+
+			switch (*feature_data) {
+			case MSDK_SCENARIO_ID_CAMERA_CAPTURE_JPEG:
+				rate = imgsensor_info.cap.mipi_pixel_rate;
+				break;
+			case MSDK_SCENARIO_ID_VIDEO_PREVIEW:
+				rate =
+				imgsensor_info.normal_video.mipi_pixel_rate;
+				break;
+			case MSDK_SCENARIO_ID_HIGH_SPEED_VIDEO:
+				rate = imgsensor_info.hs_video.mipi_pixel_rate;
+				break;
+			case MSDK_SCENARIO_ID_SLIM_VIDEO:
+				rate =
+				 imgsensor_info.slim_video.mipi_pixel_rate;
+				break;
+			case MSDK_SCENARIO_ID_CAMERA_PREVIEW:
+			default:
+				rate = imgsensor_info.pre.mipi_pixel_rate;
+				break;
+			}
+			*(MUINT32 *)(uintptr_t)(*(feature_data + 1)) = rate;
+		}
 		break;
 	case SENSOR_FEATURE_SET_ESHUTTER:
 		set_shutter(*feature_data);
