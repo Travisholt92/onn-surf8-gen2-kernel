@@ -152,13 +152,13 @@ static enum IMGSENSOR_RETURN imgsensor_hw_power_sequence(
 			/* core voltage of the two sensors that need another one */
 			if (sensor_idx == IMGSENSOR_SENSOR_IDX_MAIN) {
 				if (ppwr_info->pin == IMGSENSOR_HW_PIN_DVDD &&
-				    !strcmp(power_sensor_name,
-					    "gc02m2_mipi_raw"))
+				    !strcmp("gc02m2_mipi_raw",
+					    power_sensor_name))
 					mt6390_upmu_set_rg_vcamd_vosel(0xc);
 			} else if (sensor_idx == IMGSENSOR_SENSOR_IDX_SUB) {
 				if (ppwr_info->pin == IMGSENSOR_HW_PIN_DVDD &&
-				    !strcmp(power_sensor_name,
-					    "gc2385sub_mipi_raw"))
+				    !strcmp("gc2385sub_mipi_raw",
+					    power_sensor_name))
 					mt6390_upmu_set_rg_vcamd_vosel(0x6);
 			}
 
