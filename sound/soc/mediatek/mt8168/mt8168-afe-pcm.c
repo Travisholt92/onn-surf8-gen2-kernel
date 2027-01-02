@@ -3624,6 +3624,11 @@ static void mt8168_afe_gasrc_enable_cali(struct mtk_base_afe *afe,
 {
 	unsigned int ctrl_reg = 0;
 
+	if (gasrc_id == MT8168_GASRC1 || gasrc_id == MT8168_GASRC2)
+		regmap_update_bits(afe->regmap, AFE_CM2_CON0,
+			CM_AFE_CM2_GASRC1_OUT_SEL,
+			GASRC1_OUT_TO_TDM_OUT_EN);
+
 	ctrl_reg = gasrc_ctrl_reg[gasrc_id].con5;
 
 	regmap_update_bits(afe->regmap, ctrl_reg,
@@ -3634,6 +3639,15 @@ static void mt8168_afe_gasrc_disable_cali(struct mtk_base_afe *afe,
 	int gasrc_id)
 {
 	unsigned int ctrl_reg = 0;
+
+	if (gasrc_id == MT8168_GASRC1)
+		regmap_update_bits(afe->regmap, AFE_CM2_CON0,
+			CM_AFE_CM2_GASRC1_OUT_SEL,
+			CM_AFE_CM2_GASRC1_OUT_SEL);
+	else if (gasrc_id == MT8168_GASRC2)
+		regmap_update_bits(afe->regmap, AFE_CM2_CON0,
+			CM_AFE_CM2_GASRC1_OUT_SEL,
+			CM_AFE_CM2_GASRC2_OUT_SEL);
 
 	ctrl_reg = gasrc_ctrl_reg[gasrc_id].con5;
 
@@ -4561,7 +4575,7 @@ static void mt8168_afe_gasrc_select_mode(struct mtk_base_afe *afe,
 		return;
 
 	head = &be->dpcm[SNDRV_PCM_STREAM_CAPTURE].fe_clients;
-	if (head->next == head)
+	if (list_empty(head))
 		return;
 
 	afe_priv = afe->platform_priv;
