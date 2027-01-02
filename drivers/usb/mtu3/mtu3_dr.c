@@ -42,7 +42,7 @@ enum mtu3_vbus_id_state {
 
 struct extcon_dev *g_extcon_edev;
 /* first host plug after boot: enable OTG boost later */
-int first_vbus_on = 1;
+int otg_first_flag = 1;
 
 static void toggle_opstate(struct ssusb_mtk *ssusb)
 {
@@ -253,9 +253,9 @@ static void ssusb_set_mailbox(struct otg_switch_mtk *otg_sx,
 			ssusb_set_force_mode(ssusb, MTU3_DR_FORCE_HOST);
 			switch_port_to_host(ssusb);
 		}
-		if (first_vbus_on) {
+		if (otg_first_flag) {
 			schedule_delayed_work(&ssusb->vbus_ctl_dwork, 10 * HZ);
-			first_vbus_on = 0;
+			otg_first_flag = 0;
 		} else {
 			ssusb_set_vbus(otg_sx, 1);
 		}
@@ -662,3 +662,4 @@ bool mt_usb_is_device(void)
 	return true;
 }
 EXPORT_SYMBOL_GPL(mt_usb_is_device);
+EXPORT_SYMBOL_GPL(otg_first_flag);

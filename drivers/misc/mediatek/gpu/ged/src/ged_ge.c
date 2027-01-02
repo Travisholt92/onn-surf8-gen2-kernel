@@ -343,7 +343,7 @@ int ged_bridge_ge_get(
 			psGET_IN->uint32_offset >= 0x20000000ULL ||
 			psGET_IN->uint32_size < 0 ||
 			psGET_IN->uint32_size >= 0x20000000ULL) {
-		pr_info("[%s] invalid offset(%d) or size(%d)\n",
+		pr_info("[%s] invalid offset(%d) or size(%d)",
 				__func__,
 				psGET_IN->uint32_offset,
 				psGET_IN->uint32_size);
@@ -351,7 +351,7 @@ int ged_bridge_ge_get(
 	}
 	if ((output_package_size - header_size) !=
 		psGET_IN->uint32_size * sizeof(uint32_t)) {
-		pr_info("[%s] data (%d byte) != u32_size (%d byte)\n",
+		pr_info("[%s] data (%d byte) != u32_size (%d byte)",
 			__func__,
 			(int)(output_package_size - header_size),
 			(int)(psGET_IN->uint32_size * sizeof(uint32_t)));
@@ -379,7 +379,7 @@ int ged_bridge_ge_set(
 			psSET_IN->uint32_offset >= 0x20000000ULL ||
 			psSET_IN->uint32_size < 0 ||
 			psSET_IN->uint32_size >= 0x20000000ULL) {
-		pr_info("[%s] invalid offset(%d) or size(%d)\n",
+		pr_info("[%s] invalid offset(%d) or size(%d)",
 				__func__,
 				psSET_IN->uint32_offset,
 				psSET_IN->uint32_size);
@@ -387,7 +387,7 @@ int ged_bridge_ge_set(
 	}
 	if ((input_package_size - header_size) !=
 		psSET_IN->uint32_size * sizeof(uint32_t)) {
-		pr_info("[%s] data (%d byte) != u32_size (%d byte)\n",
+		pr_info("[%s] data (%d byte) != u32_size (%d byte)",
 			__func__,
 			(int)(input_package_size - header_size),
 			(int)(psSET_IN->uint32_size * sizeof(uint32_t)));

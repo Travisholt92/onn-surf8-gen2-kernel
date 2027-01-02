@@ -1657,6 +1657,7 @@ int lcm_vgp_supply_enable(void)
 
 	return ret;
 }
+EXPORT_SYMBOL_GPL(lcm_vgp_supply_enable);
 
 int lcm_vgp_supply_disable(void)
 {
@@ -1678,6 +1679,7 @@ int lcm_vgp_supply_disable(void)
 
 	return ret;
 }
+EXPORT_SYMBOL_GPL(lcm_vgp_supply_disable);
 
 static void lcm_request_gpio_control(struct device *dev)
 {

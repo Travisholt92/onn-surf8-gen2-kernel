@@ -2890,7 +2890,7 @@ int  gsl_PressMove(void)
 	else
 		return 0;
 }
-/* EXPORT_SYMBOL(gsl_PressMove); */
+EXPORT_SYMBOL(gsl_PressMove);
 
 void gsl_ReportPressure(unsigned int *p)
 {
@@ -2910,13 +2910,13 @@ void gsl_ReportPressure(unsigned int *p)
 			p[i] = 0;
 	}
 }
-/* EXPORT_SYMBOL(gsl_ReportPressure); */
+EXPORT_SYMBOL(gsl_ReportPressure);
 
 int  gsl_TouchNear(void)
 {
 		return 0;
 }
-/* EXPORT_SYMBOL(gsl_TouchNear); */
+EXPORT_SYMBOL(gsl_TouchNear);
 
 static void gsl_id_reg_init(int flag)
 {
@@ -3543,6 +3543,7 @@ void gsl_FunIICRead(unsigned int (*fun) (unsigned int *, unsigned int, unsigned 
 {
 	ReadIICInt = fun;
 }
+EXPORT_SYMBOL(gsl_FunIICRead);
 
 static int GestureSqrt(int d)
 {
@@ -4123,18 +4124,21 @@ int gsl_obtain_gesture(void)
 {
 	return GestureDeal();
 }
+EXPORT_SYMBOL(gsl_obtain_gesture);
 
 void gsl_GestureExtern(const struct GESTURE_MODEL_TYPE *model, int len)
 {
 	model_extern = model;
 	model_extern_len = len;
 }
+EXPORT_SYMBOL(gsl_GestureExtern);
 
 void gsl_GestureExternInt(unsigned int *model, int len)
 {
 	model_extern = (const struct GESTURE_MODEL_TYPE *)model;
 	model_extern_len = len;
 }
+EXPORT_SYMBOL(gsl_GestureExternInt);
 
 unsigned int gsl_GestureBuffer(unsigned int **buf)
 {
@@ -4149,3 +4153,4 @@ unsigned int gsl_GestureBuffer(unsigned int **buf)
 
 	return gesture_num_last;
 }
+EXPORT_SYMBOL(gsl_GestureBuffer);

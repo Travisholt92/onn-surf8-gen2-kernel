@@ -2617,13 +2617,13 @@ CAMERA_HW_Ioctl_EXIT:
 	return i4RetValue;
 }
 
-extern int first_vbus_on;	/* USB driver, mtu3_dr.c */
+extern int otg_first_flag;	/* USB driver, mtu3_dr.c */
 
 static int imgsensor_open(struct inode *a_pstInode, struct file *a_pstFile)
 {
 	mutex_lock(&imgsensor_mutex);
 
-	first_vbus_on = 0;
+	otg_first_flag = 0;
 
 	if (atomic_read(&pgimgsensor->imgsensor_open_cnt) == 0)
 		imgsensor_clk_enable_all(&pgimgsensor->clk);
