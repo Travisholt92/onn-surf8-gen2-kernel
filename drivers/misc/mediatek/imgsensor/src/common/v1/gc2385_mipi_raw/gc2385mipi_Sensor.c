@@ -124,7 +124,7 @@ static struct imgsensor_info_struct imgsensor_info = {
 		.max_framerate = 300,
 		},
 	.margin = 0,		/* sensor framelength & shutter margin */
-	.min_shutter = 7,	/* min shutter */
+	.min_shutter = 6,	/* min shutter */
 	.max_frame_length = 0x3fff,
 	.ae_shut_delay_frame = 0,
 	.ae_sensor_gain_delay_frame = 0,
@@ -143,7 +143,7 @@ static struct imgsensor_info_struct imgsensor_info = {
 	.sensor_interface_type = SENSOR_INTERFACE_TYPE_MIPI,
 	.mipi_sensor_type = MIPI_OPHY_NCSI2,
 	/* 0,MIPI_SETTLEDELAY_AUTO; 1,MIPI_SETTLEDELAY_MANNUAL */
-	.mipi_settle_delay_mode = MIPI_SETTLEDELAY_MANUAL,
+	.mipi_settle_delay_mode = MIPI_SETTLEDELAY_AUTO,
 	.sensor_output_dataformat = SENSOR_OUTPUT_FORMAT_RAW_B,
 	.mclk = 24,
 	.mipi_lane_num = SENSOR_MIPI_1_LANE,	/* mipi lane num */
@@ -614,7 +614,7 @@ static void normal_video_setting(kal_uint16 currefps)
 
 static void hs_video_setting(void)
 {
-	cam_pr_debug("E!\n");
+	cam_pr_debug("E\n");
 
 	write_cmos_sensor(0xfe, 0x00);
 	write_cmos_sensor(0xed, 0x90);
@@ -623,7 +623,7 @@ static void hs_video_setting(void)
 
 static void slim_video_setting(void)
 {
-	cam_pr_debug("E!\n");
+	cam_pr_debug("E\n");
 
 	write_cmos_sensor(0xfe, 0x00);
 	write_cmos_sensor(0xed, 0x90);

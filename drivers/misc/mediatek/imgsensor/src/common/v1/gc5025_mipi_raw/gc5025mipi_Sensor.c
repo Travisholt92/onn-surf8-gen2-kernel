@@ -61,7 +61,7 @@ static kal_bool DR_State = KAL_TRUE;
 
 static struct imgsensor_info_struct imgsensor_info = {
 	.sensor_id = GC5025MIPI_SENSOR_ID,
-	.checksum_value = 0xf7375923,
+	.checksum_value = 0x56d1c29c,
 
 	.pre = {
 		.pclk = 288000000,
@@ -135,9 +135,9 @@ static struct imgsensor_info_struct imgsensor_info = {
 		.mipi_pixel_rate = 172800000,
 		.max_framerate = 300,
 	},
-	.margin = 16,
+	.margin = 2,
 	.min_shutter = 4,
-	.max_frame_length = 0x27af,
+	.max_frame_length = 10000,
 	.ae_shut_delay_frame = 0,
 	.ae_sensor_gain_delay_frame = 0,
 	.ae_ispGain_delay_frame = 2,
@@ -277,6 +277,8 @@ static void gc5025_gcore_read_otp_info(void)
 	kal_uint8 i, j, cnt = 0;
 	kal_uint8 total_number = 0;
 	kal_uint8 ddtempbuff[50 * 4];
+	kal_uint8 ddchecksum;
+	kal_uint16 check = 0;
 #if GC5025OTP_FOR_CUSTOMER
 	kal_uint8 flag1, flag_golden, index;
 	kal_uint8 info[8];
@@ -312,6 +314,19 @@ static void gc5025_gcore_read_otp_info(void)
 			gc5025_read_otp_group(0x29,
 				&ddtempbuff[31 * 4], (total_number - 31) * 4);
 		}
+
+		/* DD check sum */
+		gc5025_select_page_otp(otp_page1);
+		ddchecksum = gc5025_read_otp(0x61);
+		for (i = 0; i < 4 * total_number; i++)
+			check += ddtempbuff[i];
+
+		if ((check % 255 + 1) == ddchecksum)
+			LOG_INF("DD checksum correct! checksum = 0x%x\n",
+				ddchecksum);
+		else
+			LOG_INF("DD checksum error! otpchecksum = 0x%x, sum = 0x%x\n",
+				ddchecksum, (check % 255 + 1));
 
 		for (i = 0; i < total_number; i++) {
 			LOG_INF("index=%d,d[0]=%x,d[1]=%x,d[2]=%x,d[3]=%x\n",
@@ -554,6 +569,7 @@ static void gc5025_gcore_read_otp_info(void)
 static void gc5025_gcore_update_dd(void)
 {
 	kal_uint16 i = 0, j = 0;
+	kal_uint16 m = 0, n = 0, st = 0;
 	kal_uint16 temp_x = 0, temp_y = 0;
 	kal_uint8 flag = 0;
 	kal_uint8 temp_type = 0;
@@ -591,11 +607,8 @@ static void gc5025_gcore_update_dd(void)
 
 		for (i = 0; i < gc5025_otp_info.dd_cnt - 1; i++)
 			for (j = i + 1; j < gc5025_otp_info.dd_cnt; j++)
-				if (gc5025_otp_info.dd_param_y[i] * WINDOW_WIDTH
-					+ gc5025_otp_info.dd_param_x[i]
-					> gc5025_otp_info.dd_param_y[j]
-					* WINDOW_WIDTH
-					+ gc5025_otp_info.dd_param_x[j]) {
+				if (gc5025_otp_info.dd_param_y[i] >
+					gc5025_otp_info.dd_param_y[j]) {
 					temp_x = gc5025_otp_info.dd_param_x[i];
 					gc5025_otp_info.dd_param_x[i] =
 						gc5025_otp_info.dd_param_x[j];
@@ -611,6 +624,37 @@ static void gc5025_gcore_update_dd(void)
 					gc5025_otp_info.dd_param_type[j] =
 						temp_type;
 				}
+
+		/* x ranking inside of one line */
+		for (i = 0; i < gc5025_otp_info.dd_cnt; i++) {
+			if (gc5025_otp_info.dd_param_y[i] !=
+				gc5025_otp_info.dd_param_y[i + 1])
+				continue;
+			st = i++;
+			while ((gc5025_otp_info.dd_param_y[st] ==
+				gc5025_otp_info.dd_param_y[i + 1])
+				&& (i < gc5025_otp_info.dd_cnt - 1))
+				i++;
+			for (m = st; m < i; m++)
+				for (n = m + 1; n <= i; n++)
+					if (gc5025_otp_info.dd_param_x[m] >
+						gc5025_otp_info.dd_param_x[n]) {
+						temp_x = gc5025_otp_info.dd_param_x[m];
+						gc5025_otp_info.dd_param_x[m] =
+							gc5025_otp_info.dd_param_x[n];
+						gc5025_otp_info.dd_param_x[n] = temp_x;
+						temp_y = gc5025_otp_info.dd_param_y[m];
+						gc5025_otp_info.dd_param_y[m] =
+							gc5025_otp_info.dd_param_y[n];
+						gc5025_otp_info.dd_param_y[n] = temp_y;
+						temp_type =
+						 gc5025_otp_info.dd_param_type[m];
+						gc5025_otp_info.dd_param_type[m] =
+						 gc5025_otp_info.dd_param_type[n];
+						gc5025_otp_info.dd_param_type[n] =
+							temp_type;
+					}
+		}
 
 		/* write SRAM */
 		write_cmos_sensor(0xfe, 0x01);
@@ -715,6 +759,7 @@ static void gc5025_gcore_update_chipversion(void)
 	kal_uint8 i;
 
 	LOG_INF("reg_num = %d\n", gc5025_otp_info.reg_num);
+	write_cmos_sensor(0xfe, 0x00);
 	for (i = 0; i < gc5025_otp_info.reg_num; i++) {
 		write_cmos_sensor(gc5025_otp_info.reg_addr[i],
 			gc5025_otp_info.reg_value[i]);
@@ -722,6 +767,7 @@ static void gc5025_gcore_update_chipversion(void)
 			gc5025_otp_info.reg_addr[i],
 			gc5025_otp_info.reg_value[i]);
 	}
+	write_cmos_sensor(0xfe, 0x00);
 }
 
 static void gc5025_gcore_update_otp(void)
@@ -812,8 +858,6 @@ static void set_dummy(void)
 	kal_uint32 basic_line = 1968;
 
 	vb = imgsensor.frame_length - basic_line;
-	vb = vb / 2;
-	vb = vb * 2;
 	vb = (vb < 32) ? 32 : vb;
 
 	write_cmos_sensor(0x07, (vb >> 8) & 0x1f);
@@ -960,7 +1004,6 @@ static void sensor_init(void)
 	write_cmos_sensor(0xfc, 0x2e);
 	write_cmos_sensor(0xfe, 0x00);
 	write_cmos_sensor(0x88, 0x03);
-	write_cmos_sensor(0x3f, 0x00);
 
     /*Cisctl&Analog*/
 	write_cmos_sensor(0x03, 0x07);
@@ -1088,41 +1131,32 @@ static void sensor_init(void)
 	write_cmos_sensor(0x2a, 0x0a);
 	write_cmos_sensor(0x2b, 0x08);
 	write_cmos_sensor(0xfe, 0x00);
+	write_cmos_sensor(0x3f, 0x91);
 }
 
 static void preview_setting(void)
 {
 	LOG_INF("E\n");
-	write_cmos_sensor(0xfe, 0x00);
-	write_cmos_sensor(0x3f, 0x91);
 }
 
 static void capture_setting(void)
 {
 	LOG_INF("E\n");
-	write_cmos_sensor(0xfe, 0x00);
-	write_cmos_sensor(0x3f, 0x91);
 }
 
 static void normal_video_setting(void)
 {
 	LOG_INF("E\n");
-	write_cmos_sensor(0xfe, 0x00);
-	write_cmos_sensor(0x3f, 0x91);
 }
 
 static void hs_video_setting(void)
 {
 	LOG_INF("E\n");
-	write_cmos_sensor(0xfe, 0x00);
-	write_cmos_sensor(0x3f, 0x91);
 }
 
 static void slim_video_setting(void)
 {
 	LOG_INF("E\n");
-	write_cmos_sensor(0xfe, 0x00);
-	write_cmos_sensor(0x3f, 0x91);
 }
 
 static kal_uint32 set_test_pattern_mode(kal_bool enable)
@@ -1716,33 +1750,6 @@ static kal_uint32 feature_control(MSDK_SENSOR_FEATURE_ENUM feature_id,
 	case SENSOR_FEATURE_GET_PIXEL_CLOCK_FREQ:
 		*feature_return_para_32 = imgsensor.pclk;
 		*feature_para_len = 4;
-		break;
-	case SENSOR_FEATURE_GET_MIPI_PIXEL_RATE:
-		{
-			kal_uint32 rate;
-
-			switch (*feature_data) {
-			case MSDK_SCENARIO_ID_CAMERA_CAPTURE_JPEG:
-				rate = imgsensor_info.cap.mipi_pixel_rate;
-				break;
-			case MSDK_SCENARIO_ID_VIDEO_PREVIEW:
-				rate =
-				imgsensor_info.normal_video.mipi_pixel_rate;
-				break;
-			case MSDK_SCENARIO_ID_HIGH_SPEED_VIDEO:
-				rate = imgsensor_info.hs_video.mipi_pixel_rate;
-				break;
-			case MSDK_SCENARIO_ID_SLIM_VIDEO:
-				rate =
-				 imgsensor_info.slim_video.mipi_pixel_rate;
-				break;
-			case MSDK_SCENARIO_ID_CAMERA_PREVIEW:
-			default:
-				rate = imgsensor_info.pre.mipi_pixel_rate;
-				break;
-			}
-			*(MUINT32 *)(uintptr_t)(*(feature_data + 1)) = rate;
-		}
 		break;
 	case SENSOR_FEATURE_SET_ESHUTTER:
 		set_shutter(*feature_data);
