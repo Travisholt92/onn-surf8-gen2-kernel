@@ -1884,13 +1884,13 @@ EXIT:
 
 static unsigned int fbt_get_max_userlimit_freq(void)
 {
-	unsigned int max_cap = 0U;
+	unsigned int max_cap = 0U, max_freq;
 	unsigned int limited_cap;
 	int i, opp;
 	int *clus_max_idx;
 	int max_cluster = 0;
 	struct cpufreq_policy *policy;
-	struct cpumask *cpus_mask;
+	struct cpumask cpus_mask;
 
 	clus_max_idx =
 		kcalloc(cluster_num, sizeof(int), GFP_KERNEL);
@@ -1902,13 +1902,13 @@ static unsigned int fbt_get_max_userlimit_freq(void)
 		if (mt_ppm_userlimit_freq_limit_by_others)
 			clus_max_idx[i] = mt_ppm_userlimit_freq_limit_by_others(i);
 		else {
-
-			arch_get_cluster_cpus(cpus_mask, i);
+			arch_get_cluster_cpus(&cpus_mask, i);
 			policy = cpufreq_cpu_get(
-				cpumask_first(cpus_mask));
+				cpumask_first(&cpus_mask));
+			max_freq = policy->max;
 
 			for (opp = 0; opp < NR_FREQ_CPU; opp++)
-				if (policy->max ==
+				if (max_freq ==
 					perfmgr_cpufreq_get_freq_by_idx(i, opp)) {
 					clus_max_idx[i] = opp;
 					break;
