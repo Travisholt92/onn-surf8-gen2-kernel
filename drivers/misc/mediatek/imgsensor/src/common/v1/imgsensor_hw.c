@@ -23,6 +23,11 @@
 
 #include "imgsensor_hw.h"
 
+/* Sensor name checks and core voltage: rebuilt from the stock kernel */
+extern unsigned int mt6390_upmu_set_rg_vcamd_vosel(unsigned int val);
+
+static char power_sensor_name[64];
+
 enum IMGSENSOR_RETURN imgsensor_hw_release_all(struct IMGSENSOR_HW *phw)
 {
 	int i;
@@ -106,21 +111,20 @@ static enum IMGSENSOR_RETURN imgsensor_hw_power_sequence(
 	struct IMGSENSOR_HW_DEVICE       *pdev;
 	int                               pin_cnt = 0;
 
-/*	while (ppwr_seq < ppower_sequence + IMGSENSOR_HW_SENSOR_MAX_NUM &&
-		ppwr_seq->name != NULL) {
-		if (!strcmp(ppwr_seq->name, PLATFORM_POWER_SEQ_NAME)) {
-			if (sensor_idx == ppwr_seq->_idx)
+	while (ppwr_seq < ppower_sequence + IMGSENSOR_HW_SENSOR_MAX_NUM &&
+		ppwr_seq->idx != NULL) {
+		if (!strcmp(ppwr_seq->idx, PLATFORM_POWER_SEQ_NAME)) {
+			if (sensor_idx == IMGSENSOR_SENSOR_IDX_NONE)
 				break;
 		} else {
-			if (!strcmp(ppwr_seq->name, pcurr_idx))
+			if (!strcmp(ppwr_seq->idx, pcurr_idx))
 				break;
 		}
 		ppwr_seq++;
 	}
 
-	if (ppwr_seq->name == NULL)
+	if (ppwr_seq->idx == NULL)
 		return IMGSENSOR_RETURN_ERROR;
-*/
 
 	ppwr_info = ppwr_seq->pwr_info;
 
@@ -144,6 +148,19 @@ static enum IMGSENSOR_RETURN imgsensor_hw_power_sequence(
 				    sensor_idx,
 				    ppwr_info->pin,
 				    ppwr_info->pin_state_on);
+
+			/* core voltage of the two sensors that need another one */
+			if (sensor_idx == IMGSENSOR_SENSOR_IDX_MAIN) {
+				if (ppwr_info->pin == IMGSENSOR_HW_PIN_DVDD &&
+				    !strcmp(power_sensor_name,
+					    "gc02m2_mipi_raw"))
+					mt6390_upmu_set_rg_vcamd_vosel(0xc);
+			} else if (sensor_idx == IMGSENSOR_SENSOR_IDX_SUB) {
+				if (ppwr_info->pin == IMGSENSOR_HW_PIN_DVDD &&
+				    !strcmp(power_sensor_name,
+					    "gc2385sub_mipi_raw"))
+					mt6390_upmu_set_rg_vcamd_vosel(0x6);
+			}
 
 			mdelay(ppwr_info->pin_on_delay);
 		}
@@ -188,6 +205,18 @@ enum IMGSENSOR_RETURN imgsensor_hw_power(
 	char str_index[LENGTH_FOR_SNPRINTF];
 	int ret = 0;
 
+	if (sensor_idx == IMGSENSOR_SENSOR_IDX_MAIN) {
+		if (!strcmp("gc2385sub_mipi_raw", curr_sensor_name) ||
+		    !strcmp("gc5025sub_mipi_raw", curr_sensor_name) ||
+		    !strcmp("gc02m2sub_mipi_raw", curr_sensor_name))
+			return IMGSENSOR_RETURN_ERROR;
+	} else if (sensor_idx == IMGSENSOR_SENSOR_IDX_SUB) {
+		if (!strcmp("gc2385_mipi_raw", curr_sensor_name) ||
+		    !strcmp("gc5025_mipi_raw", curr_sensor_name) ||
+		    !strcmp("gc02m2_mipi_raw", curr_sensor_name))
+			return IMGSENSOR_RETURN_ERROR;
+	}
+
 	pr_info(
 		"sensor_idx %d, power %d curr_sensor_name %s, enable list %s\n",
 		sensor_idx,
@@ -208,6 +237,7 @@ enum IMGSENSOR_RETURN imgsensor_hw_power(
 		ret = IMGSENSOR_RETURN_ERROR;
 		return ret;
 	}
+	strcpy(power_sensor_name, curr_sensor_name);
 	imgsensor_hw_power_sequence(
 	    phw,
 	    sensor_idx,
