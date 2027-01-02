@@ -360,17 +360,17 @@ static int mt8168_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
 	unsigned int fix_channels = 0;
 
 	switch (id) {
-	case DAI_LINK_2ND_I2S_INTF:
-		be = &priv->i2s_2nd_data;
-		fix_rate = be->fix_rate;
-		fix_bit_width = be->fix_bit_width;
-		fix_channels = be->fix_channels;
-		break;
 	case DAI_LINK_DMIC:
 		dmic = &priv->dmic_data;
 		fix_rate = dmic->fix_rate;
 		fix_bit_width = dmic->fix_bit_width;
 		fix_channels = dmic->fix_channels;
+		break;
+	case DAI_LINK_2ND_I2S_INTF:
+		be = &priv->i2s_2nd_data;
+		fix_rate = be->fix_rate;
+		fix_bit_width = be->fix_bit_width;
+		fix_channels = be->fix_channels;
 		break;
 	case DAI_LINK_INT_ADDA:
 		be = &priv->adda_in_data;
