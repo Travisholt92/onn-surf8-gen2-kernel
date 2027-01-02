@@ -542,20 +542,6 @@ static const struct mtk_mmc_compatible mt8183_compat = {
 	.tune_resp_data_together = true,
 };
 
-/*
- * The log calls below print their line number (__LINE__). These lines keep
- * the numbers equal to the stock kernel.
- *
- *
- *
- *
- *
- *
- *
- *
- *
- *
- */
 static const struct of_device_id msdc_of_ids[] = {
 	{ .compatible = "mediatek,mt8135-mmc", .data = &mt8135_compat},
 	{ .compatible = "mediatek,mt8173-mmc", .data = &mt8173_compat},

@@ -313,7 +313,7 @@ TP_PROJECT_DATA S117N_project_data[] = {
 	},
 };
 
-ALL_TP_INFO gsl_tp_info[] = {
+static ALL_TP_INFO gsl_tp_info[] = {
 	{
 		.name = "C854",
 		.tp_gsl_modle = 0,
