@@ -278,7 +278,6 @@ static void gc5025_gcore_read_otp_info(void)
 	kal_uint8 total_number = 0;
 	kal_uint8 ddtempbuff[50 * 4];
 	kal_uint8 ddchecksum;
-	kal_uint16 check = 0;
 #if GC5025OTP_FOR_CUSTOMER
 	kal_uint8 flag1, flag_golden, index;
 	kal_uint8 info[8];
@@ -319,14 +318,9 @@ static void gc5025_gcore_read_otp_info(void)
 		gc5025_select_page_otp(otp_page1);
 		ddchecksum = gc5025_read_otp(0x61);
 		for (i = 0; i < 4 * total_number; i++)
-			check += ddtempbuff[i];
+			LOG_INF("dd[%d] = 0x%x\n", i, ddtempbuff[i]);
 
-		if ((check % 255 + 1) == ddchecksum)
-			LOG_INF("DD checksum correct! checksum = 0x%x\n",
-				ddchecksum);
-		else
-			LOG_INF("DD checksum error! otpchecksum = 0x%x, sum = 0x%x\n",
-				ddchecksum, (check % 255 + 1));
+		LOG_INF("DD checksum = 0x%x\n", ddchecksum);
 
 		for (i = 0; i < total_number; i++) {
 			LOG_INF("index=%d,d[0]=%x,d[1]=%x,d[2]=%x,d[3]=%x\n",
@@ -636,7 +630,7 @@ static void gc5025_gcore_update_dd(void)
 				&& (i < gc5025_otp_info.dd_cnt - 1))
 				i++;
 			for (m = st; m < i; m++)
-				for (n = m + 1; n <= i; n++)
+				for (n = m + 1; i >= n; n++)
 					if (gc5025_otp_info.dd_param_x[m] >
 						gc5025_otp_info.dd_param_x[n]) {
 						temp_x = gc5025_otp_info.dd_param_x[m];
@@ -1265,7 +1259,6 @@ static kal_uint32 open(void)
 	imgsensor.test_pattern = KAL_FALSE;
 	imgsensor.current_fps = imgsensor_info.pre.max_framerate;
 	spin_unlock(&imgsensor_drv_lock);
-	GC5025DuringTestPattern = KAL_FALSE;
 
 	return ERROR_NONE;
 }

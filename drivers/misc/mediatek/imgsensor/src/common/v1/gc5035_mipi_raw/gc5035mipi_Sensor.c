@@ -819,15 +819,7 @@ static void set_shutter(kal_uint16 shutter)
 	realtime_fps = imgsensor.pclk / imgsensor.line_length * 10 /
 		imgsensor.frame_length;
 
-	if (imgsensor.autoflicker_en) {
-		if (realtime_fps >= 297 && realtime_fps <= 305)
-			set_max_framerate(296, 0);
-		else if (realtime_fps >= 147 && realtime_fps <= 150)
-			set_max_framerate(146, 0);
-		else
-			set_max_framerate(realtime_fps, 0);
-	} else
-		set_max_framerate(realtime_fps, 0);
+	set_max_framerate(realtime_fps, 0);
 
 	cal_shutter = shutter >> 2;
 	cal_shutter = cal_shutter << 2;

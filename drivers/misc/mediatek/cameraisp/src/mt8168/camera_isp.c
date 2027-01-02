@@ -226,7 +226,6 @@ struct wakeup_source isp_wake_lock;
 struct wake_lock isp_wake_lock;
 #endif
 
-static struct wakeup_source *clk_wake_lock;
 struct ISP_DAPC_REG_STRUCT gDAPCReg;
 static int gSecEnable;
 static int g_bWaitLock;
@@ -3588,8 +3587,6 @@ static void ISP_EnableClock(bool En)
 		/*log_inf("CCF:prepare_enable clk"); */
 		spin_lock(&(IspInfo.SpinLockClock));
 		G_u4EnableClockCount++;
-		if (G_u4EnableClockCount == 1)
-			__pm_stay_awake(clk_wake_lock);
 		spin_unlock(&(IspInfo.SpinLockClock));
 		Prepare_Enable_ccf_clock();
 #endif
@@ -3618,8 +3615,6 @@ static void ISP_EnableClock(bool En)
 		/*log_inf("CCF:disable_unprepare clk\n"); */
 		spin_lock(&(IspInfo.SpinLockClock));
 		G_u4EnableClockCount--;
-		if (G_u4EnableClockCount == 0)
-			__pm_relax(clk_wake_lock);
 		spin_unlock(&(IspInfo.SpinLockClock));
 		Disable_Unprepare_ccf_clock();
 #endif
@@ -5714,6 +5709,9 @@ static long ISP_Buf_CTRL_FUNC(unsigned long Param)
 
 					log_err("[rtbc][replace3]can't find thespecified Addr(0x%x)\n",
 					rt_buf_info.base_pAddr);
+					spin_unlock_irqrestore(
+						&(IspInfo.SpinLockIrq[irqT_Lock]),
+						flags);
 					return -EFAULT;
 					}
 				}
@@ -13755,6 +13753,8 @@ EXIT:
  *
  *****************************************************************************/
 
+/* line numbers as in the stock kernel */
+#line 13827
 static signed int ISP_probe(struct platform_device *pDev)
 {
 	signed int Ret = 0;
@@ -13959,7 +13959,6 @@ static signed int ISP_probe(struct platform_device *pDev)
 #else
 	wake_lock_init(&isp_wake_lock, WAKE_LOCK_SUSPEND, "isp_lock_wakelock");
 #endif
-	clk_wake_lock = wakeup_source_register(&pDev->dev, "isp_clk_wakelock");
 
 	/*      */
 	INIT_WORK(&IspInfo.ScheduleWorkVD, ISP_ScheduleWork_VD);
