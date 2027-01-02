@@ -67,8 +67,6 @@ extern void mt_gpufreq_enable_MTCMOS(void);
 extern void mt_gpufreq_disable_MTCMOS(void);
 
 
-extern void (*mtk_devfreq_set_cur_freq_fp)(unsigned long cur_freq);
-extern void mt_gpufreq_devfreq_target(unsigned int limited_freq);
 
 
 #ifdef CONFIG_MTK_RAM_CONSOLE

@@ -123,9 +123,6 @@ static void __mt_gpufreq_vgpu_volt_switch(enum g_volt_switch_enum switch_way,
 					  unsigned int volt_old,
 					  unsigned int volt_new);
 
-void (*mtk_devfreq_set_cur_freq_fp)(unsigned long) = NULL;
-EXPORT_SYMBOL(mtk_devfreq_set_cur_freq_fp);
-
 /**
  * ===============================================
  * SECTION : Local variables definition
@@ -495,39 +492,6 @@ void mt_gpufreq_disable_MTCMOS(void)
 
 	mutex_unlock(&mt_gpufreq_lock);
 }
-
-/* API : get idx on opp table */
-int mt_gpufreq_get_opp_idx_by_freq(unsigned int freq)
-{
-	int i = g_max_opp_idx_num - 1;
-
-	if (!g_opp_table)
-		return 0;
-
-	while (i >= 0) {
-		if (g_opp_table[i--].gpufreq_khz >= freq)
-			goto EXIT;
-	}
-
-EXIT:
-	return (i+1);
-}
-
-/*
- * Thermal may limit OPP table index,
- * SVS/PTP may change the voltage for current OPP.
- */
-void mt_gpufreq_devfreq_target(unsigned int limited_freq)
-{
-	int limited_idx;
-
-	limited_idx = mt_gpufreq_get_opp_idx_by_freq(limited_freq);
-
-	gpufreq_pr_debug("%s, limited_idx = %d\n", __func__, limited_idx);
-
-	mt_gpufreq_target(limited_idx, true);
-}
-EXPORT_SYMBOL(mt_gpufreq_devfreq_target);
 
 /*
  * API : GPU voltage on/off setting
@@ -1766,8 +1730,6 @@ static void __mt_gpufreq_set(unsigned int idx_old, unsigned int idx_new,
 	g_cur_opp_freq = freq_new;
 	g_cur_opp_volt = volt_new;
 	g_cur_opp_vsram_volt = vsram_volt_new;
-	if (mtk_devfreq_set_cur_freq_fp)
-		mtk_devfreq_set_cur_freq_fp(freq_new);
 
 	gpufreq_pr_debug("@%s:donefreq: %d->%d, volt: %d->%d,ram_volt: %d->%d\n",
 	     __func__, freq_old, __mt_gpufreq_get_cur_freq(),
