@@ -35,11 +35,11 @@
 #define TPD_DEBUG_CODE
 /* #define TPD_DEBUG_TRACK */
 #define TPD_DMESG(a, arg...) \
-	printk(TPD_DEVICE ":[%s:%d] " a, __func__, __LINE__, ##arg)
+	printk(KERN_INFO TPD_DEVICE ":[%s:%d] " a, __func__, __LINE__, ##arg)
 #if defined(TPD_DEBUG)
 #undef TPD_DEBUG
 #define TPD_DEBUG(a, arg...) \
-	printk(TPD_DEVICE ":[%s:%d] " a, __func__, __LINE__, ##arg)
+	printk(KERN_INFO TPD_DEVICE ":[%s:%d] " a, __func__, __LINE__, ##arg)
 #else
 #define TPD_DEBUG(arg...)
 #endif

@@ -996,7 +996,7 @@ static int ion_debug_client_show(struct seq_file *s, void *unused)
 			names[id] = buffer->heap->name;
 		sizes[id] += buffer->size;
 
-		seq_printf(s, "%16.s %3d %8zu %3d %p %p.\n", buffer->heap->name,
+		seq_printf(s, "%16.s %3d %8zu %3d %pK %pK.\n", buffer->heap->name,
 			   client->pid, buffer->size,
 			   buffer->handle_count, handle, buffer);
 	}
@@ -2507,7 +2507,7 @@ struct ion_device *ion_device_create(long (*custom_ioctl)
 
 	ret = ion_init_sysfs();
 	if (ret) {
-		pr_info("ion: failed to add sysfs attributes.\n");
+		pr_err("ion: failed to add sysfs attributes.\n");
 		goto err_sysfs;
 	}
 

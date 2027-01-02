@@ -595,13 +595,13 @@ static void mmdvfs_single_hw_config_dump(struct mmdvfs_adaptor *self,
 
 	if (clk_hw_map == NULL) {
 		MMDVFSMSG(
-		"single_hw_config_dump: mmdvfs_clk_hw_maps can't	be NULL\n");
+		"single_hw_configuration_dump_func: mmdvfs_clk_hw_maps can't	be NULL\n");
 		return;
 	}
 
 	if (hw_configuration == NULL) {
 		MMDVFSMSG(
-		"single_hw_config_dump: hw_configuration can't be NULL\n");
+		"single_hw_configuration_dump_func: hw_configuration can't be NULL\n");
 		return;
 	}
 
