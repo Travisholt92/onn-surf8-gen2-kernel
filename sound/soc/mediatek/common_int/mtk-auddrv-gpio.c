@@ -96,6 +96,8 @@ enum audio_system_gpio_type {
 	GPIO_HPDEPOP_LOW,
 	GPIO_AUD_CLK_MOSI_HIGH,
 	GPIO_AUD_CLK_MOSI_LOW,
+	GPIO_EXTADC_ON,
+	GPIO_EXTADC_OFF,
 	GPIO_NUM
 };
 
@@ -149,6 +151,8 @@ static struct audio_gpio_attr aud_gpios[GPIO_NUM] = {
 	[GPIO_AUD_CLK_MOSI_LOW] = {"aud_clk_mosi_pull_low", false,
 		NULL
 	},
+	[GPIO_EXTADC_ON] = {"aud_extadc_on", false, NULL},
+	[GPIO_EXTADC_OFF] = {"aud_extadc_off", false, NULL},
 };
 #endif
 
@@ -487,6 +491,26 @@ int AudDrv_GPIO_I2S_Select(int bEnable)
 	}
 #endif
 	mutex_unlock(&gpio_request_mutex);
+	return retval;
+}
+
+int AudDrv_GPIO_EXTADC_Select(int mode)
+{
+	int retval = 0;
+
+	switch (mode) {
+	case 0:
+		if (AudDrv_GPIO_IsValid(GPIO_EXTADC_OFF))
+			retval = AudDrv_GPIO_Select(GPIO_EXTADC_OFF);
+		break;
+	case 1:
+		if (AudDrv_GPIO_IsValid(GPIO_EXTADC_ON))
+			retval = AudDrv_GPIO_Select(GPIO_EXTADC_ON);
+		break;
+	default:
+		retval = -1;
+		break;
+	}
 	return retval;
 }
 

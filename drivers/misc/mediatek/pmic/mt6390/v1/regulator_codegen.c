@@ -3342,6 +3342,9 @@ static int pmic_buck_set_mode(struct regulator_dev *rdev, unsigned int mode)
 	unsigned short val;
 	int ret = 0;
 
+	if (!mreg)
+		return -1;
+
 	switch (mode) {
 	case REGULATOR_MODE_FAST:
 		val = 1;
@@ -3368,6 +3371,9 @@ static unsigned int pmic_buck_get_mode(struct regulator_dev *rdev)
 {
 	struct mtk_regulator *mreg = rdev_get_drvdata(rdev);
 	unsigned int mode;
+
+	if (!mreg)
+		return REGULATOR_MODE_NORMAL;
 
 	if (pmic_get_register_value(mreg->modeset_reg) == 1)
 		mode = REGULATOR_MODE_FAST;

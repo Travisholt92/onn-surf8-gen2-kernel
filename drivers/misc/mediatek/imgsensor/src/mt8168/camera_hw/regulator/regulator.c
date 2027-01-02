@@ -225,12 +225,14 @@ static enum IMGSENSOR_RETURN regulator_init(void *pinstance)
 static enum IMGSENSOR_RETURN regulator_release(void *pinstance)
 {
 	struct REGULATOR *preg = (struct REGULATOR *)pinstance;
+	struct regulator *pregulator;
 	int i;
 
 	for (i = 0; i < REGULATOR_TYPE_MAX_NUM; i++) {
-		if (preg->pregulator[i] != NULL) {
+		pregulator = preg->pregulator[i];
+		if (pregulator != NULL) {
 			for (; atomic_read(&preg->enable_cnt[i]) > 0; ) {
-				regulator_disable(preg->pregulator[i]);
+				regulator_disable(pregulator);
 				atomic_dec(&preg->enable_cnt[i]);
 			}
 		}

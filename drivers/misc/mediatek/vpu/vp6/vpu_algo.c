@@ -93,8 +93,7 @@ int vpu_add_algo_to_user_pool(struct vpu_algo *algo, struct vpu_user *user)
 	return 0;
 }
 
-int vpu_free_algo_from_user_pool(unsigned int core, vpu_id_t id,
-				 struct vpu_user *user)
+int vpu_free_algo_from_user_pool(unsigned int core, vpu_id_t id, struct vpu_user *user)
 {
 	struct list_head *head, *temp;
 	struct vpu_algo *algo_tmp;

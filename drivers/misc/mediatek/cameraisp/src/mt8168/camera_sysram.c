@@ -375,6 +375,8 @@ SYSRAM_AllocUserPhy(enum SYSRAM_USER_ENUM const User, unsigned int const Size,
 				/* pSplitNode pointers to the next available*/
 				/* (free) node. */
 				pSplitNode = SYSRAM_AllocNode(pMemPoolInfo);
+				if (pSplitNode == NULL)
+					return 0;
 				pSplitNode->Offset =
 					pCurrNode->Offset + ActualSize;
 				pSplitNode->Length =
