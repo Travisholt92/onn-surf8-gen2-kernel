@@ -5479,9 +5479,9 @@ static long ISP_Buf_CTRL_FUNC(unsigned long Param)
 	/* replace the specific buffer with the same bufIdx*/
 	/* log_err("[rtbc][replace2]Search By Idx"); */
 				for (i = 0; i < ISP_RT_BUF_SIZE; i++) {
-					if (pstRTBuf->ring_buf[rt_dma].data[i]
+					if (unlikely(pstRTBuf->ring_buf[rt_dma].data[i]
 						.bufIdx == deque_buf.data[0]
-						.bufIdx) {
+						.bufIdx)) {
 						break;
 					}
 				}
