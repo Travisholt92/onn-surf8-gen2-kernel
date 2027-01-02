@@ -310,11 +310,11 @@ union GESTURE_POINT_TYPE {
 	} other;
 	unsigned int all;
 };
-struct GESTURE_MODEL_TYPE {
+typedef struct {
 	int coe;
 	int out;
 	unsigned int coor[GESTURE_SIZE_NUM/2];
-};
+} GESTURE_MODEL_TYPE;
 struct GESTURE_MULTI_TYPE {
 	int dis;
 	int count;
@@ -339,7 +339,7 @@ static struct GESTURE_MULTI_TYPE multi_o[5];
 static int gesture_multi;
 static unsigned int multi_set;
 static unsigned int gesture_flag;
-static const struct GESTURE_MODEL_TYPE *model_extern;
+static const GESTURE_MODEL_TYPE *model_extern;
 static int model_extern_len;
 static unsigned int (*ReadIICInt)(unsigned int *data, unsigned int addr,
 				  unsigned int len);
@@ -348,7 +348,7 @@ static void GestureInit(void);
 static void GestureSet(unsigned int conf[]);
 
 /* patterns as in the stock kernel: coe, out, 32 points (x and y 0..255) */
-static const struct GESTURE_MODEL_TYPE model_default[] = {
+static const GESTURE_MODEL_TYPE model_default[] = {
 	{0x10, '3', {
 		0x37170105, 0x78580000, 0xba990a03, 0xedd92e14,
 		0xb9d85347, 0x7798655b, 0x3657716b, 0x1f156d74,
@@ -3930,7 +3930,7 @@ static void GestureStandard(void)
 	}
 }
 
-static int GestureModel(const struct GESTURE_MODEL_TYPE *model, int len, int threshold, int *out)
+static int GestureModel(const GESTURE_MODEL_TYPE *model, int len, int threshold, int *out)
 {
 	int offset[] = {-2, -1, 0, 1, 2};
 	int ret_offset;
@@ -4126,7 +4126,7 @@ int gsl_obtain_gesture(void)
 }
 EXPORT_SYMBOL(gsl_obtain_gesture);
 
-void gsl_GestureExtern(const struct GESTURE_MODEL_TYPE *model, int len)
+void gsl_GestureExtern(const GESTURE_MODEL_TYPE *model, int len)
 {
 	model_extern = model;
 	model_extern_len = len;
@@ -4135,7 +4135,7 @@ EXPORT_SYMBOL(gsl_GestureExtern);
 
 void gsl_GestureExternInt(unsigned int *model, int len)
 {
-	model_extern = (const struct GESTURE_MODEL_TYPE *)model;
+	model_extern = (const GESTURE_MODEL_TYPE *)model;
 	model_extern_len = len;
 }
 EXPORT_SYMBOL(gsl_GestureExternInt);
