@@ -2617,7 +2617,7 @@ CAMERA_HW_Ioctl_EXIT:
 	return i4RetValue;
 }
 
-extern int otg_first_flag;	/* USB driver, mtu3_dr.c */
+extern unsigned int otg_first_flag;	/* USB driver, mtu3_dr.c */
 
 static int imgsensor_open(struct inode *a_pstInode, struct file *a_pstFile)
 {

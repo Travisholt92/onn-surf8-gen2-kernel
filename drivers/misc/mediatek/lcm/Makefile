@@ -16,6 +16,7 @@
 #
 
 obj-$(CONFIG_MTK_LCM) += mt65xx_lcm_list.o        \
+                         lcm_power.o              \
                          lcm_common.o             \
                          lcm_gpio.o               \
                          lcm_i2c.o                \
