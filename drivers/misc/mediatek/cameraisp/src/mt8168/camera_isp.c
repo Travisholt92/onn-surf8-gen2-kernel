@@ -5479,9 +5479,9 @@ static long ISP_Buf_CTRL_FUNC(unsigned long Param)
 	/* replace the specific buffer with the same bufIdx*/
 	/* log_err("[rtbc][replace2]Search By Idx"); */
 				for (i = 0; i < ISP_RT_BUF_SIZE; i++) {
-					if (unlikely(pstRTBuf->ring_buf[rt_dma].data[i]
+					if (pstRTBuf->ring_buf[rt_dma].data[i]
 						.bufIdx == deque_buf.data[0]
-						.bufIdx)) {
+						.bufIdx) {
 						break;
 					}
 				}
@@ -5504,8 +5504,7 @@ static long ISP_Buf_CTRL_FUNC(unsigned long Param)
 						log_err("[rtbc][replace2]error Can't get the idx-(0x%x)/Addr(0x%x) buf\n",
 							deque_buf.data[0]
 							 .bufIdx,
-							 rt_buf_info
-							 .base_pAddr);
+							 READ_ONCE(rt_buf_info.base_pAddr)); /* stock reads it again here */
 						spin_unlock_irqrestore(&
 							(IspInfo
 							.SpinLockIrq
