@@ -13,12 +13,6 @@ config MTK_FINGERPRINT_SUPPORT
 	  use mediatek fingerprint driver,fingerprint
 	  driver will support fingerprint function
 
-config CDFINGERPRINT_FP
-    bool "cd Fingerprint fp"
-    default n
-    ---help---
-    cd fingerprint chip.	  
-	  
 config MTK_FINGERPRINT_SELECT
 	string "sensor type"
 	default "NA"

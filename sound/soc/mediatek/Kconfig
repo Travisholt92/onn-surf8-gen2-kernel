@@ -1,6 +1,10 @@
 config SND_SOC_MEDIATEK
 	tristate
 
+config SND_SOC_MTK_SRAM
+	tristate
+config SND_SOC_MTK_SMART_PHONE
+	tristate
 config SND_SOC_MT2701
 	tristate "ASoC support for Mediatek MT2701 chip"
 	depends on ARCH_MEDIATEK
@@ -32,6 +36,126 @@ config SND_SOC_MT2701_WM8960
 	  Select Y if you have such device.
 	  If unsure select "N".
 
+config SND_SOC_MT6768
+	tristate "ASoC support for Mediatek MT6768 chip"
+	select REGMAP_MMIO
+	select SND_SOC_MEDIATEK
+	select SND_SOC_MTK_SRAM
+	select SND_SOC_MTK_SMART_PHONE
+	help
+	  This adds ASoC driver for Mediatek MT6768 boards
+	  that can be used with other codecs.
+	  Select Y if you have such device.
+	  If unsure select "N".
+config SND_SOC_MT6768_MT6358
+	tristate "ASoc Audio driver for MT6768 with MT6358 codec"
+	select SND_SOC_MT6768
+	select SND_SOC_MT6358
+	help
+	  This adds ASoC driver for Mediatek MT6768 boards
+	  with the MT6358 codecs.
+	  Select Y if you have such device.
+	  If unsure select "N".
+config SND_SOC_MT6785
+	tristate "ASoC support for Mediatek MT6785 chip"
+	select REGMAP_MMIO
+	select SND_SOC_MEDIATEK
+	select SND_SOC_MTK_SRAM
+	select SND_SOC_MTK_SMART_PHONE
+	help
+	  This adds ASoC driver for Mediatek MT6785 boards
+	  that can be used with other codecs.
+	  Select Y if you have such device.
+	  If unsure select "N".
+config SND_SOC_MT6785_MT6359
+	tristate "ASoc Audio driver for MT6785 with MT6359 codec"
+	select SND_SOC_MT6785
+	select SND_SOC_MT6359
+	help
+	  This adds ASoC driver for Mediatek MT6785 boards
+	  with the MT6359 codecs.
+	  Select Y if you have such device.
+	  If unsure select "N".
+config SND_SOC_MT6833
+	tristate "ASoC support for Mediatek MT6833 chip"
+	select REGMAP_MMIO
+	select SND_SOC_MEDIATEK
+	select SND_SOC_MTK_SRAM
+	select SND_SOC_MTK_SMART_PHONE
+	help
+	  This adds ASoC driver for Mediatek MT6833 boards
+	  that can be used with other codecs.
+	  Select Y if you have such device.
+	  If unsure select "N".
+config SND_SOC_MT6833_MT6359
+	tristate "ASoc Audio driver for MT6833 with MT6359 codec"
+	select SND_SOC_MT6833
+	select SND_SOC_MT6359
+	help
+	  This adds ASoC driver for Mediatek MT6833 boards
+	  with the MT6359 codecs.
+	  Select Y if you have such device.
+	  If unsure select "N".
+config SND_SOC_MT6853
+	tristate "ASoC support for Mediatek MT6853 chip"
+	select REGMAP_MMIO
+	select SND_SOC_MEDIATEK
+	select SND_SOC_MTK_SRAM
+	select SND_SOC_MTK_SMART_PHONE
+	help
+	  This adds ASoC driver for Mediatek MT6853 boards
+	  that can be used with other codecs.
+	  Select Y if you have such device.
+	  If unsure select "N".
+config SND_SOC_MT6853_MT6359
+	tristate "ASoc Audio driver for MT6853 with MT6359 codec"
+	select SND_SOC_MT6853
+	select SND_SOC_MT6359
+	help
+	  This adds ASoC driver for Mediatek MT6853 boards
+	  with the MT6359 codecs.
+	  Select Y if you have such device.
+	  If unsure select "N".
+config SND_SOC_MT6873
+	tristate "ASoC support for Mediatek MT6873 chip"
+	select REGMAP_MMIO
+	select SND_SOC_MEDIATEK
+	select SND_SOC_MTK_SRAM
+	select SND_SOC_MTK_SMART_PHONE
+	help
+	  This adds ASoC driver for Mediatek MT6873 boards
+	  that can be used with other codecs.
+	  Select Y if you have such device.
+	  If unsure select "N".
+config SND_SOC_MT6873_MT6359
+	tristate "ASoc Audio driver for MT6873 with MT6359 codec"
+	select SND_SOC_MT6873
+	select SND_SOC_MT6359
+	help
+	  This adds ASoC driver for Mediatek MT6873 boards
+	  with the MT6359 codecs.
+	  Select Y if you have such device.
+	  If unsure select "N".
+config SND_SOC_MT6885
+	tristate "ASoC support for Mediatek MT6885 chip"
+	select REGMAP_MMIO
+	select SND_SOC_MEDIATEK
+	select SND_SOC_MTK_SRAM
+	select SND_SOC_MTK_SMART_PHONE
+	help
+	  This adds ASoC driver for Mediatek MT6885 boards
+	  that can be used with other codecs.
+	  Select Y if you have such device.
+	  If unsure select "N".
+config SND_SOC_MT6885_MT6359
+	tristate "ASoc Audio driver for MT6885 with MT6359 codec"
+	select SND_SOC_MT6885
+	select SND_SOC_MT6359
+	help
+	  This adds ASoC driver for Mediatek MT6885 boards
+	  with the MT6359 codecs.
+	  Select Y if you have such device.
+	  If unsure select "N".
 config SND_SOC_MT8168
 	tristate "ASoC support for Mediatek MT8168 chip"
 	depends on ARCH_MEDIATEK
@@ -60,26 +184,6 @@ config SND_SOC_MT8168_FPGA
 	  If unsure select "N".
 	  Ex: MT8168
 
-config SND_SOC_MT8168_ABC
-	tristate "ASoC Audio driver for ABC Board"
-	depends on SND_SOC_MT8168
-	help
-	  This adds support for ASoC machine driver for Mediatek MT8168
-	  that used MT6357 codec.
-	  Select Y if you have such device.
-	  If unsure select "N".
-	  Ex: MT8168
-
-config SND_SOC_MT8168_QUARTZ
-	tristate "ASoC Audio driver for Quartz Board"
-	depends on SND_SOC_MT8168
-	help
-	  This adds support for ASoC machine driver for Mediatek MT8168
-	  that used MT6357 codec.
-	  Select Y if you have such device.
-	  If unsure select "N".
-	  Ex: MT8168
-
 config SND_SOC_MT8168_P1
 	tristate "ASoC Audio driver for MT8168 P1 Board"
 	depends on SND_SOC_MT8168
@@ -90,15 +194,13 @@ config SND_SOC_MT8168_P1
 	  If unsure select "N".
 	  Ex: MT8168
 
-config SND_SOC_MT8168_PEREGRINE
-	tristate "ASoC Audio driver for Peregrine Board"
+config SND_SOC_MT8365_RT5509
+	tristate "ASoC Audio driver for MT8365 with RT5509"
 	depends on SND_SOC_MT8168
 	help
-	  This adds support for ASoC machine driver for Mediatek MT8168
-	  that used MT6357 codec.
-	  Select Y if you have such device.
-	  If unsure select "N".
-	  Ex: MT8168
+	  Entry of the stock configuration. The stock kernel does not
+	  enable it, and there is no public source of the driver.
+	  Select "N".
 
 config SND_SOC_MT8173
 	tristate "ASoC support for Mediatek MT8173 chip"
@@ -163,6 +265,13 @@ config MTK_SND_SOC_CODEC
 	  Say "mt6337" if you have mt6337 audio codec.
 	  Say "mt6355" if you have mt6355 audio codec.
 
+config MTK_SPEAKER
+	bool "MTK SPEAKER AMP"
+	help
+	  If you say Y, enable MTK_SPEAKER_AMP
+	  If the codec has internal speaker, enable this.
+	  This is a config for mediatek internal speaker amp.
+	  Generally you select "N", if unsupport it.
 config SND_SOC_MTK_BTCVSD
 	bool "MTK BT CVSD ALSA ARICHITECTURE"
 	default n
@@ -172,6 +281,14 @@ config SND_SOC_MTK_BTCVSD
 	  the function for transferring/receiving
 	  BT encoded data to/from BT firmware.
 
+config SND_SOC_MTK_SCP_SMARTPA
+	bool "Smart Power Amplifier in Sensor Hub Processor"
+	help
+	  SmartPA(Smart Power Amplifie) provides speaker thermal
+	  and excursion protection. This configuration makes
+	  speaker protection processing in SCP(Sensor Hub Processor).
+	  Select Y to enable CONFIG_SND_SOC_MTK_SCP_SMARTPA for
+	  speaker protection in SCP.
 config MTK_SND_SOC_NEW_ARCH
 	bool "Support new audio architecture"
 	select REGMAP_MMIO
@@ -181,3 +298,11 @@ config MTK_SND_SOC_NEW_ARCH
 	  If new chip after mt6757, we will enable this config.
 	  Audio driver refactor to common folder and platform folder.
 
+config MTK_VOW_BARGE_IN_SUPPORT
+	bool "Support VOW barge-in"
+	help
+	  Only enable this when we support VOW and barge-in.
+	  This improves the hot word recognition accuracy by
+	  applying echo cancellation to remove speaker output signal.
+	  Select Y to enable CONFIG_MTK_VOW_BARGE_IN_SUPPORT for
+	  barge-in feature.

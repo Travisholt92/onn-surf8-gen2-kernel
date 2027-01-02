@@ -67,8 +67,6 @@ config MTK_EMMC_CQ_SUPPORT
 
 config MTK_EMMC_HW_CQ
 	tristate "MediaTek eMMC hardware Command Queuing support"
-	depends on MTK_EMMC_SUPPORT
-	depends on !MTK_EMMC_CQ_SUPPORT
 	default n
 	help
 	  This enables eMMC hardware Command Queuing support by MTK.

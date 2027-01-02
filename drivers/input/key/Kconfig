@@ -1,6 +1,0 @@
-config MTK_KEY
-	tristate "MTK KEY Support"
-	default n
-	help
-	  Say Y here if you have Eastaeon key device.
-	  If unsure, say Y.

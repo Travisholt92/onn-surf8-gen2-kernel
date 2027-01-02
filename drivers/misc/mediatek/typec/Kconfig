@@ -11,17 +11,6 @@ config MTK_USB_TYPEC
 	  by callback func.
 	  If unsure, say N.
 	  
-config USB_C_SWITCH_FUSB302
-    bool "MediaTek USB TYPE-C Driver with external solution (FUSB302)"
-    default n
-    select USB_C_SWITCH
-    ---help---
-      Enable to support usb-c.
-      usb-c is supported by fusb302 and fusb340 and redriver.
-      Only supports CC detect, without PD.
-      And support DRP, aka UFP and DFP mode.
-      If unsure, say N.	  
-
 config MTK_USB_TYPEC_DP_MUX
 	bool "Mediatek USB TYPE-C USB DP Mux"
 	---help---
