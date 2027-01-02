@@ -3341,8 +3341,8 @@ static void cmdq_core_group_clk_cb(bool enable,
 	}
 
 #if defined(CONFIG_MACH_MT6853)
-	if ((engine_flag & CMDQ_ENG_MDP_GROUP_BITS) && enable)
-		smi_larb_port_check();
+	if ((engine_flag & CMDQ_ENG_MDP_GROUP_BITS) && enable) {
+		extern s32 smi_larb_port_check(void); smi_larb_port_check(); }
 #endif
 
 }

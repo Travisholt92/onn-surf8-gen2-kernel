@@ -46,6 +46,7 @@
 #include <linux/irqchip/mtk-eic.h>
 #include <linux/sched/clock.h>
 #include <linux/soc/mediatek/pmic_wrap.h>
+extern void pwrap_disable(void);
 #ifndef __USING_DUMMY_WDT_DRV__
 #include <mt-plat/upmu_common.h>
 #endif

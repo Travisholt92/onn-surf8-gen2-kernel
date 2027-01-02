@@ -71,7 +71,28 @@ done | $cpio --quiet -pd $cpio_dir >/dev/null 2>&1
 find $cpio_dir -type f -print0 |
 	xargs -0 -P8 -n1 perl -pi -e 'BEGIN {undef $/;}; s/\/\*((?!SPDX).)*?\*\///smg;'
 
-tar -Jcf $tarfile -C $cpio_dir/ . > /dev/null
+if [ -n "$KHEADERS_MANIFEST" ]; then
+	# Rebuild the archive of the stock kernel: same file order, modes,
+	# times and owner. Lines: time, mode, name (directories end in /).
+	cut -d' ' -f3- "$KHEADERS_MANIFEST" > $cpio_dir.names
+	diff <(sed 's#/$##' $cpio_dir.names | sort) <(cd $cpio_dir; find . | sort) >&2
+	perl -ne 'chomp; my ($t, $m, $n) = split / /, $_, 3;
+		next if -l $n;
+		chmod(oct($m), $n) or die "$n: $!";
+		push @l, [$t, $n];
+		END { utime($$_[0], $$_[0], $$_[1]) for reverse @l }' \
+		< <(cd $cpio_dir; sed "s# \./# $cpio_dir/#" "$KHEADERS_MANIFEST")
+	while read -r t m n; do
+		[ ! -L "$cpio_dir/$n" ] || touch -h -d "@$t" "$cpio_dir/$n"
+	done < "$KHEADERS_MANIFEST"
+	tar --format=gnu --no-recursion --owner=nobody:65534 \
+		--group=nogroup:65534 -cf - -C $cpio_dir \
+		-T $cpio_dir.names | xz -6 -T1 -c > $tarfile
+	rm -f $cpio_dir.names
+	echo "  SHA256  $(sha256sum $tarfile)"
+else
+	tar -Jcf $tarfile -C $cpio_dir/ . > /dev/null
+fi
 
 echo "$src_files_md5" >  kernel/kheaders.md5
 echo "$obj_files_md5" >> kernel/kheaders.md5

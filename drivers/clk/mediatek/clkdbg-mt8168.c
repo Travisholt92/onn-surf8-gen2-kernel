@@ -745,7 +745,7 @@ static void setup_provider_clk(struct provider_clk *pvdck)
 	}
 }
 
-u32 get_spm_pwr_status(void)
+static u32 get_spm_pwr_status(void)
 {
 	static void __iomem *scpsys_base, *pwr_sta, *pwr_sta_2nd;
 

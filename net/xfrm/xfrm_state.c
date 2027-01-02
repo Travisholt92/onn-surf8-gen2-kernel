@@ -624,11 +624,11 @@ struct xfrm_state *xfrm_state_alloc(struct net *net)
 		x->inner_mode = NULL;
 		x->inner_mode_iaf = NULL;
 		spin_lock_init(&x->lock);
-		x->xfrm_trace[0].count = 0;
-		x->xfrm_trace[1].count = 0;
-		x->xfrm_trace[2].count = 0;
-		x->xfrm_trace[3].count = 0;
-		x->xfrm_trace[4].count = 0;
+		x->xfrm_alloc_trace.count = 0;
+		x->xfrm_free_trace.count = 0;
+		x->xfrm_transfer_trace.count = 0;
+		x->xfrm_find_trace.count = 0;
+		x->xfrm_insert_trace.count = 0;
 	}
 	return x;
 }
@@ -935,7 +935,7 @@ xfrm_state_check_add_byspi_hlish(struct hlist_head *head, struct xfrm_state *new
 			func_name, i, x, x->byspi.pprev, x->byspi.next, next ? next->next : NULL);
 		if (x == new) { //add 2 times in the same list ;
 			pr_info("[mtk_net][xfrm_state] [%d]check_add %s WARNING2", i, func_name);
-			xfrm_state_print_back_trace(&x->xfrm_trace[0]);
+			xfrm_state_print_back_trace(&x->xfrm_alloc_trace);
 			BUG_ON(1);
 		}
 		//check HWT
@@ -943,7 +943,7 @@ xfrm_state_check_add_byspi_hlish(struct hlist_head *head, struct xfrm_state *new
 		   (next && (next->next == next)) ||
 		   (next && (next->next == &x->byspi) && (x->byspi.next == next))) { //case2
 			pr_info("[mtk_net][xfrm_state] [%d]check_add %s WARNING", i, func_name);
-			xfrm_state_print_back_trace(&x->xfrm_trace[0]);
+			xfrm_state_print_back_trace(&x->xfrm_alloc_trace);
 			BUG_ON(1);
 		} //case2
 		if (i > 10)
@@ -1287,7 +1287,7 @@ found:
 			hlist_add_head_rcu(&x->bysrc, net->xfrm.state_bysrc + h);
 			if (x->id.spi) {
 				h = xfrm_spi_hash(net, &x->id.daddr, x->id.spi, x->id.proto, encap_family);
-				xfrm_state_get_back_trace(&x->xfrm_trace[0]);
+				xfrm_state_get_back_trace(&x->xfrm_alloc_trace);
 				format_trace_info();
 				xfrm_state_check_add_byspi_hlish(net->xfrm.state_byspi + h, x, dmsg);
 				hlist_add_head_rcu(&x->byspi, net->xfrm.state_byspi + h);
@@ -1407,7 +1407,7 @@ static void __xfrm_state_insert(struct xfrm_state *x)
 	if (x->id.spi) {
 		h = xfrm_spi_hash(net, &x->id.daddr, x->id.spi, x->id.proto,
 				  x->props.family);
-		xfrm_state_get_back_trace(&x->xfrm_trace[0]);
+		xfrm_state_get_back_trace(&x->xfrm_alloc_trace);
 		format_trace_info();
 		xfrm_state_check_add_byspi_hlish(net->xfrm.state_byspi + h, x, dmsg);
 		hlist_add_head_rcu(&x->byspi, net->xfrm.state_byspi + h);

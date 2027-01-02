@@ -1843,17 +1843,17 @@ int mir3da_temp_calibrate(int *x,int *y, int *z)
 		}
 		else
 		{
-			if(is_static)
+			if(is_static == 1)
 			{
-				if(mir3da_z_layout == -1)
+				if(mir3da_z_layout != -1)
 				{
-					z_offset = -tem_z-*z;
-					z_offset_b = tem_z-*z;
+z_offset_b = -tem_z-*z;
+z_offset = tem_z-*z;
 				}
 				else
 				{
-					z_offset = tem_z-*z;
-					z_offset_b = -tem_z-*z;
+z_offset_b = tem_z-*z;
+z_offset = -tem_z-*z;
 				}
 			}
 			*z = ((*z>=0)?(1):(-1))*tem_z;
