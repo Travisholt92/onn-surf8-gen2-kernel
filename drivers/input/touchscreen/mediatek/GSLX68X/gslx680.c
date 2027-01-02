@@ -870,6 +870,8 @@ static int tpd_i2c_probe(struct i2c_client *client, const struct i2c_device_id *
 
 	tpd_load_status = 1; // load flag bit
 
+/* line number of the stock file, it is part of the message below */
+#line 1581
 	thread = kthread_run(touch_event_handler, 0, TPD_DEVICE);
 	if (IS_ERR(thread)) {
 		err = PTR_ERR(thread);

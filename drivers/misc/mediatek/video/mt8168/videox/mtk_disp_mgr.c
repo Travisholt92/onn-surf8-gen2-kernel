@@ -324,13 +324,13 @@ char *disp_session_mode_spy(unsigned int session_id)
 
 int _ioctl_prepare_present_fence(unsigned long arg)
 {
+	int timeline_id = 0;
 	int ret = 0;
 	void __user *argp = (void __user *)arg;
 	struct fence_data data;
 	struct disp_present_fence pnt_fence;
 	unsigned int tmp;
 	struct disp_sync_info *layer_info = NULL;
-	int timeline_id = 0;
 
 	if (copy_from_user(&pnt_fence, (void __user *)arg,
 			sizeof(struct disp_present_fence))) {
