@@ -979,6 +979,13 @@ static int ion_drv_probe(struct platform_device *pdev)
 	return 0;
 }
 
+/* Rebuilt: the stock kernel has no FB heap, only this function. */
+int ion_drv_create_FB_heap(ion_phys_addr_t fb_base, size_t fb_size)
+{
+	IONMSG("Not support ion fb heap!\n");
+	return 0;
+}
+
 int ion_drv_remove(struct platform_device *pdev)
 {
 	struct ion_device *idev = platform_get_drvdata(pdev);

@@ -57,8 +57,6 @@ ccflags-y += -DMMDVFS_SKIP_SMI_CONFIG
 endif
 ifneq ($(wildcard $(MMDVFS_PLATFORM_DIR)),)
 obj-y += $(subst ",,$(MTK_PLATFORM))/
-else
-obj-y += mmdvfs_plat_default.o
 endif
 ifeq (true, $(APPLY_CLK_LOG))
 ccflags-y += -DAPPLY_CLK_LOG
@@ -70,6 +68,9 @@ obj-y += mmdvfs_scenario.o
 obj-y += mmdvfs_mgr_v3.o
 obj-y += mmdvfs_mgr_util.o
 obj-y += mmdvfs_profile_adaptor.o
+endif
+ifeq ($(wildcard $(MMDVFS_PLATFORM_DIR)),)
+obj-y += mmdvfs_plat_default.o
 endif
 
 ifeq (true, $(QOS_BOUND_DETECT))

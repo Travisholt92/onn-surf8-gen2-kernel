@@ -16,8 +16,4 @@
 
 #include "rs_pfm.h"
 
-int rs_cpumips_isdiff(void)
-{
-	return 1;
-}
 

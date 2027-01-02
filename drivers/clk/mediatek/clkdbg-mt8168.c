@@ -719,19 +719,6 @@ static const char * const *get_pwr_names(void)
 	return pwr_names;
 }
 
-u32 get_spm_pwr_status(void)
-{
-	static void __iomem *scpsys_base, *pwr_sta, *pwr_sta_2nd;
-
-	if (scpsys_base == NULL || pwr_sta == NULL || pwr_sta_2nd == NULL) {
-		scpsys_base = ioremap(0x10006000, PAGE_SIZE);
-		pwr_sta = scpsys_base + 0x180;
-		pwr_sta_2nd = scpsys_base + 0x184;
-	}
-
-	return clk_readl(pwr_sta) & clk_readl(pwr_sta_2nd);
-}
-
 /*
  * clkdbg dump_clks
  */
@@ -756,6 +743,19 @@ static void setup_provider_clk(struct provider_clk *pvdck)
 			return;
 		}
 	}
+}
+
+u32 get_spm_pwr_status(void)
+{
+	static void __iomem *scpsys_base, *pwr_sta, *pwr_sta_2nd;
+
+	if (scpsys_base == NULL || pwr_sta == NULL || pwr_sta_2nd == NULL) {
+		scpsys_base = ioremap(0x10006000, PAGE_SIZE);
+		pwr_sta = scpsys_base + 0x180;
+		pwr_sta_2nd = scpsys_base + 0x184;
+	}
+
+	return clk_readl(pwr_sta) & clk_readl(pwr_sta_2nd);
 }
 
 /*
