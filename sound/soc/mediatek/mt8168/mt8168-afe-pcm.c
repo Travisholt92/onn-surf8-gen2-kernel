@@ -3998,38 +3998,39 @@ static bool mt8168_afe_load_gasrc_iir_coeff_table(struct mtk_base_afe *afe,
 	return false;
 }
 
-/* rebuilt from the stock code: a back end with this name on the same front end */
-static struct snd_soc_dai *mt8168_afe_gasrc_find_be_dai(
-	struct snd_soc_pcm_runtime *be, const char *name)
+/*
+ * Rebuilt from the stock code: the source of a recording runs at the rate of
+ * the input back end that is connected to the same front end.
+ */
+static unsigned int mt8168_afe_gasrc_get_capture_rate(
+	struct snd_soc_pcm_runtime *be, unsigned int rate)
 {
+	struct list_head *fe_list =
+		&be->dpcm[SNDRV_PCM_STREAM_CAPTURE].fe_clients;
 	struct snd_soc_dpcm *fe_dpcm, *be_dpcm;
 	struct snd_soc_dai *cpu_dai;
 
-	list_for_each_entry(fe_dpcm,
-		&be->dpcm[SNDRV_PCM_STREAM_CAPTURE].fe_clients, list_fe) {
+	list_for_each_entry(fe_dpcm, fe_list, list_fe) {
 		list_for_each_entry(be_dpcm,
 			&fe_dpcm->fe->dpcm[SNDRV_PCM_STREAM_CAPTURE].be_clients,
 			list_be) {
 			cpu_dai = be_dpcm->be->cpu_dai;
-			if (!strcmp(cpu_dai->name, name))
-				return cpu_dai;
+			if (!strcmp(cpu_dai->name, "2ND I2S"))
+				return cpu_dai->rate;
 		}
 	}
 
-	return NULL;
-}
+	list_for_each_entry(fe_dpcm, fe_list, list_fe) {
+		list_for_each_entry(be_dpcm,
+			&fe_dpcm->fe->dpcm[SNDRV_PCM_STREAM_CAPTURE].be_clients,
+			list_be) {
+			cpu_dai = be_dpcm->be->cpu_dai;
+			if (!strcmp(cpu_dai->name, "INT ADDA"))
+				return cpu_dai->rate;
+		}
+	}
 
-/* the source of a recording runs at the rate of its input back end */
-static unsigned int mt8168_afe_gasrc_get_capture_rate(
-	struct snd_soc_pcm_runtime *be, unsigned int rate)
-{
-	struct snd_soc_dai *cpu_dai;
-
-	cpu_dai = mt8168_afe_gasrc_find_be_dai(be, "2ND I2S");
-	if (!cpu_dai)
-		cpu_dai = mt8168_afe_gasrc_find_be_dai(be, "INT ADDA");
-
-	return cpu_dai ? cpu_dai->rate : rate;
+	return rate;
 }
 
 static int mt8168_afe_configure_gasrc(struct mtk_base_afe *afe,

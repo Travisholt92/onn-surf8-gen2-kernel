@@ -831,7 +831,7 @@ long compat_ion_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			return -EFAULT;
 		}
 
-		err |= compat_get_ion_allocation_data(data32, data);
+		err = compat_get_ion_allocation_data(data32, data);
 		if (err) {
 			IONMSG("COMPAT_ION_IOC_ALLOC get data fail!\n");
 			return err;
@@ -841,7 +841,7 @@ long compat_ion_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		if (ret)
 			IONMSG("COMPAT_ION_IOC_ALLOC unlocked_ioctl fail\n");
 
-		err |= compat_put_ion_allocation_data(data32, data);
+		err = compat_put_ion_allocation_data(data32, data);
 		if (err)
 			IONMSG("COMPAT_ION_IOC_ALLOC put fail! err=%d\n", err);
 
@@ -860,7 +860,7 @@ long compat_ion_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			return -EFAULT;
 		}
 
-		err |= compat_get_ion_handle_data(data32, data);
+		err = compat_get_ion_handle_data(data32, data);
 		if (err) {
 			IONMSG("COMPAT_ION_IOC_FREE get data fail!\n");
 			return err;
@@ -885,7 +885,7 @@ long compat_ion_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			return -EFAULT;
 		}
 
-		err |= compat_get_ion_custom_data(data32, data);
+		err = compat_get_ion_custom_data(data32, data);
 		if (err) {
 			IONMSG("COMPAT_ION_IOC_CUSTOM get data fail\n");
 			return err;
@@ -896,7 +896,7 @@ long compat_ion_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		if (ret)
 			IONMSG("COMPAT_ION_IOC_CUSTOM unlocked_ioctl fail\n");
 
-		err |= compat_put_ion_custom_data(data32, data);
+		err = compat_put_ion_custom_data(data32, data);
 		if (err)
 			IONMSG("COMPAT_ION_IOC_CUSTOM put data fail\n");
 		return ret ? ret : err;
