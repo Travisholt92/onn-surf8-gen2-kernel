@@ -16,7 +16,7 @@
  */
 #include "linux/module.h"
 
-#define GSL_VERSION		0x20160901/* NO GESTURE VERSION COME FROM VERSION 20150706 */
+#define GSL_VERSION		0x20150706
 
 
 
@@ -287,6 +287,542 @@ static	unsigned int point_corner;
 static	unsigned int stretch_mult;
 /* ------------------------------------------------- */
 static	unsigned int config_static[CONFIG_LENGTH];
+
+static int double_click;
+static unsigned int click_count[4];
+static union gsl_POINT_TYPE point_click[4];
+
+#define	GESTURE_BUF_SIZE		256
+#define	GESTURE_SIZE_REFE		255
+#define	GESTURE_SIZE_NUM		32
+#define	GESTURE_XY			0x1
+#define	GESTURE_DEAL			0x2
+#define	GESTURE_LRUD			0x4
+#define	GESTURE_ALL			0x7fffffff
+/* point that was seen with the other flag set, it stays with the point */
+#define	GESTURE_MARK			0x2000
+union GESTURE_POINT_TYPE {
+	struct {
+		unsigned y:12;
+		unsigned rev:4;
+		unsigned x:16;
+	} other;
+	unsigned int all;
+};
+struct GESTURE_MODEL_TYPE {
+	int coe;
+	int out;
+	unsigned int coor[GESTURE_SIZE_NUM/2];
+};
+struct GESTURE_MULTI_TYPE {
+	int dis;
+	int count;
+};
+
+#define	gesture_buf		((union GESTURE_POINT_TYPE *)config_static)
+#define	gesture_standard	\
+	((union GESTURE_POINT_TYPE *)(&config_static[GESTURE_BUF_SIZE]))
+static int gesture_num, gesture_num_last;
+static int gesture_dis_min;
+static int gesture_deal;
+static int gesture_last;
+static int gesture_threshold[2];
+static int x_scale;
+static int y_scale;
+static unsigned int gesture_min_x;
+static unsigned int gesture_min_y;
+static unsigned int gesture_rate;
+static int double_down, double_up;
+static struct GESTURE_MULTI_TYPE multi_x[5];
+static struct GESTURE_MULTI_TYPE multi_o[5];
+static int gesture_multi;
+static unsigned int multi_set;
+static unsigned int gesture_flag;
+static const struct GESTURE_MODEL_TYPE *model_extern;
+static int model_extern_len;
+static unsigned int (*ReadIICInt)(unsigned int *data, unsigned int addr,
+				  unsigned int len);
+static int GestureMain(unsigned int data_coor[], unsigned int num);
+static void GestureInit(void);
+static void GestureSet(unsigned int conf[]);
+
+/* patterns as in the stock kernel: coe, out, 32 points (x and y 0..255) */
+static const struct GESTURE_MODEL_TYPE model_default[] = {
+	{0x10, '3', {
+		0x37170105, 0x78580000, 0xba990a03, 0xedd92e14,
+		0xb9d85347, 0x7798655b, 0x3657716b, 0x1f156d74,
+		0x60406969, 0xa2816f69, 0xe3c28075, 0xf9fbb899,
+		0xc3e3e0d2, 0x83a4f6ee, 0x4262fffc, 0x0021f7fd,
+	} },
+	{0x10, '6', {
+		0xa2be0400, 0x70881f10, 0x4258402e, 0x1d2e6c54,
+		0x040ea084, 0x0a01d6bc, 0x381df9ec, 0x7054fffd,
+		0xa88cfafe, 0xdac2ddef, 0xfff0b2cb, 0xe2f78497,
+		0xaac7747a, 0x728e7472, 0x3b56817b, 0x0420968b,
+	} },
+	{0x10, '6', {
+		0xebff0002, 0xc1d60100, 0x98ac0c06, 0x75862116,
+		0x53633b2e, 0x35435949, 0x1f297c6a, 0x0c15a38f,
+		0x0004ccb7, 0x0e03f2e0, 0x3621fffd, 0x5b4aecf9,
+		0x776acbdc, 0x797ba1b6, 0x566b8a90, 0x2c41928b,
+	} },
+	{0x10, '6', {
+		0x18009fa5, 0x4930969a, 0x79619193, 0xaa929190,
+		0xdbc39893, 0xfdf0baa3, 0xeafae5d1, 0xbfd6fbf4,
+		0x8ea6ffff, 0x6477eaf9, 0x5356bcd5, 0x5f588ea5,
+		0x756a6176, 0x94843a4c, 0xb9a61829, 0xe5cd000a,
+	} },
+	{0x10, '7', {
+		0x12000001, 0x37240000, 0x5b490000, 0x806e0000,
+		0xa5930000, 0xcab70000, 0xefdc0300, 0xf9fd1f0e,
+		0xe2ee3d30, 0xc5d4564a, 0xa7b76c61, 0x8c9a8579,
+		0x717e9f93, 0x5863bbad, 0x434cdbc9, 0x3c3dffec,
+	} },
+	{0x10, '8', {
+		0xdaff030c, 0x8eb40000, 0x41670c06, 0x001c3116,
+		0x431e5448, 0x8f69635d, 0xd1b58a6f, 0xcedfd0af,
+		0x88acf5e6, 0x3c62fffd, 0x0718cdf1, 0x341493aa,
+		0x7a556d7d, 0xc19e4f60, 0xf9e51c3c, 0xb5dc0005,
+	} },
+	{0x10, '8', {
+		0x627d231e, 0x2f49382c, 0x03175a48, 0x21098172,
+		0x563c958c, 0x856eb0a2, 0x8f99dac4, 0x5b76eee5,
+		0x243ffdf5, 0x090ddbf4, 0x2918acc2, 0x4d3a8497,
+		0x78636172, 0xa38e4050, 0xd0ba1f2e, 0xffe7000f,
+	} },
+	{0x10, '8', {
+		0x76547489, 0xbb984e62, 0xe9d71033, 0x9dc30005,
+		0x50760100, 0x0b291e08, 0x2a095943, 0x734e7868,
+		0xbc969588, 0xfae0bfa4, 0xd2f5f5e3, 0x85abfefb,
+		0x385ef6fe, 0x0216c4e6, 0x2f0e8ea5, 0x77716e7b,
+	} },
+	{0x10, '9', {
+		0xe8ff0715, 0xb4ce0001, 0x819a0500, 0x4f68150c,
+		0x1e362a1e, 0x000c543c, 0x270d7169, 0x5b417273,
+		0x9076666d, 0xbda74a5a, 0xddcf1e36, 0xc8d7321b,
+		0xb4be634b, 0xa4ac967d, 0x959ccab0, 0x898fffe4,
+	} },
+	{0x10, 'A', {
+		0xaeca000b, 0x74900e02, 0x41582d1b, 0x182a5942,
+		0x02099375, 0x0600cfb1, 0x2c15fcea, 0x664af1fe,
+		0x957ec8dd, 0xb5a894b0, 0xc9bf5876, 0xd7d31c3a,
+		0xd4d75134, 0xd3d38d6f, 0xdbd4c9ab, 0xffe9fce6,
+	} },
+	{0x10, 'A', {
+		0x8eab0102, 0x56711307, 0x2c3f3a25, 0x0e1b6b51,
+		0x0004a689, 0x0e02ddc2, 0x3e22fbf2, 0x725be8fa,
+		0x9284b6d0, 0xa69d7f9b, 0xb3ae4562, 0xb7b80b28,
+		0xa7a6290c, 0xb1aa6346, 0xd0be947d, 0xffe7bba7,
+	} },
+	{0x10, 'A', {
+		0x5b790106, 0x293d240c, 0x0e195e41, 0x02069d7e,
+		0x0400dcbd, 0x3315f8f7, 0x5d4ac8e2, 0x7b6c90ad,
+		0x8e855372, 0x9b951434, 0x9f9f3717, 0x9f9f7657,
+		0xa8a3b596, 0xb9aff3d5, 0xe2d1d5ef, 0xfff29ab8,
+	} },
+	{0x10, 'B', {
+		0x56591a00, 0x474e4e35, 0x343f8168, 0x242cb59c,
+		0x0f1be7ce, 0x170ddbf4, 0x3c25b4c4, 0x6e549ca6,
+		0xa3889799, 0xd8bd9d96, 0xfcf1bea8, 0xd3e9e4d4,
+		0xa0baf6f0, 0x6b85fcfa, 0x3650fffd, 0x001bfbff,
+	} },
+	{0x10, 'B', {
+		0x0c0c1f00, 0x12105f3f, 0x0c0f9f7f, 0x0208dfbf,
+		0x0200d1f1, 0x1b0b95b2, 0x4c306b7d, 0x8c6c6163,
+		0xc9ab7062, 0xf4e0a287, 0xf0ffddc1, 0xb5d5faef,
+		0x7595fcff, 0x3655ecf6, 0x091ac0dc, 0x0f0780a0,
+	} },
+	{0x10, 'B', {
+		0xbfd50d02, 0x94a93420, 0x697e5b48, 0x3f53826f,
+		0x1127a693, 0x1802a2b5, 0x4b328593, 0x82667279,
+		0xbb9f6e6d, 0xefd78677, 0xf6fdbba1, 0xcae3e3d2,
+		0x94b0f8f1, 0x5b77fffd, 0x253eebfa, 0x1114b5d2,
+	} },
+	{0x10, 'C', {
+		0xfaff2337, 0xdaec0913, 0xb0c50003, 0x879c0500,
+		0x5f720f09, 0x3b4c271a, 0x1d2b4534, 0x08116a56,
+		0x0003937f, 0x0a03bca8, 0x2515ddce, 0x4b38f2e8,
+		0x7560fff9, 0x9e89f7fd, 0xc6b2e8f0, 0xeed9d7df,
+	} },
+	{0x10, 'C', {
+		0xacbf0100, 0x86990a04, 0x64751b12, 0x45533225,
+		0x2b375141, 0x17217160, 0x080f9582, 0x0103bba8,
+		0x0200e2cf, 0x200ff9f1, 0x4633fefc, 0x6c59ffff,
+		0x9380fcfd, 0xb9a6f4f9, 0xdccbe4ed, 0xffeeceda,
+	} },
+	{0x10, 'C', {
+		0x57670a00, 0x3a492116, 0x222d3d2e, 0x0f175e4d,
+		0x0408816f, 0x0001a693, 0x0300cab8, 0x0e07eddc,
+		0x2f1dfefb, 0x5241f5fc, 0x7362e2ec, 0x8e80c9d6,
+		0xa89bafbc, 0xc3b594a1, 0xe1d27e89, 0xfff06673,
+	} },
+	{0x10, 'D', {
+		0x99b5858f, 0x5f7c8883, 0x28429c8f, 0x010fc6ab,
+		0x240cf4e1, 0x5d41fefb, 0x957af1fc, 0xc1adcbe0,
+		0xd2cc92af, 0xd3d25875, 0xd7d71f3b, 0xd7d71b02,
+		0xd4d75538, 0xd4d48f72, 0xe1d9c9ac, 0xffe6f4e6,
+	} },
+	{0x10, 'E', {
+		0x391c948f, 0x73569595, 0xad908a92, 0xddc8677e,
+		0xf1ee304d, 0xc3dd0d1b, 0x89a70002, 0x536d1304,
+		0x233b3a25, 0x08137053, 0x0301aa8d, 0x220edcc6,
+		0x573af7ee, 0x9174fffc, 0xcaaef6ff, 0xffe5dbeb,
+	} },
+	{0x10, 'G', {
+		0xaaca0000, 0x698a0000, 0x2a491106, 0x000f4226,
+		0x23067061, 0x64437674, 0xa3836874, 0xdac04759,
+		0xfaec0b2a, 0xfefb401f, 0xffff8160, 0xf5fdc0a1,
+		0xc9e9eedf, 0x89a9fff9, 0x4869faff, 0x0928e3f3,
+	} },
+	{0x10, 'G', {
+		0xc9e00105, 0x9ab11008, 0x6f832c1c, 0x525d533c,
+		0x765f6c68, 0xa68e5b64, 0xd2bc4552, 0xf8e62435,
+		0xf2fa462e, 0xdfea745d, 0xc4d29e89, 0xa4b5c5b3,
+		0x8093e9d9, 0x526bfef7, 0x2139f2fc, 0x000fcae0,
+	} },
+	{0x10, 'G', {
+		0xeaff1421, 0xb9d20308, 0x88a00000, 0x57700f05,
+		0x2b3f2618, 0x09174d37, 0x00037f66, 0x0d05af97,
+		0x2a1adac7, 0x5940ede5, 0x8b72f2f3, 0xbca4e9ee,
+		0xe4d2cbde, 0xfbf09cb3, 0xf5f8ceb5, 0xe9f1ffe6,
+	} },
+	{0x10, 'H', {
+		0x03021300, 0x06053a26, 0x0b0a604d, 0x0b0b8774,
+		0x0a0bae9a, 0x0506d4c1, 0x0002fbe8, 0x1104e0f0,
+		0x2e1ec3d1, 0x503dadb5, 0x7764a5a7, 0x9e8aa1a2,
+		0xc4b1a3a0, 0xead8ada8, 0xfff8d1bd, 0xfffff8e4,
+	} },
+	{0x10, 'K', {
+		0x1d1a2000, 0x171a6040, 0x1114a080, 0x060edfc0,
+		0x1100e2ff, 0x3420a8c5, 0x6f4f8b95, 0xaf8f8285,
+		0xefcf8683, 0xe1fcb3a0, 0xa0c1c2bb, 0x6080c6c5,
+		0x2c40c9c7, 0x6c4cd8d1, 0xac8ceadf, 0xedccfef3,
+	} },
+	{0x10, 'K', {
+		0x22341900, 0x15185436, 0x0e119072, 0x0c0cccae,
+		0x0709f6ea, 0x0a07b9d8, 0x2918859e, 0x5b406170,
+		0x90796658, 0x627c8b7c, 0x2a47a79a, 0x110db8b1,
+		0x4d2fbfbc, 0x896bcac4, 0xc3a6d9d1, 0xffe1ede2,
+	} },
+	{0x10, 'L', {
+		0x3f4a0c00, 0x35372c1c, 0x2c314d3d, 0x26296e5d,
+		0x1b218e7e, 0x1316af9f, 0x0910cfc0, 0x0004f1e0,
+		0x1605ffff, 0x3727ffff, 0x5848ffff, 0x7a69fdff,
+		0x9b8afcfd, 0xbcabfcfc, 0xddcdfafb, 0xffeef9f9,
+	} },
+	{0x10, 'M', {
+		0x0900e0ff, 0x2017a0c0, 0x3a296381, 0x4e442443,
+		0x5a583010, 0x6b5f6f4f, 0x7471ae8f, 0x7977eece,
+		0x8c80c5e5, 0xa19886a5, 0xbaad4766, 0xd3c70a29,
+		0xddda3516, 0xe7e17555, 0xf4f0b494, 0xfffaf4d4,
+	} },
+	{0x10, 'M', {
+		0x0e00421a, 0x1414936a, 0x1416e3bb, 0x1813c0e8,
+		0x201b6f97, 0x2f261e47, 0x664d2c09, 0x7a737c54,
+		0x7c7bcda5, 0x7e7accf5, 0x8b847ba4, 0x9c932b53,
+		0xd5b30d09, 0xece25d35, 0xfaf5ae85, 0xfffdffd6,
+	} },
+	{0x10, 'M', {
+		0x0100e6ff, 0x0603b3cd, 0x0e09809a, 0x1f164e67,
+		0x33291d34, 0x5d460009, 0x796f2e15, 0x88826046,
+		0x908b4f69, 0xa2972037, 0xcab2030a, 0xebde2c15,
+		0xf9f45f46, 0xfefc9278, 0xffffc5ab, 0xfffff8de,
+	} },
+	{0x10, 'M', {
+		0x0004ddff, 0x040099bb, 0x160d5676, 0x32211635,
+		0x704e0002, 0xa08f3011, 0xb5ae7350, 0xbdbab795,
+		0xc1c0eeda, 0xc2c1a9cc, 0xc8c46587, 0xd9ce2042,
+		0xf6ec2e0b, 0xfcfb7250, 0xfdfdb795, 0xfffefcd9,
+	} },
+	{0x10, 'M', {
+		0x0003788f, 0x0b034960, 0x25161f32, 0x4f37080f,
+		0x6c622c16, 0x77735c44, 0x7c798674, 0x8c83586e,
+		0x9f952b41, 0xbdab0616, 0xe6d51100, 0xf7f13f27,
+		0xfcfa6f57, 0xfffd9f87, 0xffffcfb7, 0xffffffe7,
+	} },
+	{0x10, 0x14d, {
+		0xf1ffe0ff, 0xdce8a2c0, 0xc8d16282, 0xbbc12343,
+		0xaab22a0b, 0x9fa46a4a, 0x9298a989, 0x808ae8c9,
+		0x6f74bfde, 0x61697f9f, 0x555b4060, 0x464f0120,
+		0x363d3f1f, 0x282f7e5e, 0x151fbc9e, 0x000afcdc,
+	} },
+	{0x10, 'N', {
+		0x0400e7ff, 0x130bb8cf, 0x281e89a1, 0x38305a71,
+		0x51452c43, 0x675d1d13, 0x68684e36, 0x6b697f66,
+		0x726fb097, 0x7875e0c8, 0x907ee8f8, 0xa79ebbd2,
+		0xbfb38fa4, 0xd1c95f77, 0xe6da3148, 0xfff20019,
+	} },
+	{0x0c, 'O', {
+		0x2e3f311f, 0x101e5c46, 0x03088f76, 0x0001c2a8,
+		0x1e08e7da, 0x4f35fdf4, 0x8168fcff, 0xb39beef5,
+		0xdac7cedf, 0xf3e9a0b8, 0xfef96d87, 0xf9ff3c54,
+		0xdaec1326, 0xaac30108, 0x77900100, 0x465e1407,
+	} },
+	{0x0c, 'O', {
+		0x8670020b, 0xb8a01307, 0xe3ce3423, 0xf8f0664c,
+		0xfffc9b81, 0xf1faceb5, 0xcee4f4e5, 0x9ab4fffb,
+		0x657fffff, 0x364ceaf8, 0x1623c0d7, 0x00098ea7,
+		0x06015973, 0x24122e41, 0x4d380c1c, 0x82670104,
+	} },
+	{0x0c, 'O', {
+		0xd0e30213, 0x9cb60000, 0x68820c05, 0x384f2416,
+		0x17254c36, 0x040c8066, 0x0001b49a, 0x1305e4ce,
+		0x442bfaf0, 0x785efffe, 0xab92f1f9, 0xd3c1cfe3,
+		0xf1e3a1b9, 0xfffa6e88, 0xf8ff3b54, 0xd5e81024,
+	} },
+	{0x0c, 'O', {
+		0x000f768a, 0x0900455d, 0x2b171e30, 0x5a420611,
+		0x8d740100, 0xbca5170b, 0xe3d23824, 0xfcf2644c,
+		0xfaff977e, 0xe3f0c4af, 0xbdd2e6d7, 0x8ea7faf2,
+		0x5b74fefe, 0x2e44e9f6, 0x0a1bc2d6, 0x02028fa9,
+	} },
+	{0x0c, 'O', {
+		0x040e8a71, 0x0b03bca4, 0x2c19e7d4, 0x5d43fef5,
+		0x9077f9fe, 0xbea8deee, 0xdfcfb6cb, 0xf7ed859f,
+		0xfefd516b, 0xe6f62237, 0xb7d00812, 0x839d0002,
+		0x4f690701, 0x20371f11, 0x040e4e34, 0x00028268,
+	} },
+	{0x0c, 'O', {
+		0x829c0900, 0x4e682315, 0x24384a34, 0x08157c61,
+		0x0002b598, 0x0d03edd1, 0x4326fffd, 0x7a5feef8,
+		0xab93cfe0, 0xd5c1a7bd, 0xf4e67690, 0xfbff3d5a,
+		0xcfec1b26, 0x96b31818, 0x5e7a251d, 0x28433b2f,
+	} },
+	{0x0c, 'O', {
+		0x381e5e68, 0x6e535156, 0xa388504f, 0xd8be5e56,
+		0xf9ed876d, 0xf9fcbaa1, 0xd8ece5d2, 0xa5c0f9f2,
+		0x708bfffd, 0x3b55fbfe, 0x1423d7ed, 0x0006a4bf,
+		0x09027089, 0x26154157, 0x50391e2e, 0x7e670010,
+	} },
+	{0x10, 'O', {
+		0x5d76fefd, 0x2d45e5f4, 0x0b1abdd4, 0x01058aa3,
+		0x02005670, 0x1b0b293d, 0x4a320f19, 0x7d630005,
+		0xae960f05, 0xd7c5311e, 0xf4e85e46, 0xfefc9278,
+		0xf6fec4ac, 0xcee4e8d7, 0x9cb6fbf6, 0x6882fefe,
+	} },
+	{0x10, 'O', {
+		0x795ffffc, 0xaf94fdff, 0xddc7dff0, 0xf8eeafc9,
+		0xfffd7a94, 0xf8fe455f, 0xd3e81c2f, 0xa1bb0610,
+		0x6b860600, 0x3b521e0f, 0x16264731, 0x020a7a60,
+		0x0000b095, 0x1706e0cb, 0x492efaf0, 0x7f84fefe,
+	} },
+	{0x10, 'Q', {
+		0xc9e4020f, 0x8dab0000, 0x516f0802, 0x18341f11,
+		0x02065537, 0x35186f68, 0x71536b6f, 0xaa8e5963,
+		0xdec53a4b, 0xfef40924, 0xe1ef3e24, 0xc0d07157,
+		0xabb4ac8e, 0x9da4e8ca, 0xc5aaeffd, 0xfde0d6e2,
+	} },
+	{0x10, 'S', {
+		0xb7cf0001, 0x869e0301, 0x556d0905, 0x273e1f12,
+		0x0311442c, 0x2009665a, 0x5138726b, 0x826a7876,
+		0xb39b807b, 0xdfcb998b, 0xfff5bea7, 0xdcf2ded0,
+		0xadc6f1e8, 0x7c94fbf7, 0x4b63fffd, 0x1932ffff,
+	} },
+	{0x10, 'S', {
+		0xcbde0200, 0xa8ba1209, 0x8597241a, 0x6a753f2f,
+		0x806c5751, 0xa6935e5b, 0xccb96662, 0xf2e0746b,
+		0xfcff9482, 0xe0f0b2a6, 0xbdcfc2bb, 0x97abd1c9,
+		0x7385ddd7, 0x4c60e8e3, 0x273af4ee, 0x0014fff9,
+	} },
+	{0x10, 'U', {
+		0x050d2209, 0x0001573c, 0x03008c71, 0x1106bfa6,
+		0x2f1bebda, 0x604ae1f0, 0x8873bccd, 0xa59990a8,
+		0xbcb05f78, 0xcdc72c46, 0xd0d00911, 0xc9cb3e24,
+		0xc6c87359, 0xc9c6a88d, 0xd8d2ddc2, 0xffe4fff6,
+	} },
+	{0x10, 'V', {
+		0x09000f00, 0x1911301f, 0x27205240, 0x342d7563,
+		0x413a9785, 0x4f47b9a8, 0x6057d9c9, 0x7569f9ea,
+		0x9486f4ff, 0xa99fd5e5, 0xb8b0b4c5, 0xc9c093a3,
+		0xdbd17484, 0xe9e35263, 0xf5ef2f41, 0xfff90b1d,
+	} },
+	{0x10, 'V', {
+		0x07008274, 0x170f9d90, 0x271fb6aa, 0x382fd0c2,
+		0x463febdd, 0x534df7fa, 0x635bdbe9, 0x716ac1ce,
+		0x827aa7b4, 0x928a8e9a, 0xa39a7682, 0xb6ac5e6a,
+		0xc8bf4753, 0xdad1303b, 0xede41924, 0xfff4000d,
+	} },
+	{0x10, 'V', {
+		0x07031300, 0x09083926, 0x09095f4c, 0x08088572,
+		0x0808ab98, 0x0608d2be, 0x0104f8e5, 0x1608e9f7,
+		0x3325cfdc, 0x4f41b5c2, 0x6d5e9ba8, 0x897b818e,
+		0xa6986875, 0xc4b54f5b, 0xe1d23643, 0xffef1b29,
+	} },
+	{0x18, 'V', {
+		0x08000f00, 0x0f0c2f1f, 0x12125040, 0x13127060,
+		0x16149181, 0x1a18b1a1, 0x1c1bd2c2, 0x201df2e2,
+		0x3324f7fe, 0x4f41e7ef, 0x6d5ed8df, 0x8a7bc8d0,
+		0xa698b7c0, 0xc3b4a6af, 0xe0d2959d, 0xffee848d,
+	} },
+	{0x10, 0x156, {
+		0xf4ff0d00, 0xe6ee2f1f, 0xd8df5240, 0xc8d17262,
+		0xbac29483, 0xacb3b6a4, 0x9ea4d8c7, 0x8f99f9ea,
+		0x7883e7f6, 0x666fc7d6, 0x595fa4b5, 0x49518495,
+		0x383f6474, 0x27304254, 0x161e2132, 0x010d0411,
+	} },
+	{0x10, 'W', {
+		0x06001f00, 0x110c5f3f, 0x1c189f7f, 0x2822debe,
+		0x4131e3fd, 0x554ba4c3, 0x655c6484, 0x786f2444,
+		0x847f2f0f, 0x8a866f4f, 0x928eae8f, 0x9e99eece,
+		0xbaacd0ee, 0xd5c893b3, 0xebe05373, 0xfff61333,
+	} },
+	{0x10, 'W', {
+		0x0500917c, 0x160dbba6, 0x271fe3d0, 0x4032f2f9,
+		0x544bcbdf, 0x615aa0b5, 0x6d687d8a, 0x7c74a693,
+		0x8b85d1bc, 0x9d91f7e7, 0xb3a9d1e4, 0xc4bca8bc,
+		0xd2cb7f93, 0xe2da566a, 0xf2eb2c41, 0xfff80016,
+	} },
+	{0x10, 'W', {
+		0x00002d0b, 0x0001714f, 0x0902b593, 0x2816f3d4,
+		0x5844d4f1, 0x796997b6, 0x8a845375, 0x858a0f31,
+		0x7f804a28, 0x7e7e8e6c, 0x8a82d2b0, 0xb596fcf4,
+		0xe4d0cae7, 0xfcf489ab, 0xfffe4567, 0xf9fd0023,
+	} },
+	{0x18, 'W', {
+		0x00062610, 0x03015c41, 0x06049277, 0x0f09c8ad,
+		0x2918f7e0, 0x5142e4fb, 0x685eb2cb, 0x77707c97,
+		0x857d9177, 0x978dc5ab, 0xb4a1f3de, 0xdbcbd5ec,
+		0xebe4a2bd, 0xf4f06c87, 0xfaf73651, 0xfffd001b,
+	} },
+	{0x10, 'W', {
+		0x0c00240b, 0x2015563d, 0x332b8970, 0x4b416b84,
+		0x5b533851, 0x6a63061f, 0x78722d14, 0x817c5f46,
+		0x8b869279, 0x9791c4ab, 0xa39ef7de, 0xb6aed5ee,
+		0xc6bea2bb, 0xd8cf7089, 0xede33d56, 0xfff60a24,
+	} },
+	{0x10, 'W', {
+		0x0d003219, 0x1e15654b, 0x2c24987e, 0x3732cbb1,
+		0x453dfee4, 0x564dcde7, 0x675d9bb4, 0x7b706882,
+		0x9084354f, 0xa39b021c, 0xada83117, 0xbab2644a,
+		0xc8c0977d, 0xded47791, 0xf1e7445e, 0xfff7112b,
+	} },
+	{0x10, 'W', {
+		0x0c002608, 0x24186344, 0x372ea484, 0x4b40e4c4,
+		0x6857dbf9, 0x81749ebc, 0xa392627f, 0xc2b42846,
+		0xd3cd1907, 0xd5d55939, 0xd3d59a7a, 0xd1d3daba,
+		0xdcd5cded, 0xeae48dad, 0xf6f04c6c, 0xfffd0b2c,
+	} },
+	{0x10, 0x157, {
+		0xf7ff2000, 0xe4ed6040, 0xd5dba181, 0xbdcbe0c0,
+		0xa0aad3f3, 0x909892b3, 0x848a5272, 0x80811131,
+		0x777d3d1d, 0x636d7e5e, 0x535bbf9e, 0x3c48fdde,
+		0x272fc1e2, 0x121a82a2, 0x030a4161, 0x00020021,
+	} },
+	{0x10, 'Y', {
+		0x16000b13, 0x442d0303, 0x4b48341b, 0x61505e4b,
+		0x91795c62, 0xbca74551, 0xe1d02637, 0xfcf40c14,
+		0xe8f13922, 0xdbe16951, 0xd6d99a82, 0xced3cbb2,
+		0xb0c4f0e1, 0x7f98fbf7, 0x4e67fefd, 0x1d36fdff,
+	} },
+	{0x10, 'Y', {
+		0x0b012f4b, 0x42240f1a, 0x494c4c2d, 0x6a4d746b,
+		0xa0865365, 0xd2bb2a40, 0xefe40f0f, 0xfbf54e2f,
+		0xfcff8d6e, 0xe6f3caad, 0xb8d1f5e2, 0x7998fdff,
+		0x435bdef2, 0x503aa9c0, 0x8b6c9099, 0xcaaa8088,
+	} },
+	{0x10, 'Z', {
+		0x30160200, 0x644a0403, 0x997f0303, 0xcdb30202,
+		0xe7e80d00, 0xc4d63622, 0x9bb05c4a, 0x73857f6c,
+		0x5061a893, 0x293eccbb, 0x0013f2dd, 0x2d13fcfd,
+		0x6248f6f8, 0x967cf1f3, 0xcbb1edef, 0xffe5f1ec,
+	} },
+	{0x10, 0x3c, {
+		0xf0ff0b00, 0xd1e11c14, 0xb0c02c24, 0x90a13c33,
+		0x71804c44, 0x51605c54, 0x2f406d64, 0x0d1e7c75,
+		0x16058d86, 0x38279b94, 0x5747a9a2, 0x7768b9b1,
+		0x9686c9c0, 0xb5a6dad1, 0xd5c6ece3, 0xf5e4fff6,
+	} },
+	{0x10, 0x3e, {
+		0x17070600, 0x3928160f, 0x5949271f, 0x796a372f,
+		0x9a8a483f, 0xb9aa5951, 0xd8c86b62, 0xfae97e74,
+		0xe3f48d85, 0xc1d29c95, 0x9fb0aca4, 0x7e8ebab3,
+		0x5d6dcbc2, 0x3c4cdbd3, 0x1f2dece4, 0x0010fff5,
+	} },
+	{0x10, 0x1001, {
+		0x0003ecff, 0x0502c6d9, 0x0b099fb2, 0x1410788c,
+		0x221b5265, 0x362b2f40, 0x5341121d, 0x7966020a,
+		0xa08d0100, 0xc3b3170b, 0xd9ce3a28, 0xede25f4d,
+		0xf4f28672, 0xfaf6ac99, 0xfffdd3c0, 0xfffffae6,
+	} },
+	{0x10, 0x1002, {
+		0x1900847d, 0x4c328785, 0x7f658b88, 0xb198898b,
+		0xe3cb7f88, 0xf8f24f68, 0xecf81d35, 0xbfd9010b,
+		0x90a61504, 0x8186462d, 0x7c7d7960, 0x7f7bac93,
+		0x8883dfc6, 0xaf97fff4, 0xdcc7eafa, 0xffeec1d7,
+	} },
+	{0x10, 0x1003, {
+		0x7543141a, 0xd7a82e17, 0xf8f78f5c, 0xc6e6e9bf,
+		0x6497f8fa, 0x1338b3db, 0x03024f82, 0x4a1c0620,
+		0xaf7c1001, 0xf8da582b, 0xeafebc8b, 0x9acbfbe6,
+		0x3868eeff, 0x0a1892c4, 0x2712305f, 0x85520e11,
+	} },
+	{0x10, 0x1004, {
+		0x04003204, 0x120b8e60, 0x1714ebbd, 0x2f27b8e6,
+		0x43385b89, 0x5b4c032d, 0x6a666032, 0x7770bc8e,
+		0x8c82b8e6, 0x9b945c8a, 0xaea2012d, 0xbbb75d2f,
+		0xc9c1ba8c, 0xe3d5bce7, 0xf1ea5f8d, 0xfff50231,
+	} },
+	{0x10, 0x1005, {
+		0x1900020a, 0x4d330400, 0x7c65180a, 0xa18f3f2b,
+		0xb3ac7258, 0xbcb8a58b, 0xb0b9d7bf, 0x8aa0fcec,
+		0x5971f2fd, 0x414bc2db, 0x433f8ea8, 0x534a5d76,
+		0x71613246, 0x9d85101e, 0xd0b60609, 0xffea1409,
+	} },
+	{0x10, 0x1006, {
+		0xdeff0714, 0x9abc0002, 0x57790a02, 0x1d373018,
+		0x01076d4b, 0x2f0f988a, 0x72519c9c, 0xb2948b9c,
+		0xa3bc576b, 0x60815653, 0x26417963, 0x020eb191,
+		0x2005e7d3, 0x6442fbf4, 0xa785fbff, 0xebc9e7f3,
+	} },
+	{0x10, 0x1007, {
+		0xf6ff0600, 0xe4ed140c, 0xd5dd261d, 0xc5cd362e,
+		0xb3bc463e, 0xa2aa574e, 0x939a6860, 0x83897970,
+		0x747c8a82, 0x646c9c93, 0x525baca4, 0x434abdb4,
+		0x333bcfc6, 0x222addd5, 0x121beee6, 0x0009fff6,
+	} },
+	{0x10, 0x1008, {
+		0x09000900, 0x19111b13, 0x28202d24, 0x39303d35,
+		0x49424e45, 0x5a515d56, 0x6b626d65, 0x7d747b74,
+		0x8e868b82, 0x9d969c93, 0xaca4aea5, 0xbcb4bfb6,
+		0xcac4d1c7, 0xdbd2e1d9, 0xece3f1e9, 0xfff5fff8,
+	} },
+	{0x10, 0x1009, {
+		0x0a00faff, 0x1d14edf4, 0x2e25dce5, 0x3e36cbd4,
+		0x4e44bac2, 0x5f57aab2, 0x6f679aa2, 0x7f778890,
+		0x8c85757e, 0x9c94636b, 0xaba3515a, 0xbbb2414a,
+		0xcbc33039, 0xddd31f28, 0xeee51119, 0xfff7000a,
+	} },
+	{0x10, 0x100a, {
+		0xf4fffaff, 0xe1eaeff6, 0xd1d9dde6, 0xc1cacdd5,
+		0xb4bbbac3, 0xa2aca8b0, 0x929a99a1, 0x83888791,
+		0x767d747d, 0x666e636b, 0x535c545e, 0x444d424b,
+		0x333d323a, 0x242b212a, 0x141c0f18, 0x000a0008,
+	} },
+	{0x10, 0x100b, {
+		0x30000208, 0x90600200, 0xf1c11e0c, 0xb5e64d3f,
+		0x55855653, 0x32245556, 0x93625756, 0xf1c3745e,
+		0xbaeaa997, 0x598ab2b0, 0x0f29aab1, 0x7040a8a7,
+		0xd1a0b8ae, 0xd0f8ecd0, 0x6f9ffcf5, 0x0e3ffcff,
+	} },
+	{0x10, 0x100c, {
+		0x2600140c, 0x66494226, 0x827c8d66, 0x6d80d8b4,
+		0x284ffaf4, 0x0a0ab9e0, 0x411f8097, 0x8e689182,
+		0xd6b47f94, 0xf9f23960, 0xd5f80012, 0x91af270a,
+		0x7e83734c, 0x7e7dc19a, 0xb490fae5, 0xffdbe9fe,
+	} },
+	{0x10, 0x100d, {
+		0x768e0c00, 0x465e2619, 0x192f4635, 0x0107745a,
+		0x32178a85, 0x674d858a, 0x9b81747d, 0xccb45c69,
+		0xf7e33b4d, 0xebfd0d21, 0xb6d00004, 0x939e270d,
+		0x888d5d42, 0x83859378, 0x7c80c9ae, 0x6c75ffe4,
+	} },
+	{0x10, 0x100f, {
+		0x0e00f4ff, 0x2f1ee4ec, 0x4f3ed4dc, 0x6f5fc4cc,
+		0x8f7fb3bc, 0xae9ea3ab, 0xcebe949b, 0xf0df858d,
+		0xf0ff707a, 0xcfdf6268, 0xadbe525a, 0x8d9e434a,
+		0x6d7d353c, 0x4c5c262e, 0x2c3c151e, 0x0c1c000b,
+	} },
+};
 /* +++++++++++++++++++++++++++++++++++++++++++++++++++++++ */
 
 /* +++++++++++++++++++++++++++++++++++++++++++++++++++++++ */
@@ -2415,8 +2951,11 @@ static void gsl_id_reg_init(int flag)
 	point_near = 0;
 	point_corner = 0;
 	global_state.all = 0;
+	double_click = 0;
+	gesture_last = 0;
 	inte_count = 0;
 	csensor_count = 0;
+	GestureInit();
 	point_press_move.all = 0;
 	global_state.other.cc_128 = 0;
 	prec_id.all = 0;
@@ -2690,7 +3229,7 @@ void gsl_DataInit(unsigned int *conf_in)
 				pr_coe[j][i] = conf[0x189 + i + j*8 + 32];
 			}
 		}
-
+		GestureSet(&conf[0x189 + 64]);
 	}
 	/* --------------------------------------------- */
 	gsl_id_reg_init(0);
@@ -2743,6 +3282,8 @@ static void GetFlag(void)
 
 		if ((point_num&0xff000000) == 0x59000000)
 			avg[0] = (point_num>>16) & 0xff;
+		else if ((point_num&0xff000000) == 0x5a000000)
+			gesture_last = (point_num>>16) & 0xff;
 	}
 	if (((point_num & 0x100) != 0)
 	|| ((point_num & 0x200) != 0 && global_state.other.reset == 1)) {
@@ -2830,6 +3371,121 @@ static void PointIgnore(void)
 	point_num = x;
 }
 
+static void DoubleClick(void)
+{
+	int i;
+	unsigned int width[3];
+
+	double_click = 0;
+
+	if (point_num >= 2 || (point_num == 1 && pp[0][0].all == 0)
+							|| pp[0][0].other.key) {
+
+		for (i = 0; i < ARRAY_SIZE(click_count); i++)
+			click_count[i] = 0;
+		return;
+	}
+	if (point_num != 0 && prev_num == 0) {
+		for (i = ARRAY_SIZE(click_count) - 1; i > 0; i--)
+			click_count[i] = click_count[i-1];
+		click_count[0] = csensor_count;
+		for (i = ARRAY_SIZE(point_click) - 1; i > 1; i--)
+			point_click[i].all = point_click[i-2].all;
+		point_click[0].all = pp[0][0].all;
+		point_click[1].all = pp[0][0].all;
+	}
+	if (point_num != 0 && prev_num != 0) {
+		if (PointDistance(&point_click[1], &pp[0][0]) >
+				PointDistance(&point_click[1], &point_click[0]))
+			point_click[0].all = pp[0][0].all;
+	}
+	if (point_num == 0 && prev_num != 0) {
+		for (i = ARRAY_SIZE(click_count) - 1; i > 0; i--)
+			click_count[i] = click_count[i-1];
+		click_count[0] = csensor_count;
+		for (i = 0; i < ARRAY_SIZE(click_count) - 1; i++)
+			width[i] = (click_count[i] - click_count[i+1]) & 0xffff;
+		if (!(width[0] >= double_down*average && width[2] >= double_down
+				* average && width[1] <= double_up*average))
+			return;
+
+		if (PointDistance(&point_click[0], &point_click[1]) > 64*64
+		|| PointDistance(&point_click[2], &point_click[3]) > 64*64
+		|| PointDistance(&point_click[1], &point_click[3]) > 128*128)
+			return;
+
+		for (i = 0; i < ARRAY_SIZE(click_count); i++)
+			click_count[i] = 0;
+		double_click = '*';
+	}
+}
+
+static int GestureJoint(void)
+{
+	unsigned int buf[128];
+	unsigned int len = 0;
+	unsigned int addr = 0;
+	unsigned int i;
+	unsigned int mark = 0;
+	union gsl_POINT_TYPE *p;
+
+	if ((point_num & 0x8000) == 0)
+		return FALSE;
+	if ((point_num & 0xff000000) != 0x5b000000)
+		return FALSE;
+	if (ReadIICInt == NULL)
+		return FALSE;
+	printk("GestureJoint1114\n");
+	addr = point_now[0].all;
+	len = point_now[1].all;
+	if (len > 128)
+		len = 128;
+	ReadIICInt(buf, addr, len);
+	if (len < 8) {
+		gesture_last = 0x7fffffff;
+		return TRUE;
+	}
+	for (i = 0; i < POINT_MAX; i++)
+		point_now[i].all = 0;
+	GestureInit();
+	for (i = 0; i < len+5; i++) {
+		if (i < len) {
+			point_num = 1;
+			point_now[0].all = buf[i];
+			if (buf[i] == 0 || (buf[i] & 0xe0009000) != 0) {
+				GestureInit();
+				break;
+			}
+			mark = buf[i] & GESTURE_MARK;
+			global_state.other.only = 1;
+		} else {
+			point_num = 0;
+			point_now[0].all = 0;
+			global_state.other.only = 0;
+		}
+		PointCoor();
+		CoordinateCorrect();
+		PointEdge();
+		PointRound();
+		PointPointer();
+		PointPredict();
+		PointId();
+		PointNewId();
+		PointOrder();
+		PointStretch();
+		PointFilter();
+		p = pr[0];
+		GetPointNum(p);
+		p[0].all += mark;
+		if (i < len + 2)
+			GestureMain(&(p[0].all), point_num);
+	}
+	point_num = 0;
+	for (i = 0; i < POINT_MAX; i++)
+		point_now[i].all = 0;
+	return TRUE;
+}
+
 void gsl_alg_id_main(struct gsl_touch_info *cinfo)
 {
 	int i;
@@ -2838,6 +3494,15 @@ void gsl_alg_id_main(struct gsl_touch_info *cinfo)
 	for (i = 0; i < POINT_MAX; i++)
 		point_now[i].all = (cinfo->id[i]<<28) | (cinfo->x[i]<<16) | cinfo->y[i];
 
+	if (GestureJoint()) {
+		cinfo->finger_num = 0;
+		for (i = 0; i < POINT_MAX; i++) {
+			cinfo->id[i] = 0;
+			cinfo->x[i] = 0;
+			cinfo->y[i] = 0;
+		}
+		return;
+	}
 	GetFlag();
 	if (DataCheck() == 0) {
 		point_num = 0;
@@ -2860,14 +3525,14 @@ void gsl_alg_id_main(struct gsl_touch_info *cinfo)
 	PointOrder();
 	PointCross();
 	GetPointNum(pp[0]);
-
+	DoubleClick();
 	prev_num = point_num;
 	ResetMask();
 	PointStretch();
 	PointDiagonal();
 	PointFilter();
 	GetPointNum(pr[0]);
-
+	GestureMain(&(pr[0][0].all), point_num);
 	PointDelay();
 	PointMenu();
 	PointExtend();
@@ -2877,3 +3542,610 @@ void gsl_alg_id_main(struct gsl_touch_info *cinfo)
 	PointReport(cinfo);
 }
 EXPORT_SYMBOL(gsl_alg_id_main);
+
+void gsl_FunIICRead(unsigned int (*fun) (unsigned int *, unsigned int, unsigned int))
+{
+	ReadIICInt = fun;
+}
+
+static int GestureSqrt(int d)
+{
+	int ret = 0;
+	int i;
+
+	for (i = 14; i >= 0; i--) {
+		if ((ret + (0x1 << i)) * (ret + (0x1 << i)) <= d)
+			ret |= (0x1 << i);
+	}
+	return ret;
+}
+
+static int GestureDistance(union GESTURE_POINT_TYPE *d1, union GESTURE_POINT_TYPE *d2, int sqrt_able)
+{
+	if (sqrt_able)
+		return GestureSqrt((d1->other.x-d2->other.x)*(d1->other.x-d2->other.x) + (d1->other.y-d2->other.y)*(d1->other.y-d2->other.y));
+	else
+		return (d1->other.x-d2->other.x)*(d1->other.x-d2->other.x) + (d1->other.y-d2->other.y)*(d1->other.y-d2->other.y);
+}
+
+static void ChangeXY(void)
+{
+	int i;
+
+	for (i = 0; i < gesture_num && i < GESTURE_BUF_SIZE; i++)
+		gesture_buf[i].all = ((gesture_buf[i].all & 0xfff) << 16)
+			+ ((gesture_buf[i].all >> 16) & 0xffff)
+			+ (gesture_buf[i].all & GESTURE_MARK);
+}
+
+static int GesturePush(union GESTURE_POINT_TYPE *data)
+{
+	union GESTURE_POINT_TYPE d;
+
+	d.all = data->all & (0xffff0fff | GESTURE_MARK);
+	if (gesture_num >= GESTURE_BUF_SIZE)
+		return FALSE;
+	if (gesture_flag & 0x2)
+		d.all = ((drv_num_nokey * 64 - (d.all >> 16)) << 16) + (d.all & 0xffff)
+			+ (d.all & GESTURE_MARK);
+	if (gesture_flag & 0x4)
+		d.all = (d.all & 0xffff0000) + ((sen_num_nokey * 64 - (d.all & 0xffff)) & 0xffff)
+			+ (d.all & GESTURE_MARK);
+	if (gesture_flag & 0x8)
+		d.all = ((d.all & 0xfff) << 16) + ((d.all >> 16) & 0xfff)
+			+ (d.all & GESTURE_MARK);
+	if (gesture_num == 0) {
+		gesture_buf[gesture_num++].all = d.all;
+		return TRUE;
+	}
+	if (GestureDistance(&d, &gesture_buf[gesture_num-1], TRUE) <= gesture_dis_min)
+		return FALSE;
+	gesture_buf[gesture_num++].all = d.all;
+	return TRUE;
+}
+
+static void GestureInit(void)
+{
+	int i;
+
+	gesture_num_last = gesture_num;
+	gesture_num = 0;
+	gesture_deal = FALSE;
+	if (gesture_dis_min < 0 || gesture_dis_min > 64)
+		gesture_dis_min = 2;
+	for (i = 0; i < 5; i++) {
+		multi_x[i].count = 0;
+		multi_o[i].count = 0;
+	}
+}
+
+static int GestureLRUD(void)
+{
+	int x1, y1, x2, y2, i;
+	int x_max, x_min, y_max, y_min;
+	int flag3 = 0;
+	int middle_x;
+	int middle_y;
+	int min_scale = 5;
+	int start = gesture_num / 8;
+	int end = gesture_num - 1 - start * 2;
+	int x_s, y_s;
+	int ret = FALSE;
+	int n = 0;
+
+	if (gesture_deal & GESTURE_XY) {
+		gesture_deal &= ~GESTURE_XY;
+		ChangeXY();
+	}
+	if ((gesture_deal & GESTURE_LRUD) == 0)
+		return FALSE;
+	gesture_deal &= ~GESTURE_LRUD;
+	/* hundreds of the scales: how far a stroke may leave its line */
+	x_s = x_scale > 100 ? x_scale % 100 : x_scale;
+	y_s = y_scale > 100 ? y_scale % 100 : y_scale;
+	x1 = gesture_buf[start].other.x;
+	y1 = gesture_buf[start].other.y;
+	x_max = x_min = x1;
+	y_max = y_min = y1;
+	x2 = gesture_buf[end].other.x;
+	y2 = gesture_buf[end].other.y;
+	middle_x = (x1 + x2) / 2;
+	middle_y = (y1 + y2) / 2;
+	for (i = start + 1; i <= end; i++) {
+		if (abs(gesture_buf[i].other.x-middle_x) < (int)sen_num_nokey * 64 / x_s)
+			flag3 |= 0x1;
+		else
+			flag3 |= 0x2;
+		if (abs(gesture_buf[i].other.y-middle_y) < (int)drv_num_nokey * 64 / y_s)
+			flag3 |= (0x1 << 4);
+		else
+			flag3 |= (0x2 << 4);
+		if ((int)gesture_buf[i].other.x-(int)gesture_buf[i-1].other.x > min_scale)
+			flag3 |= (0x1 << 8);
+		else if ((int)gesture_buf[i].other.x-(int)gesture_buf[i-1].other.x < -min_scale)
+			flag3 |= (0x2 << 8);
+		if ((int)gesture_buf[i].other.y-(int)gesture_buf[i-1].other.y > min_scale)
+			flag3 |= (0x1 << 12);
+		else if ((int)gesture_buf[i].other.y-(int)gesture_buf[i-1].other.y < -min_scale)
+			flag3 |= (0x2 << 12);
+		if (gesture_buf[i].other.x > x_max)
+			x_max = gesture_buf[i].other.x;
+		if (gesture_buf[i].other.x < x_min)
+			x_min = gesture_buf[i].other.x;
+		if (gesture_buf[i].other.y > y_max)
+			y_max = gesture_buf[i].other.y;
+		if (gesture_buf[i].other.y < y_min)
+			y_min = gesture_buf[i].other.y;
+	}
+	if (flag3 == 0x2031 || flag3 == 0x2131
+			|| flag3 == 0x2231 || flag3 == 0x2331) {
+		if (y_scale / 100 == 0 || x_max - x_min < y_scale / 100 * 64)
+			ret = 0xa1fc;
+	} else if (flag3 == 0x1031 || flag3 == 0x1131
+			|| flag3 == 0x1231 || flag3 == 0x1331) {
+		if (y_scale / 100 == 0 || x_max - x_min < y_scale / 100 * 64)
+			ret = 0xa1fd;
+	} else if (flag3 == 0x213 || flag3 == 0x1213 || flag3 == 0x2213) {
+		if (x_scale / 100 == 0 || y_max - y_min < x_scale / 100 * 64)
+			ret = 0xa1fb;
+	} else if (flag3 == 0x113 || flag3 == 0x1113
+			|| flag3 == 0x2113 || flag3 == 0x3113) {
+		if (x_scale / 100 == 0 || y_max - y_min < x_scale / 100 * 64)
+			ret = 0xa1fa;
+	}
+	if (ret == FALSE)
+		return FALSE;
+	for (i = 0; i < gesture_num; i++)
+		n += (gesture_buf[i].all >> 13) & 1;
+	if (n > 3 && n >= gesture_num / 2)
+		ret -= 4;
+	return ret;
+}
+
+static int GestureMulti(unsigned int *data_in)
+{
+	union GESTURE_POINT_TYPE *data = (union GESTURE_POINT_TYPE *)data_in;
+	union GESTURE_POINT_TYPE centre;
+	int n = 0;
+	int sum_x = 0, sum_y = 0, s = 0;
+	int i;
+	int msc, mse, msi; /*multi_set_count, effective, invalid*/
+
+	if (multi_set == 0) {
+		msc = 5;
+		mse = 8;
+		msi = 16;
+	} else {
+		msc = (multi_set >> 0) & 0xff;
+		mse = (multi_set >> 8) & 0xff;
+		msi = (multi_set >> 16) & 0xff;
+	}
+	for (i = 0; i < POINT_MAX; i++) {
+		if (data[i].all == 0)
+			continue;
+		n++;
+		sum_x += data[i].other.x;
+		sum_y += data[i].other.y;
+	}
+	if (n == 0) {
+		s = FALSE;
+		if (multi_x[5-1].count >= 0 && multi_x[4-1].count >= 0 &&
+				multi_x[5-1].count + multi_x[4-1].count >= msc)
+			s |= 0xbacf;
+		if (multi_o[5-1].count >= 0 && multi_o[4-1].count >= 0 &&
+				multi_o[5-1].count + multi_o[4-1].count >= msc)
+			s |= 0xb7d6;
+		if (s != 0xbacf && s != 0xb7d6)
+			s = FALSE;
+		for (i = 0; i < 5; i++) {
+			multi_x[i].count = 0;
+			multi_o[i].count = 0;
+		}
+		return s;
+	}
+	if (n == 1 || n > 5)
+		return FALSE;
+	sum_x /= n;
+	sum_y /= n;
+	centre.all = 0;
+	centre.other.x = sum_x;
+	centre.other.y = sum_y;
+	s = 0;
+	for (i = 0; i < POINT_MAX; i++) {
+		if (data[i].all == 0)
+			continue;
+		s += GestureDistance(&data[i], &centre, TRUE);
+	}
+	s /= n;
+	n--;
+	while (1) {
+		if (multi_x[n].count == 0) {
+			multi_x[n].count++;
+			multi_x[n].dis = s;
+			break;
+		}
+		if (multi_x[n].count < 0)
+			break;
+		if (s > multi_x[n].dis + msi) {
+			multi_x[n].count = -1;
+			break;
+		}
+		if (s + mse < multi_x[n].dis) {
+			multi_x[n].count++;
+			multi_x[n].dis = s;
+			break;
+		}
+		break;
+	}
+	while (1) {
+		if (multi_o[n].count == 0) {
+			multi_o[n].count++;
+			multi_o[n].dis = s;
+			break;
+		}
+		if (multi_o[n].count < 0)
+			break;
+		if (s + msi < multi_o[n].dis) {
+			multi_o[n].count = -1;
+			break;
+		}
+		if (s > multi_o[n].dis + mse) {
+			multi_o[n].count++;
+			multi_o[n].dis = s;
+			break;
+		}
+		break;
+	}
+
+	return FALSE;
+}
+
+static int GestureMain(unsigned int data_coor[], unsigned int num)
+{
+	union GESTURE_POINT_TYPE point;
+
+	gesture_deal = FALSE;
+	if (data_coor == NULL)
+		return FALSE;
+	if (gesture_dis_min == 0)
+		return FALSE;
+	gesture_multi = GestureMulti(data_coor);
+	if (gesture_multi) {
+		gesture_deal = GESTURE_DEAL;
+		return TRUE;
+	}
+	if (num == 0) {
+		if (gesture_num == 0)
+			return FALSE;
+		if (gesture_num <= 8) {
+			GestureInit();
+			return FALSE;
+		}
+		gesture_deal = GESTURE_ALL;
+		return TRUE;
+	} else if (gesture_num < 0)
+		return FALSE;
+	if (num == 1 && data_coor[0] != 0) {
+		GesturePush((union GESTURE_POINT_TYPE *)data_coor);
+	} else if (num == 1 && data_coor[1] != 0) {
+		point.all = (data_coor[1] & 0xffff0fff) | GESTURE_MARK;
+		GesturePush(&point);
+	} else if (num == 2 && data_coor[0] != 0 && data_coor[1] != 0) {
+		point.all = data_coor[0] & 0xffff0fff;
+		point.all = (((point.all + (data_coor[1] & 0xffff0fff)) / 2)
+			     & 0xffff0fff) | GESTURE_MARK;
+		GesturePush(&point);
+	} else {
+		gesture_num = -1;
+	}
+	return FALSE;
+}
+
+static int GestureStretch(void)
+{
+	unsigned int x_max = 0, x_min = 0xffff, y_max = 0, y_min = 0xffff;
+	int i;
+	int n = 0;
+
+	if (gesture_num >= GESTURE_BUF_SIZE)
+		return FALSE;
+	for (i = 0; i < gesture_num; i++) {
+		if (gesture_buf[i].other.x > x_max)
+			x_max = gesture_buf[i].other.x;
+		if (gesture_buf[i].other.x < x_min)
+			x_min = gesture_buf[i].other.x;
+		if (gesture_buf[i].other.y > y_max)
+			y_max = gesture_buf[i].other.y;
+		if (gesture_buf[i].other.y < y_min)
+			y_min = gesture_buf[i].other.y;
+		n += (gesture_buf[i].all >> 13) & 1;
+	}
+	if (n > gesture_num / 4 || n > 4)
+		return FALSE;
+	if (x_max <= x_min + gesture_min_x || y_max <= y_min + gesture_min_y)
+		return FALSE;
+	if (gesture_rate) {
+		if ((x_max - x_min) * 100 / (y_max - y_min) < gesture_rate)
+			return FALSE;
+		if ((y_max - y_min) * 100 / (x_max - x_min) < gesture_rate)
+			return FALSE;
+	}
+	for (i = 0; i < gesture_num; i++) {
+		gesture_buf[i].other.x = (gesture_buf[i].other.x - x_min) * GESTURE_SIZE_REFE / (x_max - x_min);
+		gesture_buf[i].other.y = (gesture_buf[i].other.y - y_min) * GESTURE_SIZE_REFE / (y_max - y_min);
+	}
+
+	return TRUE;
+}
+
+static int GestureLength(void)
+{
+	int i;
+	int len = 0;
+
+	for (i = 1; i < gesture_num; i++)
+		len += GestureDistance(&gesture_buf[i], &gesture_buf[i-1], TRUE);
+
+	return len;
+}
+
+static void GestureStandard(void)
+{
+	int i, n, t;
+	int len_now = 0;
+	int len_his = 0;
+	int len_total = GestureLength();
+
+	gesture_standard[0].all = gesture_buf[0].all & 0x0fffffff;
+	gesture_standard[GESTURE_SIZE_NUM - 1].all = gesture_buf[gesture_num - 1].all & 0x0fffffff;
+	for (i = 1, n = 0; i < GESTURE_SIZE_NUM-1; i++) {
+		while (++n < gesture_num) {
+			len_now = GestureDistance(&gesture_buf[n], &gesture_buf[n - 1], TRUE);
+			len_his += len_now;
+			if (len_his*(GESTURE_SIZE_NUM-1) >= len_total*i)
+				break;
+		}
+		if (n >= gesture_num || len_now == 0)
+			break;
+		gesture_standard[i].all = 0;
+		t = (int)gesture_buf[n-1].other.x
+			+ ((int)gesture_buf[n].other.x -  (int)gesture_buf[n-1].other.x)
+			* ((int)len_total*i/(GESTURE_SIZE_NUM-1) - (int)len_his + (int)len_now)
+			/ (int)len_now
+			;
+		if (t < 0)
+			t = 0;
+		gesture_standard[i].other.x = t;
+		t = (int)gesture_buf[n-1].other.y
+			+ ((int)gesture_buf[n].other.y -  (int)gesture_buf[n-1].other.y)
+			* ((int)len_total*i/(GESTURE_SIZE_NUM-1) - (int)len_his + (int)len_now)
+			/ (int)len_now
+			;
+		if (t < 0)
+			t = 0;
+		gesture_standard[i].other.y = t;
+		n--;
+		len_his -= len_now;
+	}
+}
+
+static int GestureModel(const struct GESTURE_MODEL_TYPE *model, int len, int threshold, int *out)
+{
+	int offset[] = {-2, -1, 0, 1, 2};
+	int ret_offset;
+	int i, j, k, n;
+	int min, min_n;
+	union GESTURE_POINT_TYPE model_coor;
+
+	if (model == NULL || threshold <= 0 || len <= 0) {
+		*out = 0x7fffffff;
+		return 0x7fffffff;
+	}
+	min = 0x7fffffff;
+	min_n = 0;
+	for (j = 0; j < len; j++) {
+		for (k = 0; k < ARRAY_SIZE(offset); k++) {
+			n = 0;
+			ret_offset = 0;
+			for (i = 0; i < GESTURE_SIZE_NUM; i++) {
+				if (i + offset[k] < 0 || i+offset[k] >= GESTURE_SIZE_NUM)
+					continue;
+				if ((i&1) == 0)
+					model_coor.all = model[j].coor[i / 2] & 0x00ff00ff;
+				else
+					model_coor.all = (model[j].coor[i / 2] >> 8) & 0x00ff00ff;
+				ret_offset += GestureDistance(&gesture_standard[i+offset[k]], &model_coor, FALSE);
+				n++;
+			}
+			if (n == 0)
+				continue;
+			ret_offset = ret_offset / n * model[j].coe / 0x10;
+			if (ret_offset < min) {
+				min_n = j;
+				min = ret_offset;
+			}
+		}
+	}
+	if (min < threshold)
+		*out = model[min_n].out;
+	else
+		*out = 0x7fffffff;
+
+	return min;
+}
+
+static void GestureSet(unsigned int conf[])
+{
+	if (conf == NULL)
+		return;
+	if (conf[0] >= 0 && conf[0] <= 64)
+		gesture_dis_min = conf[0];
+	else
+		gesture_dis_min = 0;
+	if (conf[1] != 0)
+		gesture_threshold[0] = conf[1];
+	else
+		gesture_threshold[0] = 0xfff;
+	gesture_threshold[1] = conf[2];
+	x_scale = (conf[3] == 0) ? 4 : conf[3];
+	y_scale = (conf[4] == 0) ? 4 : conf[4];
+	if (conf[5] == 0) {
+		double_down = 2;
+		double_up = 30;
+	} else {
+		double_down = conf[5] & 0xffff;
+		double_up = conf[5] >> 16;
+	}
+	multi_set = conf[6];
+	gesture_flag = conf[7];
+	if (conf[9] == 0) {
+		gesture_min_x = 64*2;
+		gesture_min_y = 64*3;
+	} else {
+		gesture_min_x = conf[9] & 0xffff;
+		gesture_min_y = conf[9] >> 16;
+	}
+	gesture_rate = conf[10];
+}
+
+static void GestureOrientation(int ori)
+{
+	int i, t;
+
+	if (ori == 0)
+		return;
+	if (ori == 2) {
+		for (i = 0; i < GESTURE_SIZE_NUM; i++) {
+			t = GESTURE_SIZE_REFE - gesture_standard[i].other.x;
+			gesture_standard[i].other.x = gesture_standard[i].other.y;
+			gesture_standard[i].other.y = t;
+		}
+	} else if (ori == 1 || ori == 3) {
+		for (i = 0; i < GESTURE_SIZE_NUM; i++) {
+			gesture_standard[i].other.x = GESTURE_SIZE_REFE - gesture_standard[i].other.x;
+			gesture_standard[i].other.y = GESTURE_SIZE_REFE - gesture_standard[i].other.y;
+		}
+	} else if (ori == 4) {
+		for (i = 0; i < GESTURE_SIZE_NUM; i++) {
+			t = GESTURE_SIZE_REFE - gesture_standard[i].other.y;
+			gesture_standard[i].other.y = gesture_standard[i].other.x;
+			gesture_standard[i].other.x = t;
+		}
+	}
+}
+
+static int GestureDeal(void)
+{
+	int i, j;
+	int gesture_out[2];
+	int gesture_val[2];
+	int gl[4];
+	int gv[4];
+	int gesture_value;
+
+	while (1) {
+		if (gesture_last)
+			break;
+		gesture_last = gesture_multi;
+		if (gesture_last)
+			break;
+		gesture_last = double_click;
+		if (gesture_last)
+			break;
+		if (gesture_deal & GESTURE_XY) {
+			gesture_deal &= ~GESTURE_XY;
+			ChangeXY();
+		}
+		if ((gesture_deal & GESTURE_DEAL) == 0)
+			return FALSE;
+		gesture_deal &= ~GESTURE_DEAL;
+		if ((gesture_flag & 0x100) == 0) {
+			gesture_last = GestureLRUD();
+			if (gesture_last)
+				break;
+		}
+		if (gesture_threshold[0] == 1 && gesture_threshold[1] == 1)
+			break;
+		if (GestureStretch() == FALSE) {
+			if (gesture_flag & 0x100)
+				gesture_last = GestureLRUD();
+			break;
+		}
+		GestureStandard();
+		for (j = 0; j < 4; j++) {
+			gv[j] = 0x7fffffff;
+			GestureOrientation(j);
+			if (((gesture_flag & 0xf0) == 0 && j == 0)
+				|| ((gesture_flag & 0xf0) != 0 && (gesture_flag & (0x10 << j)) != 0)) {
+				gesture_val[0] =  GestureModel(model_default, sizeof(model_default)
+						/ sizeof(model_default[0]), gesture_threshold[0],
+						&gesture_out[0]);
+				gesture_val[1] =  GestureModel(model_extern, model_extern_len,
+						gesture_threshold[1], &gesture_out[1]);
+				for (i = 0; i < 2; i++) {
+					if (gesture_val[i] <= gv[j]) {
+						gv[j] = gesture_val[i];
+						gl[j] = gesture_out[i];
+					}
+				}
+			}
+		}
+		gesture_value = 0x7fffffff;
+		for (j = 0; j < 4; j++) {
+			if (gl[j] >= 'A' && gl[j] <= 'Z' && gv[j] < gesture_value) {
+				gesture_value = gv[j];
+				gesture_last = gl[j];
+			}
+		}
+		if (gesture_value < 0x7fffffff)
+			break;
+		if (gesture_flag & 0x100) {
+			gesture_last = GestureLRUD();
+			if (gesture_last)
+				break;
+		}
+		for (j = 0; j < 4; j++) {
+			if (gv[j] < gesture_value) {
+				gesture_value = gv[j];
+				gesture_last = gl[j];
+			}
+		}
+		break;
+	}
+	GestureInit();
+	i = gesture_last;
+	gesture_last = 0;
+
+	return i;
+}
+
+int gsl_obtain_gesture(void)
+{
+	return GestureDeal();
+}
+
+void gsl_GestureExtern(const struct GESTURE_MODEL_TYPE *model, int len)
+{
+	model_extern = model;
+	model_extern_len = len;
+}
+
+void gsl_GestureExternInt(unsigned int *model, int len)
+{
+	model_extern = (const struct GESTURE_MODEL_TYPE *)model;
+	model_extern_len = len;
+}
+
+unsigned int gsl_GestureBuffer(unsigned int **buf)
+{
+	int i;
+
+	if (gesture_num_last >= GESTURE_BUF_SIZE)
+		gesture_num_last = GESTURE_BUF_SIZE - 1;
+	for (i = 0; i < gesture_num_last; i++)
+		gesture_buf[i].all = ScreenResolution((union gsl_POINT_TYPE *)(&gesture_buf[i].all));
+
+	*buf = &(gesture_buf[0].all);
+
+	return gesture_num_last;
+}
