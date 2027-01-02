@@ -299,7 +299,7 @@ unsigned int hl7005_config_interface(unsigned char reg_num, unsigned char val,
 	if (reg_num == HL7005_CON1 && val && MASK == 1) {
 		i = 0;
 again:
-		hl7005_read_byte(HL7005_CON1, &opa_reg, 1);
+		ret = hl7005_read_byte(HL7005_CON1, &opa_reg, 1);
 		if (!(opa_reg & 0x01)) {
 			udelay(2000);
 			ret = hl7005_write_byte(HL7005_CON1, &hl7005_reg, 2);
@@ -709,7 +709,7 @@ static int hl7005_set_current(struct charger_device *chg_dev, u32 current_value)
 					array_size, current_value);
 			register_value = charging_parameter_to_value(CSTH_41,
 					array_size, set_chr_current);
-			break;
+			hl7005_set_iocharge(register_value); break;
 		case 0x52:
 		case 0x54:
 			if (current_value > 1350000 &&
@@ -726,23 +726,23 @@ static int hl7005_set_current(struct charger_device *chg_dev, u32 current_value)
 					array_size, current_value);
 			register_value = charging_parameter_to_value(CSTH_5X,
 					array_size, set_chr_current) * 2;
-			break;
+			hl7005_set_iocharge(register_value); break;
 		case 0xf0:
 			array_size = ARRAY_SIZE(CSTH_F0);
 			set_chr_current = bmt_find_closest_level(CSTH_F0,
 					array_size, current_value);
 			register_value = charging_parameter_to_value(CSTH_F0,
 					array_size, set_chr_current) * 2;
-			break;
+			hl7005_set_iocharge(register_value); break;
 		default:
 			array_size = ARRAY_SIZE(CSTH);
 			set_chr_current = bmt_find_closest_level(CSTH,
 					array_size, current_value);
 			register_value = charging_parameter_to_value(CSTH,
 					array_size, set_chr_current) * 2;
-			break;
+			hl7005_set_iocharge(register_value); break;
 		}
-		hl7005_set_iocharge(register_value);
+
 	}
 
 	return status;
