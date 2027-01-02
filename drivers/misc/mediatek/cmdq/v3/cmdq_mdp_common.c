@@ -1307,7 +1307,6 @@ s32 cmdq_mdp_handle_flush(struct cmdqRecStruct *handle)
 		cmdq_pkt_perf_end(handle->pkt);
 
 #ifndef CONFIG_MTK_IN_HOUSE_TEE_SUPPORT
-
 #if defined(CONFIG_MTK_SEC_VIDEO_PATH_SUPPORT) || \
 	defined(CONFIG_MTK_CAM_SECURITY_SUPPORT)
 	if (handle->secData.is_secure) {

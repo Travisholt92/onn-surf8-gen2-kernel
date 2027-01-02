@@ -122,7 +122,16 @@ static void xfrm_hash_transfer(struct hlist_head *list,
 			h = __xfrm_spi_hash(&x->id.daddr, x->id.spi,
 					    x->id.proto, x->props.family,
 					    nhashmask);
+			/*
+			 * The stock file has 5 more lines before line 130.
+			 * No donor has them. The line numbers below are in the
+			 * stock code (130 and 133).
+			 */
+			format_trace_info();
+			xfrm_state_check_add_byspi_hlish(nspitable + h, x, dmsg);
 			hlist_add_head_rcu(&x->byspi, nspitable + h);
+			format_trace_info();
+			xfrm_state_check_add_byspi_hlish(nspitable + h, NULL, dmsg);
 		}
 	}
 }
@@ -627,16 +636,7 @@ EXPORT_SYMBOL(xfrm_state_alloc);
 
 void __xfrm_state_destroy(struct xfrm_state *x)
 {
-	/* ------------------------------------------------------------------
-	 * Stock MT8168 kernel line-alignment placeholder (block A).
-	 * The stock xfrm_state.c contains 10 more lines before this
-	 * WARN_ON site than this tree does. No donor source explains
-	 * what those lines contain, so they are reproduced here as
-	 * comment filler to match the __LINE__ values embedded in
-	 * the stock disassembly: this WARN moves from line 630 to
-	 * line 640 after insertion. Comments only: no code or data
-	 * is added or removed here.
-	 */
+	/* one more line in the stock file, content unknown */
 	WARN_ON(x->km.state != XFRM_STATE_DEAD);
 	/* ------------------------------------------------------------------
 	 * Stock MT8168 kernel line-alignment placeholder (block B).

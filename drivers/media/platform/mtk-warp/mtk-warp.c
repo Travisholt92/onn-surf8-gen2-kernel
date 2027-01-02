@@ -189,6 +189,10 @@ static void worker(struct work_struct *work)
 
 	src_buf = v4l2_m2m_next_src_buf(ctx->fh.m2m_ctx);
 	dst_buf = v4l2_m2m_next_dst_buf(ctx->fh.m2m_ctx);
+	if (!src_buf || !dst_buf) {
+		v4l2_err(&ctx->warp->v4l2_dev, "null buffer pointer");
+		return;
+	}
 
 	src_dma = vb2_dma_contig_plane_dma_addr(src_buf, 0);
 	dst_dma = vb2_dma_contig_plane_dma_addr(dst_buf, 0);

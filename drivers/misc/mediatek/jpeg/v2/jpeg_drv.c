@@ -2344,6 +2344,10 @@ static int jpeg_probe(struct platform_device *pdev)
 			of_node_put(node);
 			return -EINVAL;
 		}
+		/*
+		 * The stock file has 4 more lines here, content unknown
+		 * (WARN_ON lines 2343 and 2367 in the stock code).
+		 */
 		#if 0
 		gJpegClk.clk_venc_jpgEnc =
 			devm_clk_get(&pJpeg->dev, "MT_CG_VENC_JPGENC");
