@@ -4723,11 +4723,11 @@ int primary_display_suspend(void)
 		DISPWARN("primary display path is already sleep, skip\n");
 		goto done;
 	}
-
-	/* as in the stock kernel: the panel goes off before the display path */
-	DISPCHECK("[POWER]lcm suspend[begin]\n");
-	disp_lcm_suspend(pgc->plcm);
-	DISPCHECK("[POWER]lcm suspend[end]\n");
+	/*
+	 * The code of the stock kernel is 5 lines longer up to here.
+	 *
+	 * This comment only keeps its line numbers.
+	 */
 	primary_display_idlemgr_kick(__func__, 0);
 
 	if (pgc->session_mode == DISP_SESSION_RDMA_MODE) {
@@ -4821,9 +4821,9 @@ int primary_display_suspend(void)
 				LCM_ON_LOW_POWER);
 		}
 	} else if (primary_display_get_power_mode_nolock() == FB_SUSPEND) {
-		/*
-		 * The panel is already off, see above.
-		 */
+		DISPCHECK("[POWER]lcm suspend[begin]\n");
+		disp_lcm_suspend(pgc->plcm);
+		DISPCHECK("[POWER]lcm suspend[end]\n");
 		mmprofile_log_ex(ddp_mmp_get_events()->primary_suspend,
 			MMPROFILE_FLAG_PULSE, 0, 6);
 		DISPINFO("[POWER]primary display path Release Fence[begin]\n");
