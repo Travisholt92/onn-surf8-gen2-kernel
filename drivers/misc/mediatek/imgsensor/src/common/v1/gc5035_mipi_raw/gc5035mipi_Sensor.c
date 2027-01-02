@@ -44,7 +44,7 @@ static struct gc5035_otp_t gc5035_otp_data;
 
 static struct imgsensor_info_struct imgsensor_info = {
 	.sensor_id = GC5035_SENSOR_ID,
-	.checksum_value = 0xdc9f7d95,
+	.checksum_value = 0xcde448ca,
 
 	.pre = {
 		.pclk = 87600000,
@@ -678,7 +678,7 @@ static kal_uint8 gc5035_otp_identify(void)
 	write_cmos_sensor(0xfe, 0x02);
 	write_cmos_sensor(0x67, 0xc0);
 	write_cmos_sensor(0x59, 0x3f);
-	write_cmos_sensor(0x55, 0x80);
+	write_cmos_sensor(0x55, 0x84);
 	write_cmos_sensor(0x65, 0x80);
 	write_cmos_sensor(0x66, 0x03);
 	write_cmos_sensor(0xfe, 0x00);
@@ -706,7 +706,7 @@ static void gc5035_otp_function(void)
 	write_cmos_sensor(0xfe, 0x02);
 	write_cmos_sensor(0x67, 0xc0);
 	write_cmos_sensor(0x59, 0x3f);
-	write_cmos_sensor(0x55, 0x80);
+	write_cmos_sensor(0x55, 0x84);
 	write_cmos_sensor(0x65, 0x80);
 	write_cmos_sensor(0x66, 0x03);
 	write_cmos_sensor(0xfe, 0x00);
@@ -1027,16 +1027,16 @@ static void sensor_init(void)
 	write_cmos_sensor(0x1a, 0x1a);
 	write_cmos_sensor(0x1f, 0x11);
 	write_cmos_sensor(0x20, 0x10);
-	write_cmos_sensor(0x46, 0xe3);
+	write_cmos_sensor(0x46, 0x83);
 	write_cmos_sensor(0x4a, 0x04);
 	write_cmos_sensor(0x54, GC5035_RSTDUMMY1);
 	write_cmos_sensor(0x62, 0x00);
-	write_cmos_sensor(0x72, 0xcf);
-	write_cmos_sensor(0x73, 0xc9);
+	write_cmos_sensor(0x72, 0x8f);
+	write_cmos_sensor(0x73, 0x89);
 	write_cmos_sensor(0x7a, 0x05);
 	write_cmos_sensor(0x7d, 0xcc);
 	write_cmos_sensor(0x90, 0x00);
-	write_cmos_sensor(0xce, 0x98);
+	write_cmos_sensor(0xce, 0x18);
 	write_cmos_sensor(0xd0, 0xb2);
 	write_cmos_sensor(0xd2, 0x40);
 	write_cmos_sensor(0xe6, 0xe0);
@@ -1093,7 +1093,7 @@ static void sensor_init(void)
 	write_cmos_sensor(0x4d, 0x00);
 	write_cmos_sensor(0x4e, 0x3c);
 	write_cmos_sensor(0x44, 0x08);
-	write_cmos_sensor(0x48, 0x01);
+	write_cmos_sensor(0x48, 0x02);
 
 	/* Crop */
 	write_cmos_sensor(0xfe, 0x01);
@@ -1187,7 +1187,7 @@ static void preview_setting(void)
 	write_cmos_sensor(0xd5, 0xf0);
 	write_cmos_sensor(0x97, 0x20);
 	write_cmos_sensor(0x1f, 0x19);
-	write_cmos_sensor(0xce, 0x9b);
+	write_cmos_sensor(0xce, 0x18);
 	write_cmos_sensor(0xd0, 0xb3);
 	write_cmos_sensor(0xfe, 0x02);
 	write_cmos_sensor(0x14, 0x02);
@@ -1306,7 +1306,7 @@ static void capture_setting(kal_uint16 currefps)
 	write_cmos_sensor(0xd5, 0xfc);
 	write_cmos_sensor(0x97, 0x28);
 	write_cmos_sensor(0x1f, 0x11);
-	write_cmos_sensor(0xce, 0x98);
+	write_cmos_sensor(0xce, 0x18);
 	write_cmos_sensor(0xd0, 0xb2);
 	write_cmos_sensor(0xfe, 0x02);
 	write_cmos_sensor(0x14, 0x01);
@@ -1418,7 +1418,7 @@ static void normal_video_setting(kal_uint16 currefps)
 	write_cmos_sensor(0xd5, 0xf0);
 	write_cmos_sensor(0x97, 0x20);
 	write_cmos_sensor(0x1f, 0x19);
-	write_cmos_sensor(0xce, 0x9b);
+	write_cmos_sensor(0xce, 0x18);
 	write_cmos_sensor(0xd0, 0xb3);
 	write_cmos_sensor(0xfe, 0x02);
 	write_cmos_sensor(0x14, 0x02);
@@ -1532,7 +1532,7 @@ static void hs_video_setting(void)
 	write_cmos_sensor(0xd5, 0xf0);
 	write_cmos_sensor(0x97, 0x20);
 	write_cmos_sensor(0x1f, 0x19);
-	write_cmos_sensor(0xce, 0x9b);
+	write_cmos_sensor(0xce, 0x18);
 	write_cmos_sensor(0xd0, 0xb3);
 	write_cmos_sensor(0xfe, 0x02);
 	write_cmos_sensor(0x14, 0x02);
@@ -1649,7 +1649,7 @@ static void slim_video_setting(void)
 	write_cmos_sensor(0xd5, 0xf0);
 	write_cmos_sensor(0x97, 0x20);
 	write_cmos_sensor(0x1f, 0x19);
-	write_cmos_sensor(0xce, 0x9b);
+	write_cmos_sensor(0xce, 0x18);
 	write_cmos_sensor(0xd0, 0xb3);
 	write_cmos_sensor(0xfe, 0x02);
 	write_cmos_sensor(0x14, 0x02);
@@ -1681,7 +1681,7 @@ static void slim_video_setting(void)
 	/* Crop */
 	write_cmos_sensor(0xfe, 0x01);
 	write_cmos_sensor(0x91, 0x00);
-	write_cmos_sensor(0x92, 0x0a);
+	write_cmos_sensor(0x92, 0x82);
 	write_cmos_sensor(0x93, 0x00);
 	write_cmos_sensor(0x94, 0x0b);
 	write_cmos_sensor(0x95, 0x02);
@@ -2266,11 +2266,6 @@ static kal_uint32 get_default_framerate_by_scenario(
 {
 	cam_pr_debug("scenario_id = %d\n", scenario_id);
 
-	if (framerate == NULL) {
-		cam_pr_debug("---- framerate is NULL ---- check here\n");
-		return ERROR_NONE;
-	}
-	spin_lock(&imgsensor_drv_lock);
 	switch (scenario_id) {
 	case MSDK_SCENARIO_ID_CAMERA_PREVIEW:
 		*framerate = imgsensor_info.pre.max_framerate;
@@ -2290,27 +2285,7 @@ static kal_uint32 get_default_framerate_by_scenario(
 	default:
 		break;
 	}
-	spin_unlock(&imgsensor_drv_lock);
 
-	return ERROR_NONE;
-}
-
-
-static kal_uint32 streaming_control(kal_bool enable)
-{
-	cam_pr_debug("streaming_enable(0=Sw Standby,1=streaming): %d\n",
-		enable);
-	if (enable) {
-		/* MIPI */
-		write_cmos_sensor(0xfe, 0x00);
-		write_cmos_sensor(0x3e, 0x91); /*Stream on */
-	} else {
-		/* MIPI */
-		write_cmos_sensor(0xfe, 0x00);
-		write_cmos_sensor(0x3e, 0x01); /*Stream off */
-	}
-
-	mdelay(10);
 	return ERROR_NONE;
 }
 
@@ -2328,11 +2303,6 @@ static kal_uint32 feature_control(
 	struct SENSOR_WINSIZE_INFO_STRUCT *wininfo;
 	MSDK_SENSOR_REG_INFO_STRUCT *sensor_reg_data =
 		(MSDK_SENSOR_REG_INFO_STRUCT *)feature_para;
-
-	if (feature_para == NULL) {
-		cam_pr_debug(" ---- %s ---- error params1\n", __func__);
-		return ERROR_NONE;
-	}
 
 	cam_pr_debug("feature_id = %d\n", feature_id);
 
