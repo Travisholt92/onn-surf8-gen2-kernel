@@ -129,7 +129,7 @@ static void backlight_debug_log(int level, int mappingLevel)
 	ret = sprintf(buffer + strlen(buffer), "T:%lld.%ld,L:%d map:%d    ",
 		cur_time_display, cur_time_mod/1000000, level, mappingLevel);
 	if (ret < 0)
-		goto out;
+		return;
 
 	count++;
 
@@ -139,7 +139,6 @@ static void backlight_debug_log(int level, int mappingLevel)
 		buffer[strlen("Set Backlight directly ")] = '\0';
 	}
 
-out:
 	last_time = sched_clock();
 }
 

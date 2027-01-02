@@ -335,7 +335,7 @@ static int compat_get_ion_mm_buf_debug_info_set(
 	err = get_user(handle, &data32->handle);
 	err |= put_user(handle, &data->handle);
 	for (i = 0; i < ION_MM_DBG_NAME_LEN; i++) {
-		err = get_user(dbg_name, &data32->dbg_name[i]);
+		err |= get_user(dbg_name, &data32->dbg_name[i]);
 		err |= put_user(dbg_name, &data->dbg_name[i]);
 	}
 	err |= get_user(value1, &data32->value1);
@@ -426,7 +426,7 @@ static int compat_put_ion_mm_buf_debug_info(
 	err = get_user(handle, &data->handle);
 	err |= put_user(handle, &data32->handle);
 	for (i = 0; i < ION_MM_DBG_NAME_LEN; i++) {
-		err = get_user(dbg_name, &data->dbg_name[i]);
+		err |= get_user(dbg_name, &data->dbg_name[i]);
 		err |= put_user(dbg_name, &data32->dbg_name[i]);
 	}
 	err |= get_user(value1, &data->value1);
@@ -632,10 +632,10 @@ static int compat_get_ion_sys_client_name(
 {
 	char name;
 
-	int i, err;
+	int i, err = 0;
 
 	for (i = 0; i < ION_MM_DBG_NAME_LEN; i++) {
-		err = get_user(name, &data32->name[i]);
+		err |= get_user(name, &data32->name[i]);
 		err |= put_user(name, &data->name[i]);
 	}
 
@@ -728,13 +728,13 @@ static int compat_get_ion_custom_data(
 		struct compat_ion_sys_data *sys_data32;
 		struct ion_sys_data *sys_data;
 
-		err = get_user(arg, &data32->arg);
+		err |= get_user(arg, &data32->arg);
 		sys_data32 = (struct compat_ion_sys_data *)compat_ptr(arg);
 		data_size = sizeof(*data) + sizeof(*sys_data);
 		sys_data = compat_alloc_user_space(data_size);
 		if (!sys_data)
 			return -EFAULT;
-		err = compat_get_ion_sys_data(sys_data32, sys_data);
+		err |= compat_get_ion_sys_data(sys_data32, sys_data);
 		err |= put_user((unsigned long)sys_data, &data->arg);
 		break;
 	}
@@ -743,13 +743,13 @@ static int compat_get_ion_custom_data(
 		struct compat_ion_mm_data *mm_data32;
 		struct ion_mm_data *mm_data;
 
-		err = get_user(arg, &data32->arg);
+		err |= get_user(arg, &data32->arg);
 		mm_data32 = (struct compat_ion_mm_data *)compat_ptr(arg);
 		data_size = sizeof(*data) + sizeof(*mm_data);
 		mm_data = compat_alloc_user_space(data_size);
 		if (!mm_data)
 			return -EFAULT;
-		err = compat_get_ion_mm_data(mm_data32, mm_data);
+		err |= compat_get_ion_mm_data(mm_data32, mm_data);
 		err |= put_user((unsigned long)mm_data, &data->arg);
 		break;
 	}
@@ -778,12 +778,12 @@ static int compat_put_ion_custom_data(
 		struct compat_ion_sys_data *sys_data32;
 		struct ion_sys_data *sys_data;
 
-		err = get_user(arg, &data32->arg);
+		err |= get_user(arg, &data32->arg);
 		sys_data32 = (struct compat_ion_sys_data *)compat_ptr(arg);
-		err = get_user(arg, &data->arg);
+		err |= get_user(arg, &data->arg);
 		sys_data = (struct ion_sys_data *)compat_ptr(arg);
 
-		err = compat_put_ion_sys_data(sys_data32, sys_data);
+		err |= compat_put_ion_sys_data(sys_data32, sys_data);
 		/* err |= put_user((unsigned long)sys_data32, &data32->arg); */
 		break;
 	}
@@ -792,12 +792,12 @@ static int compat_put_ion_custom_data(
 		struct compat_ion_mm_data *mm_data32;
 		struct ion_mm_data *mm_data;
 
-		err = get_user(arg, &data32->arg);
+		err |= get_user(arg, &data32->arg);
 		mm_data32 = (struct compat_ion_mm_data *)compat_ptr(arg);
-		err = get_user(arg, &data->arg);
+		err |= get_user(arg, &data->arg);
 		mm_data = (struct ion_mm_data *)compat_ptr(arg);
 
-		err = compat_put_ion_mm_data(mm_data32, mm_data);
+		err |= compat_put_ion_mm_data(mm_data32, mm_data);
 		/* err |= put_user((unsigned long)mm_data32, &data32->arg); */
 		break;
 	}
@@ -831,7 +831,7 @@ long compat_ion_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			return -EFAULT;
 		}
 
-		err = compat_get_ion_allocation_data(data32, data);
+		err |= compat_get_ion_allocation_data(data32, data);
 		if (err) {
 			IONMSG("COMPAT_ION_IOC_ALLOC get data fail!\n");
 			return err;
@@ -841,7 +841,7 @@ long compat_ion_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		if (ret)
 			IONMSG("COMPAT_ION_IOC_ALLOC unlocked_ioctl fail\n");
 
-		err = compat_put_ion_allocation_data(data32, data);
+		err |= compat_put_ion_allocation_data(data32, data);
 		if (err)
 			IONMSG("COMPAT_ION_IOC_ALLOC put fail! err=%d\n", err);
 
@@ -860,7 +860,7 @@ long compat_ion_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			return -EFAULT;
 		}
 
-		err = compat_get_ion_handle_data(data32, data);
+		err |= compat_get_ion_handle_data(data32, data);
 		if (err) {
 			IONMSG("COMPAT_ION_IOC_FREE get data fail!\n");
 			return err;
@@ -885,7 +885,7 @@ long compat_ion_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			return -EFAULT;
 		}
 
-		err = compat_get_ion_custom_data(data32, data);
+		err |= compat_get_ion_custom_data(data32, data);
 		if (err) {
 			IONMSG("COMPAT_ION_IOC_CUSTOM get data fail\n");
 			return err;
@@ -896,7 +896,7 @@ long compat_ion_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		if (ret)
 			IONMSG("COMPAT_ION_IOC_CUSTOM unlocked_ioctl fail\n");
 
-		err = compat_put_ion_custom_data(data32, data);
+		err |= compat_put_ion_custom_data(data32, data);
 		if (err)
 			IONMSG("COMPAT_ION_IOC_CUSTOM put data fail\n");
 		return ret ? ret : err;

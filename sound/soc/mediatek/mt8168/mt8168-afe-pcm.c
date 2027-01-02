@@ -3998,6 +3998,40 @@ static bool mt8168_afe_load_gasrc_iir_coeff_table(struct mtk_base_afe *afe,
 	return false;
 }
 
+/* rebuilt from the stock code: a back end with this name on the same front end */
+static struct snd_soc_dai *mt8168_afe_gasrc_find_be_dai(
+	struct snd_soc_pcm_runtime *be, const char *name)
+{
+	struct snd_soc_dpcm *fe_dpcm, *be_dpcm;
+	struct snd_soc_dai *cpu_dai;
+
+	list_for_each_entry(fe_dpcm,
+		&be->dpcm[SNDRV_PCM_STREAM_CAPTURE].fe_clients, list_fe) {
+		list_for_each_entry(be_dpcm,
+			&fe_dpcm->fe->dpcm[SNDRV_PCM_STREAM_CAPTURE].be_clients,
+			list_be) {
+			cpu_dai = be_dpcm->be->cpu_dai;
+			if (!strcmp(cpu_dai->name, name))
+				return cpu_dai;
+		}
+	}
+
+	return NULL;
+}
+
+/* the source of a recording runs at the rate of its input back end */
+static unsigned int mt8168_afe_gasrc_get_capture_rate(
+	struct snd_soc_pcm_runtime *be, unsigned int rate)
+{
+	struct snd_soc_dai *cpu_dai;
+
+	cpu_dai = mt8168_afe_gasrc_find_be_dai(be, "2ND I2S");
+	if (!cpu_dai)
+		cpu_dai = mt8168_afe_gasrc_find_be_dai(be, "INT ADDA");
+
+	return cpu_dai ? cpu_dai->rate : rate;
+}
+
 static int mt8168_afe_configure_gasrc(struct mtk_base_afe *afe,
 	struct snd_pcm_substream *substream,
 	struct snd_soc_dai *dai)
@@ -4049,8 +4083,9 @@ static int mt8168_afe_configure_gasrc(struct mtk_base_afe *afe,
 					paired_substream->runtime->rate);
 			input_rate = paired_substream->runtime->rate;
 		} else {
-			input_fs = mt8168_afe_fs_timing(runtime->rate);
-			input_rate = runtime->rate;
+			input_rate = mt8168_afe_gasrc_get_capture_rate(be,
+				runtime->rate);
+			input_fs = mt8168_afe_fs_timing(input_rate);
 		}
 	}
 
@@ -4515,16 +4550,23 @@ static void mt8168_afe_gasrc_select_mode(struct mtk_base_afe *afe,
 	struct snd_soc_dai *dai)
 {
 	struct snd_soc_pcm_runtime *be = substream->private_data;
-	struct mt8168_afe_private *afe_priv = afe->platform_priv;
-	const int gasrc_id = mt8168_dai_num_to_gasrc(dai->id);
+	struct mt8168_afe_private *afe_priv;
+	struct list_head *head;
 	struct snd_soc_dpcm *dpcm;
+	int gasrc_id;
 	bool tdm_in;
 
 	if (substream->stream != SNDRV_PCM_STREAM_CAPTURE)
 		return;
 
-	list_for_each_entry(dpcm,
-		&be->dpcm[SNDRV_PCM_STREAM_CAPTURE].fe_clients, list_fe) {
+	head = &be->dpcm[SNDRV_PCM_STREAM_CAPTURE].fe_clients;
+	if (head->next == head)
+		return;
+
+	afe_priv = afe->platform_priv;
+	gasrc_id = mt8168_dai_num_to_gasrc(dai->id);
+
+	list_for_each_entry(dpcm, head, list_fe) {
 		tdm_in = !strcmp(dpcm->fe->cpu_dai->name, "TDM_IN");
 		afe_priv->gasrc_data[gasrc_id].tx_mode = tdm_in;
 		afe_priv->gasrc_data[gasrc_id].cali_on = tdm_in;
