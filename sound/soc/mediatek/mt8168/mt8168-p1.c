@@ -1102,12 +1102,12 @@ static void mt8168_p1_parse_of(struct snd_soc_card *card,
 				tdm = &priv->tdm_data;
 				tdm->tdmin_fix_bit_width = val;
 				break;
-			case DAI_LINK_INT_ADDA:
-				be = &priv->adda_in_data;
-				be->fix_bit_width = val;
-				break;
 			case DAI_LINK_2ND_I2S_INTF:
 				be = &priv->i2s_2nd_data;
+				be->fix_bit_width = val;
+				break;
+			case DAI_LINK_INT_ADDA:
+				be = &priv->adda_in_data;
 				be->fix_bit_width = val;
 				break;
 			default:
