@@ -142,6 +142,5 @@ extern void thermal_set_big_core_speed
  * and no thermal current limit.
  */
 extern int mtk_cooler_is_abcct_unlimit(void);
-extern int mtktscharger_get_hw_temp(void);
 
 #endif /* __MT8168_THERMAL_H__ */
