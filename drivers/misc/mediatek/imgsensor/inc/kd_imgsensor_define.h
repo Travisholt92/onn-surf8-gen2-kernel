@@ -452,26 +452,6 @@ struct ACDK_SENSOR_RESOLUTION_INFO_STRUCT {
 	MUINT16 SensorCustom4Height;
 	MUINT16 SensorCustom5Width;
 	MUINT16 SensorCustom5Height;
-	MUINT16 SensorCustom6Width;
-	MUINT16 SensorCustom6Height;
-	MUINT16 SensorCustom7Width;
-	MUINT16 SensorCustom7Height;
-	MUINT16 SensorCustom8Width;
-	MUINT16 SensorCustom8Height;
-	MUINT16 SensorCustom9Width;
-	MUINT16 SensorCustom9Height;
-	MUINT16 SensorCustom10Width;
-	MUINT16 SensorCustom10Height;
-	MUINT16 SensorCustom11Width;
-	MUINT16 SensorCustom11Height;
-	MUINT16 SensorCustom12Width;
-	MUINT16 SensorCustom12Height;
-	MUINT16 SensorCustom13Width;
-	MUINT16 SensorCustom13Height;
-	MUINT16 SensorCustom14Width;
-	MUINT16 SensorCustom14Height;
-	MUINT16 SensorCustom15Width;
-	MUINT16 SensorCustom15Height;
 	MUINT16 Sensor3DPreviewWidth;
 	MUINT16 Sensor3DPreviewHeight;
 	MUINT16 Sensor3DFullWidth;
@@ -576,16 +556,6 @@ struct ACDK_SENSOR_INFO_STRUCT {
 	MUINT32 Custom3DelayFrame;
 	MUINT32 Custom4DelayFrame;
 	MUINT32 Custom5DelayFrame;
-	MUINT32 Custom6DelayFrame;
-	MUINT32 Custom7DelayFrame;
-	MUINT32 Custom8DelayFrame;
-	MUINT32 Custom9DelayFrame;
-	MUINT32 Custom10DelayFrame;
-	MUINT32 Custom11DelayFrame;
-	MUINT32 Custom12DelayFrame;
-	MUINT32 Custom13DelayFrame;
-	MUINT32 Custom14DelayFrame;
-	MUINT32 Custom15DelayFrame;
 	MUINT16 SensorGrabStartX;
 	MUINT16 SensorGrabStartY;
 	MUINT16 SensorGrabStartX_PRV;
@@ -608,26 +578,6 @@ struct ACDK_SENSOR_INFO_STRUCT {
 	MUINT16 SensorGrabStartY_CST4;
 	MUINT16 SensorGrabStartX_CST5;
 	MUINT16 SensorGrabStartY_CST5;
-	MUINT16 SensorGrabStartX_CST6;
-	MUINT16 SensorGrabStartY_CST6;
-	MUINT16 SensorGrabStartX_CST7;
-	MUINT16 SensorGrabStartY_CST7;
-	MUINT16 SensorGrabStartX_CST8;
-	MUINT16 SensorGrabStartY_CST8;
-	MUINT16 SensorGrabStartX_CST9;
-	MUINT16 SensorGrabStartY_CST9;
-	MUINT16 SensorGrabStartX_CST10;
-	MUINT16 SensorGrabStartY_CST10;
-	MUINT16 SensorGrabStartX_CST11;
-	MUINT16 SensorGrabStartY_CST11;
-	MUINT16 SensorGrabStartX_CST12;
-	MUINT16 SensorGrabStartY_CST12;
-	MUINT16 SensorGrabStartX_CST13;
-	MUINT16 SensorGrabStartY_CST13;
-	MUINT16 SensorGrabStartX_CST14;
-	MUINT16 SensorGrabStartY_CST14;
-	MUINT16 SensorGrabStartX_CST15;
-	MUINT16 SensorGrabStartY_CST15;
 	MUINT16 SensorDrivingCurrent;
 	MUINT8 SensorMasterClockSwitch;
 
@@ -684,6 +634,7 @@ struct ACDK_SENSOR_INFO_STRUCT {
 	MUINT16 SensorVerFOV;
 	MUINT16 SensorOrientation;
 	MUINT32 SensorModuleID;
+	MUINT8 SensorInfoExt;	/* only in the stock kernel, copied from the sensor driver */
 };
 
 #define ACDK_SENSOR_INFO2_STRUCT struct ACDK_SENSOR_INFO_STRUCT

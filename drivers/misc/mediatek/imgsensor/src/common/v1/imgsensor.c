@@ -955,6 +955,7 @@ static inline int adopt_CAMERA_HW_GetInfo2(void *pBuf)
 	pSensorInfo->AESensorGainDelayFrame = pInfo->AESensorGainDelayFrame;
 	pSensorInfo->AEISPGainDelayFrame = pInfo->AEISPGainDelayFrame;
 	pSensorInfo->FrameTimeDelayFrame = pInfo->FrameTimeDelayFrame;
+	pSensorInfo->SensorInfoExt = pInfo->SensorInfoExt;
 
 	pSensorInfo->MIPIDataLowPwr2HighSpeedTermDelayCount =
 	   pInfo->MIPIDataLowPwr2HighSpeedTermDelayCount;
