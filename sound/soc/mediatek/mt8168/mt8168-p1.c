@@ -1094,10 +1094,6 @@ static void mt8168_p1_parse_of(struct snd_soc_card *card,
 		ret = of_property_read_u32(np, prop, &val);
 		if (ret == 0 && (val == 32 || val == 16)) {
 			switch (link_id) {
-			case DAI_LINK_2ND_I2S_INTF:
-				be = &priv->i2s_2nd_data;
-				be->fix_bit_width = val;
-				break;
 			case DAI_LINK_DMIC:
 				dmic = &priv->dmic_data;
 				dmic->fix_bit_width = val;
@@ -1109,6 +1105,10 @@ static void mt8168_p1_parse_of(struct snd_soc_card *card,
 			case DAI_LINK_TDM_IN_IO:
 				tdm = &priv->tdm_data;
 				tdm->tdmin_fix_bit_width = val;
+				break;
+			case DAI_LINK_2ND_I2S_INTF:
+				be = &priv->i2s_2nd_data;
+				be->fix_bit_width = val;
 				break;
 			default:
 				break;
