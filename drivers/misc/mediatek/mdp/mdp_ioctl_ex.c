@@ -287,6 +287,9 @@ static unsigned long translate_fd(struct op_meta *meta,
 	if (!port)
 		return 0;
 
+	if (meta->fd_offset >= U32_MAX)
+		return 0;
+
 	for (i = 0; i < mapping_job->handle_count; i++)
 		if (mapping_job->fds[i] == meta->fd)
 			break;
@@ -314,9 +317,6 @@ static unsigned long translate_fd(struct op_meta *meta,
 	} else {
 		mva = mapping_job->mvas[i];
 	}
-
-	if (meta->fd_offset >= U32_MAX)
-		return 0;
 
 	mva += meta->fd_offset;
 
@@ -486,7 +486,7 @@ static s32 translate_user_job(struct mdp_submit *user_job,
 				break;
 			}
 			mutex_lock(&rb_slot_list_mutex);
-			if (metas[i].op == CMDQ_MOP_READ || metas[i].op == CMDQ_MOP_READBACK) {
+			if (metas[i].op == CMDQ_MOP_READ) {
 				slot_id = metas[i].readback_id >> SLOT_ID_SHIFT;
 				if (unlikely(slot_id >= MAX_RB_SLOT_NUM)) {
 					mutex_unlock(&rb_slot_list_mutex);
