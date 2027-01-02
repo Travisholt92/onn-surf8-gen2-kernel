@@ -346,6 +346,13 @@ extern struct LCM_DRIVER nt51021h_wuxga_vdo_oncell_boe_lcm_drv;
 extern struct LCM_DRIVER ft8201_wuxga_dsi_vdo_boe_lcm_drv;
 extern struct LCM_DRIVER ft8756_fhdp_dsi_vdo_auo_rt4801_lcm_drv;
 extern struct LCM_DRIVER hx83102p_wuxga2000_dsi_vdo_boe_lcm_drv;
+extern struct LCM_DRIVER f732_gx_otm1287a_auo_wxganl_ips_101_lcm_drv;
+extern struct LCM_DRIVER f732_sat_jd9365_inx_wxga_ips_8_lcm_drv;
+extern struct LCM_DRIVER f732_zs_ili9881c_inx_wxga_ips_8_lcm_drv;
+extern struct LCM_DRIVER f732_zs_er88577a_inx_wxga_ips_8_lcm_drv;
+extern struct LCM_DRIVER f732_sat_bl8555_inx_wxga_ips_8_lcm_drv;
+extern struct LCM_DRIVER f732_vicky_jd9365d_inx_wxga_ips_8_lcm_drv;
+extern struct LCM_DRIVER f732_gx_er88577a_aou_wxga_ips_8_lcm_drv;
 
 #ifdef BUILD_LK
 extern void mdelay(unsigned long msec);
