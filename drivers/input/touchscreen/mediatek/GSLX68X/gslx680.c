@@ -529,7 +529,6 @@ static ssize_t gsl_config_write_proc(struct file *file, const char *buffer, size
 	if(!path_buf)
 	{
 		printk("alloc path_buf memory error \n");
-		return -ENOMEM;
 	}
 	if(copy_from_user(path_buf, buffer, count))
 	{

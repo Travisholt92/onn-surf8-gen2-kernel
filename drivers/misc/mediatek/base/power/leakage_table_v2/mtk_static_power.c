@@ -195,7 +195,7 @@ int mtk_spower_make_table(struct sptab_s *spt, int voltage, int degree,
 		tab[i] = &(all_tab[id]->tab_raw[i]);
 
 	/* get leakage that reads from efuse */
-	wat = spower_lkg_info[tab[0]->leakage_id].value / 1000;
+	wat = spower_lkg_info[tab[0]->leakage_id].value;
 
 	/** lookup tables which the chip type locates to **/
 	for (i = 0; i < spower_raw->table_size; i++) {
@@ -524,12 +524,12 @@ int mt_spower_init(void)
 	if (mtSpowerInited == 1)
 		return 0;
 
+	for (i = 0; i < MTK_SPOWER_MAX; i++)
+		tab[i] = kmalloc(sizeof(struct sptab_list), GFP_KERNEL);
+
 	/* avoid side effect from multiple invocation */
 	if (tab_validate(&sptab[0]))
 		return 0;
-
-	for (i = 0; i < MTK_SPOWER_MAX; i++)
-		tab[i] = kmalloc(sizeof(struct sptab_list), GFP_KERNEL);
 
 #ifndef WITHOUT_LKG_EFUSE
 	for (i = 0; i < MTK_LEAKAGE_MAX; i++) {

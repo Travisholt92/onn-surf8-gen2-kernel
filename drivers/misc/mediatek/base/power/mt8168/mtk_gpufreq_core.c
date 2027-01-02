@@ -1541,6 +1541,7 @@ static ssize_t mt_gpufreq_dvfs_enable_proc_write(struct file *file,
 	buf[len] = '\0';
 
 	if (kstrtouint(buf, 10, &value) == 0) {
+		ret = 0;
 		if (value == 0)
 			g_dvfs_enable = false;
 		else

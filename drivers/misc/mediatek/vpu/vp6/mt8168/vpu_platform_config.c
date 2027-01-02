@@ -20,7 +20,7 @@
 #include "mtk_devinfo.h"
 #include <mtk_vcorefs_manager.h>
 
-#ifdef MTK_PERF_OBSERVER
+#ifdef CONFIG_MTK_PERF_OBSERVER
 #include <mt-plat/mtk_perfobserver.h>
 #endif
 
@@ -471,7 +471,7 @@ bool vpu_change_opp(struct vpu_core *vpu_core, int type)
 		vpu_core->force_change_dsp_freq = false;
 		mutex_unlock(&vpu_device->opp_mutex);
 
-#ifdef MTK_PERF_OBSERVER
+#ifdef CONFIG_MTK_PERF_OBSERVER
 		{
 			struct pob_xpufreq_info pxi;
 

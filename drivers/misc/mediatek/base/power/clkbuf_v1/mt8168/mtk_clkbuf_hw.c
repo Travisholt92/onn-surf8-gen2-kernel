@@ -1047,7 +1047,6 @@ int clk_buf_dts_map(void)
 	struct device_node *node;
 	u32 vals[CLKBUF_NUM] = {0, 0, 0, 0, 0, 0, 0};
 	int ret = -1;
-	u32 cap = 0;
 
 	node = of_find_compatible_node(NULL, NULL, "mediatek,mt6357-clkbuf");
 	if (node) {
@@ -1073,14 +1072,6 @@ int clk_buf_dts_map(void)
 			PMIC_CLK_BUF6_DRIVING_CURR = vals[5];
 			PMIC_CLK_BUF7_DRIVING_CURR = vals[6];
 		}
-
-		ret = of_property_read_u32(node, "mediatek,clkbuf-cap-id",
-					   &cap);
-		if (!ret)
-			pmic_config_interface(PMIC_DCXO_CW04, cap, 0xff, 0x0);
-		else
-			pmic_config_interface(PMIC_DCXO_CW04, 0xD7, 0xff, 0x0);
-
 	} else {
 		pr_notice("%s can't find compatible node for pmic_clock_buffer\n",
 			__func__);
