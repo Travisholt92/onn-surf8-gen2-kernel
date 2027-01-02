@@ -693,6 +693,7 @@ static int __init disp_init(void)
 	return 0;
 }
 
+
 static void __exit disp_exit(void)
 {
 	ASSERT(0);

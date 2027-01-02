@@ -346,6 +346,7 @@ static unsigned int (*ReadIICInt)(unsigned int *data, unsigned int addr,
 static int GestureMain(unsigned int data_coor[], unsigned int num);
 static void GestureInit(void);
 static void GestureSet(unsigned int conf[]);
+static void DoubleClick(void);
 
 /* patterns as in the stock kernel: coe, out, 32 points (x and y 0..255) */
 static const GESTURE_MODEL_TYPE model_default[] = {
@@ -3367,55 +3368,6 @@ static void PointIgnore(void)
 	point_num = x;
 }
 
-static void DoubleClick(void)
-{
-	int i;
-	unsigned int width[3];
-
-	double_click = 0;
-
-	if (point_num >= 2 || (point_num == 1 && pp[0][0].all == 0)
-							|| pp[0][0].other.key) {
-
-		for (i = 0; i < ARRAY_SIZE(click_count); i++)
-			click_count[i] = 0;
-		return;
-	}
-	if (point_num != 0 && prev_num == 0) {
-		for (i = ARRAY_SIZE(click_count) - 1; i > 0; i--)
-			click_count[i] = click_count[i-1];
-		click_count[0] = csensor_count;
-		for (i = ARRAY_SIZE(point_click) - 1; i > 1; i--)
-			point_click[i].all = point_click[i-2].all;
-		point_click[0].all = pp[0][0].all;
-		point_click[1].all = pp[0][0].all;
-	}
-	if (point_num != 0 && prev_num != 0) {
-		if (PointDistance(&point_click[1], &pp[0][0]) >
-				PointDistance(&point_click[1], &point_click[0]))
-			point_click[0].all = pp[0][0].all;
-	}
-	if (point_num == 0 && prev_num != 0) {
-		for (i = ARRAY_SIZE(click_count) - 1; i > 0; i--)
-			click_count[i] = click_count[i-1];
-		click_count[0] = csensor_count;
-		for (i = 0; i < ARRAY_SIZE(click_count) - 1; i++)
-			width[i] = (click_count[i] - click_count[i+1]) & 0xffff;
-		if (!(width[0] >= double_down*average && width[2] >= double_down
-				* average && width[1] <= double_up*average))
-			return;
-
-		if (PointDistance(&point_click[0], &point_click[1]) > 64*64
-		|| PointDistance(&point_click[2], &point_click[3]) > 64*64
-		|| PointDistance(&point_click[1], &point_click[3]) > 128*128)
-			return;
-
-		for (i = 0; i < ARRAY_SIZE(click_count); i++)
-			click_count[i] = 0;
-		double_click = '*';
-	}
-}
-
 static int GestureJoint(void)
 {
 	unsigned int buf[128];
@@ -3536,6 +3488,55 @@ void gsl_alg_id_main(struct gsl_touch_info *cinfo)
 	PressMove();
 	PressMask();
 	PointReport(cinfo);
+}
+
+static void DoubleClick(void)
+{
+	int i;
+	unsigned int width[3];
+
+	double_click = 0;
+
+	if (point_num >= 2 || (point_num == 1 && pp[0][0].all == 0)
+							|| pp[0][0].other.key) {
+
+		for (i = 0; i < ARRAY_SIZE(click_count); i++)
+			click_count[i] = 0;
+		return;
+	}
+	if (point_num != 0 && prev_num == 0) {
+		for (i = ARRAY_SIZE(click_count) - 1; i > 0; i--)
+			click_count[i] = click_count[i-1];
+		click_count[0] = csensor_count;
+		for (i = ARRAY_SIZE(point_click) - 1; i > 1; i--)
+			point_click[i].all = point_click[i-2].all;
+		point_click[0].all = pp[0][0].all;
+		point_click[1].all = pp[0][0].all;
+	}
+	if (point_num != 0 && prev_num != 0) {
+		if (PointDistance(&point_click[1], &pp[0][0]) >
+				PointDistance(&point_click[1], &point_click[0]))
+			point_click[0].all = pp[0][0].all;
+	}
+	if (point_num == 0 && prev_num != 0) {
+		for (i = ARRAY_SIZE(click_count) - 1; i > 0; i--)
+			click_count[i] = click_count[i-1];
+		click_count[0] = csensor_count;
+		for (i = 0; i < ARRAY_SIZE(click_count) - 1; i++)
+			width[i] = (click_count[i] - click_count[i+1]) & 0xffff;
+		if (!(width[0] >= double_down*average && width[2] >= double_down
+				* average && width[1] <= double_up*average))
+			return;
+
+		if (PointDistance(&point_click[0], &point_click[1]) > 64*64
+		|| PointDistance(&point_click[2], &point_click[3]) > 64*64
+		|| PointDistance(&point_click[1], &point_click[3]) > 128*128)
+			return;
+
+		for (i = 0; i < ARRAY_SIZE(click_count); i++)
+			click_count[i] = 0;
+		double_click = '*';
+	}
 }
 EXPORT_SYMBOL(gsl_alg_id_main);
 

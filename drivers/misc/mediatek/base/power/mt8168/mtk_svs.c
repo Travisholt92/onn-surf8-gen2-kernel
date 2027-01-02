@@ -1759,7 +1759,7 @@ static int __init svs_init(void)
 	return 0;
 }
 
-late_initcall(svs_init);
+late_initcall_sync(svs_init);
 
 MODULE_DESCRIPTION("MediaTek SVS Driver v1.0");
 MODULE_LICENSE("GPL");
