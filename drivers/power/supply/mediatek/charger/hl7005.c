@@ -1007,12 +1007,11 @@ static int hl7005_driver_probe(struct i2c_client *client,
 	hl7005_reg_config_interface(0x05, 0x03);
 	/* 146mA */
 	hl7005_reg_config_interface(0x04, 0x1A);
-	if (chip_id == 0x52)
-		hl7005_reg_config_interface(0x07, 0x0D);
-	else if (chip_id == 0x54)
-		hl7005_reg_config_interface(0x07, 0x0D);
-	else if (chip_id == 0xf0)
+	if (chip_id == 0xf0)
 		hl7005_config_interface(0x05, 0x02, 0x07, 0);
+	else if (chip_id == 0x52 || chip_id == 0x54)
+		hl7005_reg_config_interface(0x07, 0x0D);
+
 
 
 	hl7005_dump_register(info->chg_dev);
