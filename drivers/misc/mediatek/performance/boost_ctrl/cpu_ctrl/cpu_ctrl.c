@@ -290,7 +290,6 @@ free:
 
 	return retval;
 }
-EXPORT_SYMBOL(perfmgr_common_userlimit_cpu_freq);
 
 #define MAX_NR_FREQ 16
 
@@ -303,6 +302,7 @@ unsigned int perfmgr_cpufreq_get_freq_by_idx(int id, int idx)
 		rev ? MAX_NR_FREQ - 1 - idx : idx);
 }
 EXPORT_SYMBOL(perfmgr_cpufreq_get_freq_by_idx);
+EXPORT_SYMBOL(perfmgr_common_userlimit_cpu_freq);
 
 int update_isolation_cpu(int kicker, int enable, int cpu)
 {

@@ -54,7 +54,6 @@
 #define LOG_INF(format, args...) pr_debug(PFX "[%s] " format, __func__, ##args)
 
 static DEFINE_SPINLOCK(imgsensor_drv_lock);
-kal_bool GC5025DuringTestPattern = KAL_FALSE;
 
 static kal_uint32 Dgain_ratio = 1;
 static kal_bool DR_State = KAL_TRUE;

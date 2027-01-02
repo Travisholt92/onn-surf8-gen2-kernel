@@ -1601,7 +1601,7 @@ unsigned char which_lcd_module_triple(void)
 #include <linux/gpio.h>
 #include <linux/of_gpio.h>
 
-static struct regulator *lcm_vgp;
+struct regulator *lcm_vgp;
 unsigned int GPIO_LCM_PWR;
 unsigned int GPIO_LCM_RST;
 unsigned int GPIO_LCM_VDD;

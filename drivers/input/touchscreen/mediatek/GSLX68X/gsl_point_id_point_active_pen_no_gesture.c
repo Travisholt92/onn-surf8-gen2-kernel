@@ -289,6 +289,7 @@ static	unsigned int stretch_mult;
 static	unsigned int config_static[CONFIG_LENGTH];
 
 static int double_click;
+static int save_dr[POINT_MAX], save_dn[POINT_MAX];
 static unsigned int click_count[4];
 static union gsl_POINT_TYPE point_click[4];
 
@@ -2224,7 +2225,6 @@ static void PointEdge(void)
 
 static void PointStretch(void)
 {
-static int save_dr[POINT_MAX], save_dn[POINT_MAX];
 struct SHAKE_TYPE {
 	int dis;
 	int coe;
