@@ -812,8 +812,8 @@ static int __init upower_init(void)
 	upower_update_lkg_pwr();
 #ifndef CONFIG_MACH_MT8168
 	get_L_pwr_efficiency();
-#endif
 	get_LL_pwr_efficiency();
+#endif
 	turn = upower_cal_turn_point();
 	set_sched_turn_point_cap();
 	upower_debug("@@~turn point is %d\n", turn);

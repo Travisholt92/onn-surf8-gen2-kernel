@@ -36,6 +36,8 @@
 #endif
 #include <linux/mfd/mt6358/core.h>
 
+/* charger detection interrupt, same number on MT6357, MT6358 and MT6390 */
+#define INT_CHRDET_EDGE		54
 #define MT6357_CID_CODE		0x5700
 #define MT6358_CID_CODE		0x5800
 #define MT6359_CID_CODE		0x5900
@@ -184,8 +186,9 @@ static void mt6358_irq_sp_handler(struct mt6358_chip *chip,
 				sta_reg, sp_int_status,
 				pmic_irqs[hwirq].name, hwirq,
 				irq_get_trigger_type(virq));
-			if (!strncmp(pmic_irqs[hwirq].name, "chrdet_edge", 11)) {
-				regmap_write(chip->regmap, sta_reg, BIT(j));
+			if (hwirq == INT_CHRDET_EDGE) {
+				regmap_write(chip->regmap, sta_reg,
+					sp_int_status & BIT(j));
 				sp_int_status &= ~BIT(j);
 			}
 			log_threaded_irq_wakeup_reason(virq, chip->irq);
