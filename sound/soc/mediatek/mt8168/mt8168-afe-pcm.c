@@ -5311,7 +5311,7 @@ static struct snd_soc_dai_driver mt8168_afe_pcm_dais[] = {
 		.name = "HW_GAIN1",
 		.id = MT8168_AFE_IO_HW_GAIN1,
 		.playback = {
-			.stream_name = "HW Gain 1 In",
+			.stream_name = "HW Gain1 Playback",
 			.channels_min = 1,
 			.channels_max = 2,
 			.rates = SNDRV_PCM_RATE_8000_192000,
@@ -5320,7 +5320,7 @@ static struct snd_soc_dai_driver mt8168_afe_pcm_dais[] = {
 				   SNDRV_PCM_FMTBIT_S32_LE,
 		},
 		.capture = {
-			.stream_name = "HW Gain 1 Out",
+			.stream_name = "HW Gain1 Capture",
 			.channels_min = 1,
 			.channels_max = 2,
 			.rates = SNDRV_PCM_RATE_8000_192000,
@@ -5517,11 +5517,15 @@ static const struct snd_kcontrol_new mt8168_afe_o26_mix[] = {
 };
 
 static const struct snd_kcontrol_new mt8168_afe_o27_mix[] = {
+	SOC_DAPM_SINGLE_AUTODISABLE("I00 Switch", AFE_CONN27, 0, 1, 0),
+	SOC_DAPM_SINGLE_AUTODISABLE("I03 Switch", AFE_CONN27, 3, 1, 0),
 	SOC_DAPM_SINGLE_AUTODISABLE("I05 Switch", AFE_CONN27, 5, 1, 0),
 	SOC_DAPM_SINGLE_AUTODISABLE("I07 Switch", AFE_CONN27, 7, 1, 0),
 };
 
 static const struct snd_kcontrol_new mt8168_afe_o28_mix[] = {
+	SOC_DAPM_SINGLE_AUTODISABLE("I01 Switch", AFE_CONN28, 1, 1, 0),
+	SOC_DAPM_SINGLE_AUTODISABLE("I04 Switch", AFE_CONN28, 4, 1, 0),
 	SOC_DAPM_SINGLE_AUTODISABLE("I06 Switch", AFE_CONN28, 6, 1, 0),
 	SOC_DAPM_SINGLE_AUTODISABLE("I08 Switch", AFE_CONN28, 8, 1, 0),
 };
@@ -5558,26 +5562,6 @@ static const struct snd_kcontrol_new mt8168_afe_o35_mix[] = {
 
 static const struct snd_kcontrol_new mt8168_afe_o36_mix[] = {
 	SOC_DAPM_SINGLE_AUTODISABLE("I34 Switch", AFE_CONN36_1, 2, 1, 0),
-};
-
-static const struct snd_kcontrol_new mtk_hw_gain1_in_ch1_mix[] = {
-	SOC_DAPM_SINGLE_AUTODISABLE("CONNSYS_I2S_CH1", AFE_CONN13,
-				    0, 1, 0),
-};
-
-static const struct snd_kcontrol_new mtk_hw_gain1_in_ch2_mix[] = {
-	SOC_DAPM_SINGLE_AUTODISABLE("CONNSYS_I2S_CH2", AFE_CONN14,
-				    1, 1, 0),
-};
-
-static const struct snd_kcontrol_new mtk_adda_dl_ch1_mix[] = {
-	SOC_DAPM_SINGLE_AUTODISABLE("GAIN1_OUT_CH1", AFE_CONN3,
-				    10, 1, 0),
-};
-
-static const struct snd_kcontrol_new mtk_adda_dl_ch2_mix[] = {
-	SOC_DAPM_SINGLE_AUTODISABLE("GAIN1_OUT_CH2", AFE_CONN4,
-				    11, 1, 0),
 };
 
 static int mt8168_afe_cm2_io_input_mux_get(struct snd_kcontrol *kcontrol,
@@ -6149,20 +6133,9 @@ static const struct snd_soc_dapm_widget mt8168_afe_pcm_widgets[] = {
 	SND_SOC_DAPM_MIXER("CM2_Mux_IO GASRC2", SND_SOC_NOPM, 0, 0, NULL, 0),
 	SND_SOC_DAPM_MIXER("CM2_Mux_IO TDM_ASRC", SND_SOC_NOPM, 0, 0, NULL, 0),
 	SND_SOC_DAPM_MIXER("TDM_OUT Output Mixer", SND_SOC_NOPM, 0, 0, NULL, 0),
-	/* inter-connections */
-	SND_SOC_DAPM_MIXER("HW_GAIN1_IN_CH1", SND_SOC_NOPM, 0, 0,
-			   mtk_hw_gain1_in_ch1_mix,
-			   ARRAY_SIZE(mtk_hw_gain1_in_ch1_mix)),
-	SND_SOC_DAPM_MIXER("HW_GAIN1_IN_CH2", SND_SOC_NOPM, 0, 0,
-			   mtk_hw_gain1_in_ch2_mix,
-			   ARRAY_SIZE(mtk_hw_gain1_in_ch2_mix)),
-	/* inter-connections */
-	SND_SOC_DAPM_MIXER("ADDA_DL_CH1", SND_SOC_NOPM, 0, 0,
-			   mtk_adda_dl_ch1_mix,
-			   ARRAY_SIZE(mtk_adda_dl_ch1_mix)),
-	SND_SOC_DAPM_MIXER("ADDA_DL_CH2", SND_SOC_NOPM, 0, 0,
-			   mtk_adda_dl_ch2_mix,
-			   ARRAY_SIZE(mtk_adda_dl_ch2_mix)),
+	SND_SOC_DAPM_MIXER("VIRTUAL GASRC1 INPUT", SND_SOC_NOPM, 0, 0, NULL, 0),
+	SND_SOC_DAPM_MIXER("VIRTUAL GASRC2 INPUT", SND_SOC_NOPM, 0, 0, NULL, 0),
+	SND_SOC_DAPM_MIXER("HW GAIN1", SND_SOC_NOPM, 0, 0, NULL, 0),
 
 	SND_SOC_DAPM_INPUT("Virtual_DL_Input"),
 	SND_SOC_DAPM_INPUT("DL Source"),
@@ -6194,8 +6167,9 @@ static const struct snd_soc_dapm_widget mt8168_afe_pcm_widgets[] = {
 	SND_SOC_DAPM_INPUT("TDM_ASRC In"),
 	SND_SOC_DAPM_INPUT("TDM_IN In"),
 	SND_SOC_DAPM_INPUT("2ND I2S In"),
-	SND_SOC_DAPM_INPUT("HW Gain 1 Out Endpoint"),
-	SND_SOC_DAPM_OUTPUT("HW Gain 1 In Endpoint"),
+	SND_SOC_DAPM_INPUT("2ND I2S Out"),
+	SND_SOC_DAPM_INPUT("HW Gain1 In"),
+	SND_SOC_DAPM_OUTPUT("HW Gain1 Out"),
 };
 
 static const struct snd_soc_dapm_route mt8168_afe_pcm_routes[] = {
@@ -6211,11 +6185,15 @@ static const struct snd_soc_dapm_route mt8168_afe_pcm_routes[] = {
 	{"O01", "I06 Switch", "I06"},
 	{"O07", "I05 Switch", "I05"},
 	{"O08", "I06 Switch", "I06"},
+	{"O27", "I00 Switch", "I00"},
 	{"O27", "I05 Switch", "I05"},
+	{"O28", "I01 Switch", "I01"},
 	{"O28", "I06 Switch", "I06"},
 	{"O29", "I05 Switch", "I05"},
 	{"O30", "I06 Switch", "I06"},
 
+	{"O27", "I03 Switch", "I03"},
+	{"O28", "I04 Switch", "I04"},
 	{"O03", "I07 Switch", "I07"},
 	{"O04", "I08 Switch", "I08"},
 	{"O00", "I07 Switch", "I07"},
@@ -6229,8 +6207,6 @@ static const struct snd_soc_dapm_route mt8168_afe_pcm_routes[] = {
 	{"INT ADDA O03_O04", "Switch", "O03"},
 	{"INT ADDA O03_O04", "Switch", "O04"},
 	{"INT ADDA Playback", NULL, "INT ADDA O03_O04"},
-	{"INT ADDA Playback", NULL, "ADDA_DL_CH1"},
-	{"INT ADDA Playback", NULL, "ADDA_DL_CH2"},
 
 	{"2ND I2S Playback", NULL, "O00"},
 	{"2ND I2S Playback", NULL, "O01"},
@@ -6268,25 +6244,13 @@ static const struct snd_soc_dapm_route mt8168_afe_pcm_routes[] = {
 	{"I20", NULL, "DMIC Capture"},
 	{"I21", NULL, "DMIC Capture"},
 	{"DMIC Capture", NULL, "DMIC In"},
-	{"HW Gain 1 In Endpoint", NULL, "HW Gain 1 In"},
-	{"HW Gain 1 Out", NULL, "HW Gain 1 Out Endpoint"},
-	{"HW Gain 1 In", NULL, "HW_GAIN1_IN_CH1"},
-	{"HW Gain 1 In", NULL, "HW_GAIN1_IN_CH2"},
-	{"ADDA_DL_CH1", "GAIN1_OUT_CH1", "Hostless FM DL"},
-	{"ADDA_DL_CH2", "GAIN1_OUT_CH2", "Hostless FM DL"},
 
-	{"HW_GAIN1_IN_CH1", "CONNSYS_I2S_CH1", "Hostless FM DL"},
-	{"HW_GAIN1_IN_CH2", "CONNSYS_I2S_CH2", "Hostless FM DL"},
 
 	{"VIRTUAL_DL_SRC Capture", NULL, "DL Source"},
 	{"I05L", NULL, "VIRTUAL_DL_SRC Capture"},
 	{"I06L", NULL, "VIRTUAL_DL_SRC Capture"},
 	{"I07L", NULL, "VIRTUAL_DL_SRC Capture"},
 	{"I08L", NULL, "VIRTUAL_DL_SRC Capture"},
-	{"FM 2ND I2S Mux", "FM_2ND_I2S_IN", "2ND I2S Capture"},
-	{"FM HW Gain Mux", "FM_HW_GAIN_IO", "HW Gain 1 Out"},
-	{"Hostless FM UL", NULL, "FM 2ND I2S Mux"},
-	{"Hostless FM UL", NULL, "FM HW Gain Mux"},
 
 	{"O05", "I05 Switch", "I05L"},
 	{"O06", "I06 Switch", "I06L"},
@@ -6442,6 +6406,12 @@ static const struct snd_soc_dapm_route mt8168_afe_pcm_routes[] = {
 	{"CM1_IO", NULL, "O35"},
 	{"CM1_IO", NULL, "O36"},
 
+	{"CM1_IO", NULL, "VIRTUAL GASRC1 INPUT"},
+	{"CM1_IO", NULL, "VIRTUAL GASRC2 INPUT"},
+	{"VIRTUAL GASRC1 INPUT", NULL, "O27"},
+	{"VIRTUAL GASRC1 INPUT", NULL, "O28"},
+	{"VIRTUAL GASRC2 INPUT", NULL, "O29"},
+	{"VIRTUAL GASRC2 INPUT", NULL, "O30"},
 	{"O17", "I14 Switch", "I14"},
 	{"O18", "I15 Switch", "I15"},
 	{"O19", "I16 Switch", "I16"},
@@ -6477,6 +6447,18 @@ static const struct snd_soc_dapm_route mt8168_afe_pcm_routes[] = {
 	{"O24", "I26 Switch", "I26"},
 	{"O24", "I23 Switch", "I23"},
 	{"O24", "I25 Switch", "I25"},
+	{"O03", "I10 Switch", "I10"},
+	{"O04", "I11 Switch", "I11"},
+	{"O13", "I00 Switch", "I00"},
+	{"O14", "I01 Switch", "I01"},
+	{"HW GAIN1", NULL, "O13"},
+	{"HW GAIN1", NULL, "O14"},
+	{"I10", NULL, "HW GAIN1"},
+	{"I11", NULL, "HW GAIN1"},
+	{"Hostless FM UL", NULL, "HW GAIN1"},
+	{"HW GAIN1", NULL, "Hostless FM DL"},
+	{"Hostless FM UL", NULL, "HW Gain1 Capture"},
+	{"HW Gain1 Capture", NULL, "HW Gain1 In"},
 };
 
 static const struct snd_soc_component_driver mt8168_afe_pcm_dai_component = {

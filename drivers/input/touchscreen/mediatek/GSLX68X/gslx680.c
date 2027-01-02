@@ -896,6 +896,8 @@ static int tpd_i2c_remove(struct i2c_client *client)
 }
 
 static const struct i2c_device_id tpd_i2c_id[] = {{TPD_DEVICE,0},{}};
+static unsigned short force[] = {0, 0x80, I2C_CLIENT_END, I2C_CLIENT_END};
+static const unsigned short * const forces[] = { force, NULL };
 static const struct of_device_id tpd_of_match[] = {
 	{.compatible = "mediatek,cap_touch"},
 	{},
@@ -909,6 +911,7 @@ struct i2c_driver tpd_i2c_driver = {
 	.probe = tpd_i2c_probe,
 	.remove = tpd_i2c_remove,
 	.id_table = tpd_i2c_id,
+	.address_list = (const unsigned short *) forces,
 	.detect = tpd_i2c_detect,
 };
 

@@ -50,7 +50,7 @@ static const struct mtk_gate_regs pll_cg_regs = {
 static const struct mtk_gate pll_clks[] = {
 	/* PLL */
 	GATE_PLL(CLK_APMIXED_UNIV_EN, "univ_en", "univpll2", 0),
-	GATE_PLL(CLK_APMIXED_USB20_EN, "usb20_en", "univpll", 1),
+	GATE_PLL(CLK_APMIXED_USB20_EN, "usb20_en", "univ_en", 1),
 };
 
 static const struct mtk_fixed_factor top_divs[] = {
@@ -88,7 +88,7 @@ static const struct mtk_fixed_factor top_divs[] = {
 	FACTOR(CLK_TOP_LVDSPLL_D4, "lvdspll_d4", "lvdspll", 1, 4),
 	FACTOR(CLK_TOP_LVDSPLL_D8, "lvdspll_d8", "lvdspll", 1, 8),
 	FACTOR(CLK_TOP_LVDSPLL_D16, "lvdspll_d16", "lvdspll", 1, 16),
-	FACTOR(CLK_TOP_USB20_192M, "usb20_192m_ck", "usb20_en", 1, 1),
+	FACTOR(CLK_TOP_USB20_192M, "usb20_192m_ck", "usb20_en", 1, 13),
 	FACTOR(CLK_TOP_USB20_192M_D4, "usb20_192m_d4", "usb20_192m_ck", 1, 4),
 	FACTOR(CLK_TOP_USB20_192M_D8, "usb20_192m_d8", "usb20_192m_ck", 1, 8),
 	FACTOR(CLK_TOP_USB20_192M_D16, "usb20_192m_d16", "usb20_192m_ck",

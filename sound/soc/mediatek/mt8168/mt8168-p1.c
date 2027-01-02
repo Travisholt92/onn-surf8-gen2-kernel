@@ -321,7 +321,6 @@ static const struct snd_soc_dapm_widget mt8168_p1_widgets[] = {
 #ifdef TEST_BACKEND_WITH_ENDPOINT
 	SND_SOC_DAPM_OUTPUT("TDM_OUT Out"),
 #endif
-	SND_SOC_DAPM_OUTPUT("2ND_I2S Out"),
 };
 
 static const struct snd_soc_dapm_route mt8168_p1_routes[] = {
@@ -346,7 +345,6 @@ static const struct snd_soc_dapm_route mt8168_p1_routes[] = {
 #ifdef TEST_BACKEND_WITH_ENDPOINT
 	{"TDM_OUT Out", NULL, "TDM_OUT Playback"},
 #endif
-	{"2ND_I2S Out", NULL, "2ND I2S Playback"},
 };
 
 static int mt8168_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,

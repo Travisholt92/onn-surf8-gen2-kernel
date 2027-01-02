@@ -1032,7 +1032,6 @@ static struct ion_platform_heap ion_drv_platform_heaps[] = {
 	 .align = 0,
 	 .priv = NULL,
 	 },
-#ifdef CONFIG_MTK_TRUSTED_MEMORY_SUBSYSTEM
 	{
 	.type = (unsigned int)ION_HEAP_TYPE_MULTIMEDIA_SEC,
 	.id = ION_HEAP_TYPE_MULTIMEDIA_PROT,
@@ -1096,7 +1095,6 @@ static struct ion_platform_heap ion_drv_platform_heaps[] = {
 	 .align = 0,
 	 .priv = NULL,
 	 },
-#endif
 	{
 	 .type = (unsigned int)ION_HEAP_TYPE_CARVEOUT,
 	 .id = ION_HEAP_TYPE_CARVEOUT,

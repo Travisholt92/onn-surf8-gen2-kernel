@@ -172,13 +172,13 @@ static ssize_t addr_store(
 	struct device_attribute *attr,
 	const char *buf,
 	size_t count);
-static DEVICE_ATTR(addr, 0660, addr_show, addr_store);
+static DEVICE_ATTR(addr, 0664, addr_show, addr_store);
 
 static ssize_t log_show(
 	struct device *dev,
 	struct device_attribute *attr,
 	char *buf);
-static DEVICE_ATTR(log, 0440, log_show, NULL);
+static DEVICE_ATTR(log, 0444, log_show, NULL);
 
 static const struct file_operations picachu_ops = {
 	.owner = THIS_MODULE
@@ -187,7 +187,7 @@ static const struct file_operations picachu_ops = {
 struct miscdevice picachu_device = {
 	.minor = MISC_DYNAMIC_MINOR-1,
 	.name = "picachu",
-	.mode = 0660,
+	.mode = 0664,
 	.fops = &picachu_ops
 };
 

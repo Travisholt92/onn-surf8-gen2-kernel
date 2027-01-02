@@ -1909,10 +1909,8 @@ static struct file_operations sc7a20_fops = {
 /*----------------------------------------------------------------------------*/
 static struct miscdevice sc7a20_device = {
 	.minor = MISC_DYNAMIC_MINOR,
-	.name = "sc7a20",
+	.name = "gsensor",
 	.fops = &sc7a20_fops,
-	/* never registered, as in the stock kernel: keeps misc_deregister() harmless */
-	.list = LIST_HEAD_INIT(sc7a20_device.list),
 };
 /*----------------------------------------------------------------------------*/
 

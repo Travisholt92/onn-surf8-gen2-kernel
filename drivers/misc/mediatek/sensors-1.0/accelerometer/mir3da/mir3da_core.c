@@ -130,7 +130,7 @@ static struct chip_info_s         mir3da_chip_info_list[]=
 	{0x35,PACKAGE_2X2_12PIN,ASIC_2511,MEMS_T9},
 };
 
-#define MIR3DA_NSA_INIT_SECTION                         { NSA_REG_G_RANGE,              0x03,   0x00    },                                  \
+#define MIR3DA_NSA_INIT_SECTION                         { NSA_REG_G_RANGE,              0x03,   0x01    },                                  \
                                                         { NSA_REG_POWERMODE_BW,         0xFF,   0x3e    },                                  \
                                                         { NSA_REG_ODR_AXIS_DISABLE,     0xFF,   0x07    },                                  \
                                                         { NSA_REG_INTERRUPT_SETTINGS2,  0xFF,   0x00    },                                  \
@@ -164,7 +164,7 @@ static struct chip_info_s         mir3da_chip_info_list[]=
                                                         { NSA_REG_ACC_Y_MSB,            0xFF,   0x00    },                                  \
                                                         { NSA_REG_ACC_Z_LSB,            0xFF,   0x00    },                                  \
                                                         { NSA_REG_ACC_Z_MSB,            0xFF,   0x00    } },                                \
-                                                        { 8,                            4,      0       }
+                                                        { 8,                            5,      0       }
                                          
                                          
 static int NSA_NTO_calibrate(MIR_HANDLE handle, int z_dir);
