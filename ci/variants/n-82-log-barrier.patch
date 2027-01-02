@@ -1,0 +1,22 @@
+--- a/drivers/misc/mediatek/cameraisp/src/mt8168/camera_isp.c
++++ b/drivers/misc/mediatek/cameraisp/src/mt8168/camera_isp.c
+@@ -5479,9 +5479,9 @@
+ 	/* replace the specific buffer with the same bufIdx*/
+ 	/* log_err("[rtbc][replace2]Search By Idx"); */
+ 				for (i = 0; i < ISP_RT_BUF_SIZE; i++) {
+-					if (unlikely(pstRTBuf->ring_buf[rt_dma].data[i]
++					if (pstRTBuf->ring_buf[rt_dma].data[i]
+ 						.bufIdx == deque_buf.data[0]
+-						.bufIdx)) {
++						.bufIdx) {
+ 						break;
+ 					}
+ 				}
+@@ -5501,6 +5501,7 @@
+ 
+ 					if (i == ISP_RT_BUF_SIZE) {
+ 	/* error: can't search the buffer... */
++						barrier();
+ 						log_err("[rtbc][replace2]error Can't get the idx-(0x%x)/Addr(0x%x) buf\n",
+ 							deque_buf.data[0]
+ 							 .bufIdx,
