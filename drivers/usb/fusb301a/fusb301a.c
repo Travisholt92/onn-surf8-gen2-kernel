@@ -1287,7 +1287,7 @@ static void fusb301_free_gpio(struct fusb301_chip *chip)
 	if (gpio_is_valid(chip->pdata->int_gpio))
 		gpio_free(chip->pdata->int_gpio);
 }
-static const struct of_device_id fusb301_match_table[] = {
+static struct of_device_id fusb301_match_table[] = {
 	{ .compatible = "mediatek,fusb301a",},
 	{ },
 };

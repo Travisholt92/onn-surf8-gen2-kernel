@@ -1979,7 +1979,7 @@ static void wusb3801_free_gpio(struct wusb3801_chip *chip)
 		gpio_free(chip->pdata->int_gpio);
 }
 
-static const struct of_device_id wusb3801_match_table[] = {
+static struct of_device_id wusb3801_match_table[] = {
 	{ .compatible = "mediatek,wusb3801x",},
 	{ },
 };
