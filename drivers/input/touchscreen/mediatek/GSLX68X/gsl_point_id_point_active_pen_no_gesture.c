@@ -1069,10 +1069,6 @@ static void CoordinateCorrect(void)
 	for (i = 0; i < LINE_SIZE; i++) {
 		px[i+1] = NULL;
 		py[i+1] = NULL;
-		multi_x[i].range = 0;
-		multi_x[i].group = 0;
-		multi_y[i].range = 0;
-		multi_y[i].group = 0;
 	}
 	if (kx == 3 || ky == 3 || kx == 4 || ky == 4) {
 		i = 0;
@@ -2360,7 +2356,7 @@ if (len == 1) {
 					ps[0][i].other.x -= 1;
 					point_decimal[i].other.x = 0;
 				}
-				if (point_decimal[i].other.y >  dc[0] && ps[1][i].other.y < 0xfff) {
+				if (point_decimal[i].other.y >  dc[0]) {
 					ps[0][i].other.y += 1;
 					point_decimal[i].other.y = 0;
 				}
@@ -2951,12 +2947,12 @@ static void gsl_id_reg_init(int flag)
 	point_near = 0;
 	point_corner = 0;
 	global_state.all = 0;
-	double_click = 0;
-	gesture_last = 0;
 	inte_count = 0;
 	csensor_count = 0;
-	GestureInit();
 	point_press_move.all = 0;
+	double_click = 0;
+	gesture_last = 0;
+	GestureInit();
 	global_state.other.cc_128 = 0;
 	prec_id.all = 0;
 	for (i = 0; i < 64; i++) {
@@ -3459,9 +3455,9 @@ static int GestureJoint(void)
 			mark = buf[i] & GESTURE_MARK;
 			global_state.other.only = 1;
 		} else {
+			global_state.other.only = 0;
 			point_num = 0;
 			point_now[0].all = 0;
-			global_state.other.only = 0;
 		}
 		PointCoor();
 		CoordinateCorrect();
@@ -3580,27 +3576,26 @@ static void ChangeXY(void)
 
 static int GesturePush(union GESTURE_POINT_TYPE *data)
 {
-	union GESTURE_POINT_TYPE d;
+	unsigned int data_i = data->all & (0xffff0fff | GESTURE_MARK);
 
-	d.all = data->all & (0xffff0fff | GESTURE_MARK);
 	if (gesture_num >= GESTURE_BUF_SIZE)
 		return FALSE;
 	if (gesture_flag & 0x2)
-		d.all = ((drv_num_nokey * 64 - (d.all >> 16)) << 16) + (d.all & 0xffff)
-			+ (d.all & GESTURE_MARK);
+		data_i = ((drv_num_nokey * 64 - (data_i >> 16)) << 16) + (data_i & 0xffff)
+			+ (data_i & GESTURE_MARK);
 	if (gesture_flag & 0x4)
-		d.all = (d.all & 0xffff0000) + ((sen_num_nokey * 64 - (d.all & 0xffff)) & 0xffff)
-			+ (d.all & GESTURE_MARK);
+		data_i = (data_i & 0xffff0000) + ((sen_num_nokey * 64 - (data_i & 0xffff)) & 0xffff)
+			+ (data_i & GESTURE_MARK);
 	if (gesture_flag & 0x8)
-		d.all = ((d.all & 0xfff) << 16) + ((d.all >> 16) & 0xfff)
-			+ (d.all & GESTURE_MARK);
+		data_i = ((data_i & 0xfff) << 16) + ((data_i >> 16) & 0xfff)
+			+ (data_i & GESTURE_MARK);
 	if (gesture_num == 0) {
-		gesture_buf[gesture_num++].all = d.all;
+		gesture_buf[gesture_num++].all = data_i;
 		return TRUE;
 	}
-	if (GestureDistance(&d, &gesture_buf[gesture_num-1], TRUE) <= gesture_dis_min)
+	if (GestureDistance((union GESTURE_POINT_TYPE *)&data_i, &gesture_buf[gesture_num-1], TRUE) <= gesture_dis_min)
 		return FALSE;
-	gesture_buf[gesture_num++].all = d.all;
+	gesture_buf[gesture_num++].all = data_i;
 	return TRUE;
 }
 
@@ -3641,8 +3636,12 @@ static int GestureLRUD(void)
 		return FALSE;
 	gesture_deal &= ~GESTURE_LRUD;
 	/* hundreds of the scales: how far a stroke may leave its line */
-	x_s = x_scale > 100 ? x_scale % 100 : x_scale;
-	y_s = y_scale > 100 ? y_scale % 100 : y_scale;
+	x_s = x_scale % 100;
+	y_s = y_scale % 100;
+	if (x_scale <= 100)
+		x_s = x_scale;
+	if (y_scale <= 100)
+		y_s = y_scale;
 	x1 = gesture_buf[start].other.x;
 	y1 = gesture_buf[start].other.y;
 	x_max = x_min = x1;
@@ -3668,14 +3667,14 @@ static int GestureLRUD(void)
 			flag3 |= (0x1 << 12);
 		else if ((int)gesture_buf[i].other.y-(int)gesture_buf[i-1].other.y < -min_scale)
 			flag3 |= (0x2 << 12);
-		if (gesture_buf[i].other.x > x_max)
-			x_max = gesture_buf[i].other.x;
-		if (gesture_buf[i].other.x < x_min)
-			x_min = gesture_buf[i].other.x;
-		if (gesture_buf[i].other.y > y_max)
-			y_max = gesture_buf[i].other.y;
 		if (gesture_buf[i].other.y < y_min)
 			y_min = gesture_buf[i].other.y;
+		if (gesture_buf[i].other.y > y_max)
+			y_max = gesture_buf[i].other.y;
+		if (gesture_buf[i].other.x < x_min)
+			x_min = gesture_buf[i].other.x;
+		if (gesture_buf[i].other.x > x_max)
+			x_max = gesture_buf[i].other.x;
 	}
 	if (flag3 == 0x2031 || flag3 == 0x2131
 			|| flag3 == 0x2231 || flag3 == 0x2331) {
@@ -3697,7 +3696,7 @@ static int GestureLRUD(void)
 		return FALSE;
 	for (i = 0; i < gesture_num; i++)
 		n += (gesture_buf[i].all >> 13) & 1;
-	if (n > 3 && n >= gesture_num / 2)
+	if (n >= gesture_num / 2 && n > 3)
 		ret -= 4;
 	return ret;
 }
@@ -3827,13 +3826,15 @@ static int GestureMain(unsigned int data_coor[], unsigned int num)
 		return FALSE;
 	if (num == 1 && data_coor[0] != 0) {
 		GesturePush((union GESTURE_POINT_TYPE *)data_coor);
-	} else if (num == 1 && data_coor[1] != 0) {
-		point.all = (data_coor[1] & 0xffff0fff) | GESTURE_MARK;
-		GesturePush(&point);
-	} else if (num == 2 && data_coor[0] != 0 && data_coor[1] != 0) {
-		point.all = data_coor[0] & 0xffff0fff;
-		point.all = (((point.all + (data_coor[1] & 0xffff0fff)) / 2)
-			     & 0xffff0fff) | GESTURE_MARK;
+	} else if ((num == 1 && data_coor[1] != 0)
+		   || (num == 2 && data_coor[0] != 0 && data_coor[1] != 0)) {
+		unsigned int all = data_coor[1];
+
+		if (num == 2) {
+			point.all = data_coor[0] & 0xffff0fff;
+			all = ((data_coor[1] & 0xffff0fff) + point.all) / 2;
+		}
+		point.all = (all & 0xffff0fff) | GESTURE_MARK;
 		GesturePush(&point);
 	} else {
 		gesture_num = -1;
