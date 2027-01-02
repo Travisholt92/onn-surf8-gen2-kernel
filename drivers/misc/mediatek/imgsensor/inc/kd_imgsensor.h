@@ -561,6 +561,10 @@ void KD_IMGSENSOR_PROFILE_I2C(char *tag, int trans_num);
 #define SENSOR_DRVNAME_GC2385_MIPI_RAW      "gc2385_mipi_raw"
 #define GC2385SUBMIPI_SENSOR_ID             0x2386
 #define SENSOR_DRVNAME_GC2385SUB_MIPI_RAW   "gc2385sub_mipi_raw"
+#define GC02M2_SENSOR_ID                    0x02f0
+#define SENSOR_DRVNAME_GC02M2_MIPI_RAW      "gc02m2_mipi_raw"
+#define GC02M2SUB_SENSOR_ID                 0x02f1
+#define SENSOR_DRVNAME_GC02M2SUB_MIPI_RAW   "gc02m2sub_mipi_raw"
 #define mDELAY(ms)     mdelay(ms)
 #define uDELAY(us)       udelay(us)
 #endif              /* _KD_IMGSENSOR_H */

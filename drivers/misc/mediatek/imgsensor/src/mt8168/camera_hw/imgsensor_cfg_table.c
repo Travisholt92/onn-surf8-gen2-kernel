@@ -207,6 +207,32 @@ struct IMGSENSOR_HW_POWER_SEQ sensor_power_sequence[] = {
 		},
 	},
 #endif
+#if defined(GC02M2_MIPI_RAW)
+	{
+		SENSOR_DRVNAME_GC02M2_MIPI_RAW,
+		{
+			{SensorMCLK, Vol_High, 0},
+			{PDN, Vol_Low, 5},
+			{DOVDD, Vol_1800, 5},
+			{DVDD, Vol_1800, 5},
+			{AVDD, Vol_2800, 5},
+			{PDN, Vol_High, 10},
+		},
+	},
+#endif
+#if defined(GC02M2SUB_MIPI_RAW)
+	{
+		SENSOR_DRVNAME_GC02M2SUB_MIPI_RAW,
+		{
+			{SensorMCLK, Vol_High, 0},
+			{PDN, Vol_Low, 5},
+			{DOVDD, Vol_1800, 5},
+			{DVDD, Vol_1800, 5},
+			{AVDD, Vol_2800, 5},
+			{PDN, Vol_High, 10},
+		},
+	},
+#endif
 #if defined(GC2385MIPI_RAW_CHXT_REAR)
 	{
 		SENSOR_DRVNAME_GC2385MIPI_RAW_CHXT_REAR,
