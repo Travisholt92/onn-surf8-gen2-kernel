@@ -1296,13 +1296,12 @@ MODULE_DEVICE_TABLE(of, fusb301_match_table);
 static int fusb301_parse_dt(struct fusb301_chip *chip)
 {
 	struct device *cdev = &chip->client->dev;
-	struct device_node *dev_node = cdev->of_node;
 	struct fusb301_data *data = chip->pdata;
 
 	if (cdev->of_node && !of_match_device(fusb301_match_table, cdev))
 		dev_err(cdev, "fusb301_match_table is not valid\n");
 
-	data->int_gpio = of_get_named_gpio(dev_node, "eint-gpio", 0);
+	data->int_gpio = of_get_named_gpio(cdev->of_node, "eint-gpio", 0);
 
 	data->init_mode=FUSB301_DRP_ACC;
 	data->dfp_power = FUSB301_HOST_DEFAULT;

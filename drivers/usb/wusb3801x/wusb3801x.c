@@ -28,6 +28,7 @@
 #include <linux/of_gpio.h>
 #include <linux/of_device.h>
 #include <linux/err.h>
+#include <linux/usb/class-dual-role.h>
 #include <linux/i2c.h>
 #include <linux/interrupt.h>
 #include <linux/power_supply.h>
@@ -375,7 +376,11 @@ typedef struct wusb3801_chip
 	WUSB3801_DRV_TIMER current_timer;
 	wusb3801_thread thread;
 #endif /* __DEBOUNCE_TIMER__ */
+	struct dual_role_phy_instance *dual_role;
+	struct dual_role_phy_desc *desc;
 }wusb3801_chip_t;
+
+static struct dual_role_phy_instance dual_role_service;
 
 #define wusb3801_update_state(chip, st)                      \
 	if(chip) {                                                 \
@@ -2158,8 +2163,8 @@ static int wusb3801_probe(struct i2c_client *client,
 		goto err4;
 	}
 
-	//dual_role_service.drv_data = client;
-	//chip->dual_role = &dual_role_service;
+	dual_role_service.drv_data = client;
+	chip->dual_role = &dual_role_service;
 	 ret = wusb3801_reset_device(chip);
 	 if (ret) {
 		dev_err(cdev, "failed to initialize\n");
