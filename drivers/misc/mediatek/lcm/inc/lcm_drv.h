@@ -955,6 +955,13 @@ struct LCM_DRIVER {
 	void (*set_pwm_for_mix)(int enable);
 
 	void (*aod)(int enter);
+
+	/* /////////////DynFPS///////////////////////////// */
+	void (*dfps_send_lcm_cmd)(void *cmdq_handle,
+		unsigned int from_level, unsigned int to_level,
+		struct LCM_PARAMS *params);
+	bool (*dfps_need_send_cmd)(unsigned int from_level,
+		unsigned int to_level, struct LCM_PARAMS *params);
 };
 
 /* LCM Driver Functions */
