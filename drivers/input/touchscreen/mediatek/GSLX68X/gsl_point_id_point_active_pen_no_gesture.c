@@ -3642,8 +3642,8 @@ static int GestureLRUD(void)
 	x_max = x_min = x1;
 	y_max = y_min = y1;
 	x_rest = x_scale % 100;
-	y_rest = y_scale % 100;
 	x_rest = x_scale > 100 ? x_rest : x_scale;
+	y_rest = y_scale % 100;
 	y_rest = y_scale > 100 ? y_rest : y_scale;
 	middle_x = (x1 + gesture_buf[end].other.x) / 2;
 	middle_y = (y1 + gesture_buf[end].other.y) / 2;

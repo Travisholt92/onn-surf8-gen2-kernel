@@ -1566,15 +1566,14 @@ static void clear_layer(struct disp_layer_info *disp_info)
 		return;
 
 	for (di = 0; di < 2; di++) {
-		int g_head = disp_info->gles_head[di];
 		int top = -1;
 
-		if (g_head == -1)
+		if (disp_info->gles_head[di] == -1)
 			continue;
 		if (disp_info->layer_num[di] <= 0)
 			continue;
 
-		for (i = disp_info->layer_num[di] - 1; i >= g_head; i--) {
+		for (i = disp_info->layer_num[di] - 1; i >= disp_info->gles_head[di]; i--) {
 			c = &disp_info->input_config[di][i];
 			if (has_layer_cap(c, LAYERING_OVL_ONLY) &&
 			    has_layer_cap(c, CLIENT_CLEAR_LAYER)) {
