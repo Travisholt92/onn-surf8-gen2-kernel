@@ -928,7 +928,9 @@ static void mtk_warp_clock_on(struct mtk_warp_dev *warp)
 	err = pm_runtime_get_sync(warp->larb);
 	if (err)
 		dev_err(warp->dev, "Fail to get larb, err %d\n", err);
-	clk_prepare_enable(warp->clk);
+	err = clk_prepare_enable(warp->clk);
+	if (err < 0)
+		dev_err(warp->dev, "Fail to enable clk, err %d\n", err);
 }
 
 static void mtk_warp_clock_off(struct mtk_warp_dev *warp)

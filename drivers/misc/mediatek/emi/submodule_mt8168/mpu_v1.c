@@ -314,13 +314,13 @@ static ssize_t mpu_config_store
 	char *command = NULL;
 	char *backup_command = NULL;
 	char *ptr = NULL;
-	char *token[EMI_MPU_MAX_TOKEN] = {NULL};
+	char *token[EMI_MPU_MAX_TOKEN];
 	static struct emi_region_info_t region_info;
 	unsigned long long start = 0;
 	unsigned long long end = 0;
-	unsigned long region;
-	unsigned long dgroup;
-	unsigned long apc;
+	unsigned long region = 0;
+	unsigned long dgroup = 0;
+	unsigned long apc = 0;
 	int i = 0;
 	int ret = 0;
 
