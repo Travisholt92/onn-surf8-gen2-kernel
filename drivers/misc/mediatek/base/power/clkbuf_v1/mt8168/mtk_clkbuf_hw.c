@@ -384,7 +384,7 @@ int clk_buf_mode_set(enum clk_buf_id id, int mode)
 					      PMIC_XO_ENBB_MAN_SHIFT);
 		break;
 	case CLK_BUF_CONN:
-		pmic_config_interface(reg, 1, PMIC_XO_EXTBUF2_MODE_MASK,
+		pmic_config_interface(reg, 3, PMIC_XO_EXTBUF2_MODE_MASK,
 				      PMIC_XO_EXTBUF2_MODE_SHIFT);
 		break;
 	case CLK_BUF_NFC:
